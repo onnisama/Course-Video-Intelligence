@@ -1,0 +1,68 @@
+@startuml
+title 视频状态图
+!pragma layout smetana
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 15
+skinparam defaultFontColor #24364A
+skinparam titleFontSize 23
+skinparam titleFontColor #24364A
+skinparam shadowing false
+skinparam roundCorner 10
+skinparam ArrowColor #536B7B
+skinparam NoteBackgroundColor #F4F7FA
+skinparam NoteBorderColor #BECAD4
+skinparam NoteFontColor #304357
+skinparam NoteFontSize 14
+skinparam linetype polyline
+skinparam nodesep 48
+skinparam ranksep 52
+skinparam dpi 158
+
+' SRS v1.0 §3.2.3、§3.2.4、§4.3、§4.4、§5.3 和 §6.2
+' 关联用例 UC-VID-01、UC-VID-03~05、UC-REV-01~05
+hide empty description
+skinparam state {
+    BorderColor #698494
+    StartColor #536B7B
+    EndColor #536B7B
+}
+
+state "草稿" as Draft #E9F2FA
+state "待审核" as PendingReview #FDF5E6
+state "发布校验" as PublishCheck <<choice>>
+state "已发布" as Published #EAF5EF
+
+PendingReview : 校对内容、批量确认或助教提交审核
+PendingReview : [有权限 且 校验合法 无冲突] / 保持待审核
+
+[*] -down-> Draft : 上传视频\n[有上传权限 且 文件合规]
+Draft -right-> Draft : 生成或重试失败\n/ 保持草稿
+Draft -down-> PendingReview : 交付完整生成结果\n[生成任务成功]\n/ 片段与章节置为待确认
+PendingReview -down-> PublishCheck : 教师执行发布
+PublishCheck -down-> Published : [有发布权限 且\n无未确认片段与章节]
+PublishCheck -left-> PendingReview : [存在未确认项 或 无权限]\n/ 拒绝发布并提示原因
+Published -right-> PendingReview : 确认修改已发布内容\n[有权限 且 确认暂停访问]\n/ 暂停学生访问
+
+note left of Draft
+    **草稿阶段**
+    上传后默认草稿，对学生不可见；
+    授权缺失或生成失败时保持草稿，
+    进度与重试状态记在生成任务上。
+end note
+
+note left of PendingReview
+    **待审核阶段**
+    - 助教提交审核只记提交记录，不新增状态。
+    - 时间非法、空内容、无权限或并发冲突时拒绝保存。
+    - 拒绝生成重试，不得覆盖已有审核稿。
+end note
+
+note left of Published
+    **已发布阶段**
+    - 学生可检索、播放与提交错误反馈；
+      生成服务故障期间仍可正常播放。
+    - 取消修改弹窗、校验失败或处理反馈时保持已发布。
+    - 拒绝生成重试，不得覆盖已发布内容。
+end note
+@enduml
