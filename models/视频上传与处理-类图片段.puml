@@ -67,7 +67,7 @@ class "章节" as Chapter {
 }
 
 Course "1" -down- "0..*" Video : 归档
-Video -down- GenerationTask : 原视频
+Video "1" -down- "0..1" GenerationTask : 当前生成任务
 Video "1" -down- "0..*" SubtitleSegment : 字幕
 Video "1" -down- "0..*" Chapter : 章节
 
