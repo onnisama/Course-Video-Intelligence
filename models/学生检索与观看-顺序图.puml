@@ -1,0 +1,91 @@
+@startuml
+title 学生检索与跳转观看
+skinparam defaultFontName PingFang SC
+skinparam defaultFontSize 19
+skinparam titleFontSize 24
+skinparam backgroundColor white
+skinparam defaultFontColor #222222
+skinparam ArrowColor #333333
+skinparam shadowing false
+skinparam roundCorner 0
+skinparam dpi 220
+skinparam sequence {
+    ParticipantBackgroundColor white
+    ParticipantBorderColor #333333
+    LifeLineBorderColor #999999
+    GroupBackgroundColor white
+    GroupBorderColor #666666
+    MessageAlign center
+}
+hide footbox
+' Task #40；SRS v1.0 §3.2.2、§4.2、§5.2、§6.2
+' 主流程 UC-SRC-01、UC-SRC-04；结果展示 UC-SRC-02；可选上下文 UC-SRC-03。
+actor 学生 as Student
+participant "检索页" as SearchPage
+participant "检索与观看控制" as RetrievalControl
+participant "课程访问控制" as CourseAccessControl
+participant "课程内容" as Content
+participant "播放器" as VideoPlayer
+
+== 课内检索 · UC-SRC-01 ==
+Student -> SearchPage : 输入关键词
+note over Student, SearchPage : 空关键词只提示，不提交搜索。
+SearchPage -> RetrievalControl : 搜索课程字幕
+RetrievalControl -> CourseAccessControl : 检查登录与课程访问权限
+CourseAccessControl --> RetrievalControl : 检查结果
+break 未登录或无权访问
+    RetrievalControl --> SearchPage : 拒绝请求，不返回内容及数量
+end
+RetrievalControl -> Content : 检索本课程已发布视频的字幕
+Content --> RetrievalControl : 命中片段及总数
+alt 无结果
+    RetrievalControl --> SearchPage : 返回空结果
+    SearchPage --> Student : 显示“无搜索结果”
+else 有结果
+    RetrievalControl --> SearchPage : 视频名称、命中字幕、起始时间
+    SearchPage --> Student : 显示可点击的结果
+end
+
+opt 有可见结果，学生展开前后文 · UC-SRC-03
+    SearchPage -> RetrievalControl : 读取命中片段的上下文
+    RetrievalControl -> CourseAccessControl : 重验课程权限与视频发布状态
+    CourseAccessControl --> RetrievalControl : 检查结果
+    alt 校验通过
+        RetrievalControl -> Content : 取同视频前后各 1 条字幕
+        Content --> RetrievalControl : 按时间排列的实际片段
+        RetrievalControl --> SearchPage : 上下文，标明命中字幕
+    else 权限失效或视频未发布
+        RetrievalControl --> SearchPage : 拒绝读取
+    end
+end
+
+== 结果跳转 · UC-SRC-04 ==
+opt 有可见结果，学生点击时间点
+    Student -> SearchPage : 选择命中结果
+    SearchPage -> RetrievalControl : 提交课程编号与片段编号
+    RetrievalControl -> Content : 查询片段所属视频与课程
+    Content --> RetrievalControl : 所属关系与当前发布状态
+    RetrievalControl -> CourseAccessControl : 核对归属、访问权限及发布状态
+    CourseAccessControl --> RetrievalControl : 检查结果
+    alt 权限已撤销或登录失效
+        RetrievalControl --> SearchPage : 拒绝访问
+    else 视频已撤回发布
+        RetrievalControl --> SearchPage : 拒绝播放
+    else 校验通过
+        RetrievalControl -> Content : 读取最新起点及视频信息
+        Content --> RetrievalControl : 起点、时长、视频可用性
+        alt 时间点无效或视频不可用
+            RetrievalControl --> SearchPage : 提示原因，停止跳转
+        else 数据有效
+            RetrievalControl --> SearchPage : 对应视频与最新字幕起点
+            SearchPage -> VideoPlayer : 打开视频，定位到字幕起点
+            VideoPlayer --> Student : 显示对应讲解
+        end
+    end
+end
+
+legend bottom left
+  播放资源请求仍须服务端验权，旧结果和旧链接不能代替授权。
+  定位验收：暂停状态下，seeked 后误差不超过 1.0 秒。
+endlegend
+@enduml
