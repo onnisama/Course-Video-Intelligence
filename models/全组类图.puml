@@ -1,0 +1,387 @@
+@startdot
+digraph ClassDiagram {
+    // Task #40。依据 SRS v1.0 §3.2、§4、§6 和四份模块类图片段。
+    // 按参考图固定类框、关联和依赖的坐标。实线为关联，虚线箭头为依赖。
+    // 坐标以点为单位，原点在左下角。pos 列出走线，lp 和两端的 *_lp 定位标签。
+    // 重新导出时将 GRAPHVIZ_DOT 指向支持 nop2 的 Graphviz dot，后运行下方命令。
+    // java "-Dfile.encoding=UTF-8" -jar plantuml.jar -charset UTF-8 -tpng 全组类图.puml
+    graph [layout=nop2, charset="UTF-8", bgcolor="#FFFFFF", dpi=216, pad=0, outputorder=edgesfirst];
+    node [fontname="Microsoft YaHei", fontcolor="#223548"];
+    edge [fontname="Microsoft YaHei", color="#52687B", penwidth=1.12,
+          fontcolor="#40586D", fontsize=11, labelfontsize=9.5, arrowsize=0.77];
+
+    CanvasBottomLeft [pos="0,0!", shape=point, width=0, height=0, style=invis];
+    CanvasTopRight [pos="1320,830!", shape=point, width=0, height=0, style=invis];
+    DiagramTitle [pos="660,806!", shape=plain, label=<<FONT POINT-SIZE="20"><B>类图</B></FONT>>];
+
+    // A · 课程与权限，UC-CRS-01 至 UC-CRS-06
+
+    Course [pos="450.5,648.5!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E8F0F7"
+               WIDTH="101" HEIGHT="63" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="99" HEIGHT="24" BGCOLOR="#D8E5F0"><FONT POINT-SIZE="13"><B>课程</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">课程编号<BR ALIGN="LEFT"/>课程名称</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    CourseMember [pos="271.5,648.5!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E8F0F7"
+               WIDTH="109" HEIGHT="63" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="107" HEIGHT="24" BGCOLOR="#D8E5F0"><FONT POINT-SIZE="13"><B>课程成员</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">课程角色<BR ALIGN="LEFT"/>课程权限</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    User [pos="109,478.5!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E8F0F7"
+               WIDTH="112" HEIGHT="63" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="110" HEIGHT="24" BGCOLOR="#D8E5F0"><FONT POINT-SIZE="13"><B>用户</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">用户编号<BR ALIGN="LEFT"/>账号状态</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    LoginSession [pos="100,656.5!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E8F0F7"
+               WIDTH="106" HEIGHT="47" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="104" HEIGHT="24" BGCOLOR="#D8E5F0"><FONT POINT-SIZE="13"><B>登录会话</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">会话状态</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    CourseAccessControl [pos="623.5,744.5!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E8F0F7"
+               WIDTH="233" HEIGHT="77" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="231" HEIGHT="38" BGCOLOR="#D8E5F0"><FONT POINT-SIZE="10" COLOR="#40586D">«control»</FONT><BR/><FONT POINT-SIZE="13"><B>课程访问控制</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">校验课程操作权限(课程, 操作)<BR ALIGN="LEFT"/>校验学生视频可见性(视频)</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    ExternalProcessingAuthorization [pos="346.5,544!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E8F0F7"
+               WIDTH="173" HEIGHT="78" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="171" HEIGHT="24" BGCOLOR="#D8E5F0"><FONT POINT-SIZE="13"><B>外部处理授权确认</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">允许的服务与数据类别<BR ALIGN="LEFT"/>适用期限<BR ALIGN="LEFT"/>撤销状态</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    // C · 视频上传与处理，UC-VID-01 至 UC-VID-05
+
+    Video [pos="660,468.5!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E7F3F0"
+               WIDTH="160" HEIGHT="163" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="158" HEIGHT="24" BGCOLOR="#D7EBE6"><FONT POINT-SIZE="13"><B>视频</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">视频编号<BR ALIGN="LEFT"/>视频名称<BR ALIGN="LEFT"/>文件名<BR ALIGN="LEFT"/>上传时间<BR ALIGN="LEFT"/>视频时长<BR ALIGN="LEFT"/>视频状态</FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">关联完整生成结果()<BR ALIGN="LEFT"/>执行发布()</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    GenerationTask [pos="910,544!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E7F3F0"
+               WIDTH="154" HEIGHT="86" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="152" HEIGHT="24" BGCOLOR="#D7EBE6"><FONT POINT-SIZE="13"><B>生成任务</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">生成进度<BR ALIGN="LEFT"/>失败提示</FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">使用原视频重试()</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    SubtitleSegment [pos="910,412.5!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E7F3F0"
+               WIDTH="154" HEIGHT="109" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="152" HEIGHT="24" BGCOLOR="#D7EBE6"><FONT POINT-SIZE="13"><B>字幕片段</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">片段编号<BR ALIGN="LEFT"/>字幕文本<BR ALIGN="LEFT"/>起始时间<BR ALIGN="LEFT"/>结束时间<BR ALIGN="LEFT"/>确认状态</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    Chapter [pos="626.5,241!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E7F3F0"
+               WIDTH="147" HEIGHT="124" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="145" HEIGHT="24" BGCOLOR="#D7EBE6"><FONT POINT-SIZE="13"><B>章节</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">章节编号<BR ALIGN="LEFT"/>标题<BR ALIGN="LEFT"/>起始时间<BR ALIGN="LEFT"/>结束时间<BR ALIGN="LEFT"/>章节摘要<BR ALIGN="LEFT"/>确认状态</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    // B · 学生检索与观看，UC-SRC-01 至 UC-SRC-05
+
+    SearchPage [pos="996.5,761.5!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#FAF1DF"
+               WIDTH="127" HEIGHT="39" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="125" HEIGHT="37" BGCOLOR="#F3E5CA"><FONT POINT-SIZE="10" COLOR="#40586D">«boundary»</FONT><BR/><FONT POINT-SIZE="13"><B>课程检索页</B></FONT></TD></TR>
+        </TABLE>
+    >];
+
+    RetrievalControl [pos="1182,595!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#FAF1DF"
+               WIDTH="190" HEIGHT="124" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="188" HEIGHT="38" BGCOLOR="#F3E5CA"><FONT POINT-SIZE="10" COLOR="#40586D">«control»</FONT><BR/><FONT POINT-SIZE="13"><B>检索与观看控制</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">搜索课程字幕()<BR ALIGN="LEFT"/>读取前后文()<BR ALIGN="LEFT"/>请求字幕起点跳转()<BR ALIGN="LEFT"/>读取当前视频章节()<BR ALIGN="LEFT"/>请求章节起点跳转()</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    VideoPlayer [pos="1220.5,750!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#FAF1DF"
+               WIDTH="135" HEIGHT="62" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="133" HEIGHT="38" BGCOLOR="#F3E5CA"><FONT POINT-SIZE="10" COLOR="#40586D">«boundary»</FONT><BR/><FONT POINT-SIZE="13"><B>视频播放器</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">定位到时间点()</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    SearchResult [pos="1182,420.5!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#FAF1DF"
+               WIDTH="190" HEIGHT="93" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="188" HEIGHT="38" BGCOLOR="#F3E5CA"><FONT POINT-SIZE="10" COLOR="#40586D">«value»</FONT><BR/><FONT POINT-SIZE="13"><B>搜索命中</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">视频编号与名称<BR ALIGN="LEFT"/>片段编号<BR ALIGN="LEFT"/>字幕起始时间</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    // D · 内容审核与发布，UC-REV-01 至 UC-REV-05
+
+    ReviewSubmission [pos="333.5,452!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#F3E0EC"
+               WIDTH="147" HEIGHT="62" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="145" HEIGHT="24" BGCOLOR="#E5BED8"><FONT POINT-SIZE="13"><B>审核提交记录</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">记录编号<BR ALIGN="LEFT"/>提交时间</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    RevisionLog [pos="333.5,344!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#F3E0EC"
+               WIDTH="147" HEIGHT="78" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="145" HEIGHT="24" BGCOLOR="#E5BED8"><FONT POINT-SIZE="13"><B>修改留痕</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">原值<BR ALIGN="LEFT"/>修改后值<BR ALIGN="LEFT"/>操作时间</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    ErrorFeedback [pos="843.5,217.5!", shape=plain, label=<
+        <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#F3E0EC"
+               WIDTH="147" HEIGHT="63" FIXEDSIZE="TRUE">
+            <TR><TD WIDTH="145" HEIGHT="24" BGCOLOR="#E5BED8"><FONT POINT-SIZE="13"><B>错误反馈</B></FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">反馈内容<BR ALIGN="LEFT"/>处理状态</FONT></TD></TR>
+        </TABLE>
+    >];
+
+    // 权限与课程归档
+
+    Course -> CourseMember [
+        dir=none,
+        taillabel="1", tail_lp="387,659",
+        headlabel="0..*", head_lp="338,659",
+        pos="400,649 375.33,649 350.67,649 326,649"
+    ];
+
+    CourseMember -> User [
+        dir=none,
+        taillabel="0..*", tail_lp="281,612",
+        headlabel="1", head_lp="153,523",
+        pos="271,617 271,612.33 271,607.67 271,603 229,603 187,603 145,603 145,572 145,541 145,510"
+    ];
+
+    User -> LoginSession [
+        dir=none,
+        taillabel="1", tail_lp="117,523",
+        headlabel="0..*", head_lp="119,624",
+        pos="109,510 109,551 109,592 109,633"
+    ];
+
+    User -> ExternalProcessingAuthorization [
+        dir=none,
+        label="确认人", lp="222,558",
+        taillabel="1", tail_lp="173,512",
+        headlabel="0..*", head_lp="243,537",
+        pos="165,500 171.67,500 178.33,500 185,500 185,515 185,530 185,545 210,545 235,545 260,545"
+    ];
+
+    CourseAccessControl -> Video [
+        style=dashed, arrowhead=vee,
+        label="检查可见性", lp="702,594",
+        pos="e,667,550 667,706 667,656.33 667,606.67 667,557"
+    ];
+
+    Video -> ExternalProcessingAuthorization [
+        dir=none,
+        label="外发授权", lp="478,558",
+        taillabel="1", tail_lp="568,541",
+        headlabel="0..*", head_lp="449,537",
+        pos="580,531 562.33,531 544.67,531 527,531 527,535.67 527,540.33 527,545 495.67,545 464.33,545 433,545"
+    ];
+
+    Course -> Video [
+        dir=none,
+        label="归档", lp="527,612",
+        taillabel="1", tail_lp="458,611",
+        headlabel="0..*", head_lp="617,563",
+        pos="451,617 451,611 451,605 451,599 503,599 555,599 607,599 607,582.67 607,566.33 607,550"
+    ];
+
+    // 视频和生成产物
+
+    Video -> GenerationTask [
+        dir=none,
+        label="当前生成任务", lp="787,543",
+        taillabel="1", tail_lp="751,521",
+        headlabel="0..1", head_lp="817,521",
+        pos="740,530 771,530 802,530 833,530"
+    ];
+
+    Video -> SubtitleSegment [
+        dir=none,
+        label="字幕", lp="787,436",
+        taillabel="1", tail_lp="751,415",
+        headlabel="0..*", head_lp="817,415",
+        pos="740,423 771,423 802,423 833,423"
+    ];
+
+    Video -> Chapter [
+        dir=none,
+        label="章节", lp="646,346",
+        taillabel="1", tail_lp="635,378",
+        headlabel="0..*", head_lp="638,315",
+        pos="627,387 627,359 627,331 627,303"
+    ];
+
+    // 检索与观看
+
+    SearchPage -> RetrievalControl [
+        style=dashed, arrowhead=vee,
+        label="请求", lp="1080,699",
+        pos="e,1177,657 997,742 997,723 997,704 997,685 1057,685 1117,685 1177,685 1177,678 1177,671 1177,664"
+    ];
+
+    SearchPage -> VideoPlayer [
+        style=dashed, arrowhead=vee,
+        label="打开并定位", lp="1107,775",
+        pos="e,1153,761 1060,761 1088.67,761 1117.33,761 1146,761"
+    ];
+
+    RetrievalControl -> CourseAccessControl [
+        style=dashed, arrowhead=vee,
+        label="校验访问权限", lp="927,648",
+        pos="e,740,745 1087,634 980.33,634 873.67,634 767,634 767,671 767,708 767,745 760.33,745 753.67,745 747,745"
+    ];
+
+    RetrievalControl -> SearchResult [
+        style=dashed, arrowhead=vee,
+        label="返回", lp="1200,501",
+        pos="e,1180,467 1180,533 1180,513.33 1180,493.67 1180,474"
+    ];
+
+    SubtitleSegment -> SearchResult [
+        dir=none,
+        label="临时命中", lp="1037,433",
+        taillabel="1", tail_lp="997,412",
+        headlabel="0..*", head_lp="1069,412",
+        pos="987,420 1020.33,420 1053.67,420 1087,420"
+    ];
+
+    // 审核与反馈
+
+    Video -> ReviewSubmission [
+        dir=none,
+        label="审核提交", lp="463,465",
+        taillabel="1", tail_lp="568,484",
+        headlabel="0..*", head_lp="422,444",
+        pos="580,473 560,473 540,473 520,473 520,466 520,459 520,452 482.33,452 444.67,452 407,452"
+    ];
+
+    Video -> RevisionLog [
+        dir=none,
+        label="修订留痕", lp="470,357",
+        taillabel="1", tail_lp="568,427",
+        headlabel="0..*", head_lp="422,336",
+        pos="580,417 564.33,417 548.67,417 533,417 533,393 533,369 533,345 491,345 449,345 407,345"
+    ];
+
+    Chapter -> ErrorFeedback [
+        dir=none,
+        label="关联章节", lp="735,236",
+        taillabel="0..1", tail_lp="714,214",
+        headlabel="0..*", head_lp="754,214",
+        pos="700,223 723.33,223 746.67,223 770,223"
+    ];
+
+    SubtitleSegment -> ErrorFeedback [
+        dir=none,
+        label="关联片段", lp="877,296",
+        taillabel="0..1", tail_lp="920,350",
+        headlabel="0..*", head_lp="854,260",
+        pos="910,358 910,333 910,308 910,283 887.67,283 865.33,283 843,283 843,271.67 843,260.33 843,249"
+    ];
+
+    // 课程访问控制依赖
+
+    CourseAccessControl -> LoginSession [
+        style=dashed, arrowhead=vee,
+        pos="e,100,680 507,760 371.33,760 235.67,760 100,760 100,735.67 100,711.33 100,687"
+    ];
+
+    CourseAccessControl -> CourseMember [
+        style=dashed, arrowhead=vee,
+        pos="e,271,680 507,733 428.33,733 349.67,733 271,733 271,717.67 271,702.33 271,687"
+    ];
+
+    // 记录的操作者与反馈处理
+
+    User -> ReviewSubmission [
+        dir=none,
+        label="助教提交", lp="235,464",
+        taillabel="1", tail_lp="173,492",
+        headlabel="0..*", head_lp="243,444",
+        pos="165,480 180,480 195,480 210,480 210,470.67 210,461.33 210,452 226.67,452 243.33,452 260,452"
+    ];
+
+    User -> RevisionLog [
+        dir=none,
+        label="操作人", lp="223,357",
+        taillabel="1", tail_lp="173,472",
+        headlabel="0..*", head_lp="243,336",
+        pos="165,460 171.67,460 178.33,460 185,460 185,421.67 185,383.33 185,345 210,345 235,345 260,345"
+    ];
+
+    User -> ErrorFeedback [
+        dir=none,
+        label="提交与处理", lp="480,170",
+        taillabel="1..2", tail_lp="120,439",
+        headlabel="0..*", head_lp="854,177",
+        pos="110,447 110,350.33 110,253.67 110,157 354.33,157 598.67,157 843,157 843,166.67 843,176.33 843,186"
+    ];
+
+    DiagramLegend [pos="667,75!", shape=plain, label=<
+        <TABLE BORDER="0" COLOR="#CAD6DF" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+            <TR>
+                <TD WIDTH="153" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#E8F0F7"><FONT POINT-SIZE="11"><B>课程与权限</B></FONT></TD>
+                <TD WIDTH="1088" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#F7F9FB"><FONT POINT-SIZE="11">按课程、成员和操作校验访问权限。首次生成、重试及每次外发均须校验外发授权。</FONT></TD>
+            </TR>
+            <TR>
+                <TD WIDTH="153" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#E7F3F0"><FONT POINT-SIZE="11"><B>视频上传与处理</B></FONT></TD>
+                <TD WIDTH="1088" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#F7F9FB"><FONT POINT-SIZE="11">重试沿用原视频。完整字幕、章节与摘要交付后进入待审核。尝试记录方式留待设计。</FONT></TD>
+            </TR>
+            <TR>
+                <TD WIDTH="153" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#FAF1DF"><FONT POINT-SIZE="11"><B>学生检索与观看</B></FONT></TD>
+                <TD WIDTH="1088" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#F7F9FB"><FONT POINT-SIZE="11">仅返回获授权的已发布内容。点击后重新校验并读取最新起点，章节入口只显示当前视频已确认章节。</FONT></TD>
+            </TR>
+            <TR>
+                <TD WIDTH="153" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#F3E0EC"><FONT POINT-SIZE="11"><B>内容审核与发布</B></FONT></TD>
+                <TD WIDTH="1088" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#F7F9FB"><FONT POINT-SIZE="11">修订保留片段与章节编号。每条反馈只关联一个片段或章节，同一学生对同一目标最多一条未处理反馈。</FONT></TD>
+            </TR>
+        </TABLE>
+    >];
+
+}
+@enddot
