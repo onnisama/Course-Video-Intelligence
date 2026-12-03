@@ -10,20 +10,20 @@ digraph ClassDiagram {
     edge [fontname="Microsoft YaHei", color="#52687B", penwidth=1.12,
           fontcolor="#40586D", fontsize=11, labelfontsize=9.5, arrowsize=0.77];
 
-    CanvasBottomLeft [pos="0,0!", shape=point, width=0, height=0, style=invis];
+    CanvasBottomLeft [pos="0,-57!", shape=point, width=0, height=0, style=invis];
     CanvasTopRight [pos="1320,830!", shape=point, width=0, height=0, style=invis];
     DiagramTitle [pos="660,806!", shape=plain, label=<<FONT POINT-SIZE="20"><B>类图</B></FONT>>];
 
     // A · 课程与权限，UC-CRS-01 至 UC-CRS-06
 
-    Course [pos="440.5,666.5!", shape=plain, label=<
+    Course [pos="440.5,681.5!", shape=plain, label=<
         <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E8F0F7"
-               WIDTH="101" HEIGHT="99" FIXEDSIZE="TRUE">
+               WIDTH="101" HEIGHT="129" FIXEDSIZE="TRUE">
             <TR><TD WIDTH="99" HEIGHT="24" BGCOLOR="#D8E5F0"><FONT POINT-SIZE="13"><B>课程</B></FONT></TD></TR>
             <HR/>
             <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">课程编号<BR ALIGN="LEFT"/>课程名称</FONT></TD></TR>
             <HR/>
-            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">授予成员权限()<BR ALIGN="LEFT"/>撤销成员权限()</FONT></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">创建课程()<BR ALIGN="LEFT"/>编辑课程信息()<BR ALIGN="LEFT"/>授予成员权限()<BR ALIGN="LEFT"/>撤销成员权限()</FONT></TD></TR>
         </TABLE>
     >];
 
@@ -36,39 +36,43 @@ digraph ClassDiagram {
         </TABLE>
     >];
 
-    User [pos="109,478.5!", shape=plain, label=<
+    User [pos="109,468!", shape=plain, label=<
         <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E8F0F7"
-               WIDTH="112" HEIGHT="63" FIXEDSIZE="TRUE">
+               WIDTH="112" HEIGHT="84" FIXEDSIZE="TRUE">
             <TR><TD WIDTH="110" HEIGHT="24" BGCOLOR="#D8E5F0"><FONT POINT-SIZE="13"><B>用户</B></FONT></TD></TR>
             <HR/>
             <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">用户编号<BR ALIGN="LEFT"/>账号状态</FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">验证身份()</FONT></TD></TR>
         </TABLE>
     >];
 
-    LoginSession [pos="100,656.5!", shape=plain, label=<
+    LoginSession [pos="100,675!", shape=plain, label=<
         <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E8F0F7"
-               WIDTH="106" HEIGHT="47" FIXEDSIZE="TRUE">
+               WIDTH="106" HEIGHT="84" FIXEDSIZE="TRUE">
             <TR><TD WIDTH="104" HEIGHT="24" BGCOLOR="#D8E5F0"><FONT POINT-SIZE="13"><B>登录会话</B></FONT></TD></TR>
             <HR/>
             <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">会话状态</FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">识别当前用户()<BR ALIGN="LEFT"/>退出()</FONT></TD></TR>
         </TABLE>
     >];
 
-    CourseAccessControl [pos="623.5,744.5!", shape=plain, label=<
+    CourseAccessControl [pos="623.5,729.5!", shape=plain, label=<
         <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E8F0F7"
-               WIDTH="233" HEIGHT="77" FIXEDSIZE="TRUE">
+               WIDTH="233" HEIGHT="107" FIXEDSIZE="TRUE">
             <TR><TD WIDTH="231" HEIGHT="38" BGCOLOR="#D8E5F0"><FONT POINT-SIZE="10" COLOR="#40586D">«control»</FONT><BR/><FONT POINT-SIZE="13"><B>课程访问控制</B></FONT></TD></TR>
             <HR/>
-            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">校验课程操作权限(课程, 操作)<BR ALIGN="LEFT"/>校验学生视频可见性(视频)</FONT></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">校验创建课程权限()<BR ALIGN="LEFT"/>校验课程操作权限(课程, 操作)<BR ALIGN="LEFT"/>列出获授权课程()<BR ALIGN="LEFT"/>校验学生视频可见性(视频)</FONT></TD></TR>
         </TABLE>
     >];
 
-    ExternalProcessingAuthorization [pos="329.5,550!", shape=plain, label=<
+    ExternalProcessingAuthorization [pos="329.5,542.5!", shape=plain, label=<
         <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E8F0F7"
-               WIDTH="207" HEIGHT="114" FIXEDSIZE="TRUE">
+               WIDTH="207" HEIGHT="129" FIXEDSIZE="TRUE">
             <TR><TD WIDTH="205" HEIGHT="24" BGCOLOR="#D8E5F0"><FONT POINT-SIZE="13"><B>外部处理授权确认</B></FONT></TD></TR>
             <HR/>
-            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">确认时间<BR ALIGN="LEFT"/>允许的服务与数据类别<BR ALIGN="LEFT"/>适用期限<BR ALIGN="LEFT"/>撤销状态</FONT></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">确认时间<BR ALIGN="LEFT"/>允许的服务与数据类别<BR ALIGN="LEFT"/>允许的处理目的<BR ALIGN="LEFT"/>适用期限<BR ALIGN="LEFT"/>撤销状态</FONT></TD></TR>
             <HR/>
             <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">校验本次外发范围(接收方, 目的, 数据)</FONT></TD></TR>
         </TABLE>
@@ -98,21 +102,25 @@ digraph ClassDiagram {
         </TABLE>
     >];
 
-    SubtitleSegment [pos="910,412.5!", shape=plain, label=<
+    SubtitleSegment [pos="910,387!", shape=plain, label=<
         <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E7F3F0"
-               WIDTH="154" HEIGHT="109" FIXEDSIZE="TRUE">
+               WIDTH="154" HEIGHT="160" FIXEDSIZE="TRUE">
             <TR><TD WIDTH="152" HEIGHT="24" BGCOLOR="#D7EBE6"><FONT POINT-SIZE="13"><B>字幕片段</B></FONT></TD></TR>
             <HR/>
             <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">片段编号<BR ALIGN="LEFT"/>字幕文本<BR ALIGN="LEFT"/>起始时间<BR ALIGN="LEFT"/>结束时间<BR ALIGN="LEFT"/>确认状态</FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">校对文本()<BR ALIGN="LEFT"/>修正时间戳()<BR ALIGN="LEFT"/>确认()</FONT></TD></TR>
         </TABLE>
     >];
 
-    Chapter [pos="626.5,241!", shape=plain, label=<
+    Chapter [pos="626.5,223!", shape=plain, label=<
         <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E7F3F0"
-               WIDTH="147" HEIGHT="124" FIXEDSIZE="TRUE">
+               WIDTH="147" HEIGHT="160" FIXEDSIZE="TRUE">
             <TR><TD WIDTH="145" HEIGHT="24" BGCOLOR="#D7EBE6"><FONT POINT-SIZE="13"><B>章节</B></FONT></TD></TR>
             <HR/>
             <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">章节编号<BR ALIGN="LEFT"/>标题<BR ALIGN="LEFT"/>起始时间<BR ALIGN="LEFT"/>结束时间<BR ALIGN="LEFT"/>章节摘要<BR ALIGN="LEFT"/>确认状态</FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">修订章节与时间()<BR ALIGN="LEFT"/>确认()</FONT></TD></TR>
         </TABLE>
     >];
 
@@ -154,7 +162,7 @@ digraph ClassDiagram {
 
     // D · 内容审核与发布，UC-REV-01 至 UC-REV-05
 
-    ReviewSubmission [pos="333.5,452!", shape=plain, label=<
+    ReviewSubmission [pos="333.5,437!", shape=plain, label=<
         <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#F3E0EC"
                WIDTH="147" HEIGHT="62" FIXEDSIZE="TRUE">
             <TR><TD WIDTH="145" HEIGHT="24" BGCOLOR="#E5BED8"><FONT POINT-SIZE="13"><B>审核提交记录</B></FONT></TD></TR>
@@ -163,21 +171,23 @@ digraph ClassDiagram {
         </TABLE>
     >];
 
-    RevisionLog [pos="333.5,344!", shape=plain, label=<
+    RevisionLog [pos="333.5,329!", shape=plain, label=<
         <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#F3E0EC"
-               WIDTH="147" HEIGHT="78" FIXEDSIZE="TRUE">
+               WIDTH="147" HEIGHT="108" FIXEDSIZE="TRUE">
             <TR><TD WIDTH="145" HEIGHT="24" BGCOLOR="#E5BED8"><FONT POINT-SIZE="13"><B>修改留痕</B></FONT></TD></TR>
             <HR/>
-            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">原值<BR ALIGN="LEFT"/>修改后值<BR ALIGN="LEFT"/>操作时间</FONT></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">目标类型（片段或章节）<BR ALIGN="LEFT"/>目标编号<BR ALIGN="LEFT"/>原值<BR ALIGN="LEFT"/>修改后值<BR ALIGN="LEFT"/>操作时间</FONT></TD></TR>
         </TABLE>
     >];
 
-    ErrorFeedback [pos="843.5,217.5!", shape=plain, label=<
+    ErrorFeedback [pos="843.5,192!", shape=plain, label=<
         <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#F3E0EC"
-               WIDTH="147" HEIGHT="63" FIXEDSIZE="TRUE">
+               WIDTH="147" HEIGHT="114" FIXEDSIZE="TRUE">
             <TR><TD WIDTH="145" HEIGHT="24" BGCOLOR="#E5BED8"><FONT POINT-SIZE="13"><B>错误反馈</B></FONT></TD></TR>
             <HR/>
-            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">反馈内容<BR ALIGN="LEFT"/>处理状态</FONT></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">反馈内容<BR ALIGN="LEFT"/>处理状态<BR ALIGN="LEFT"/>提交时间</FONT></TD></TR>
+            <HR/>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">提交反馈()<BR ALIGN="LEFT"/>标记已处理()</FONT></TD></TR>
         </TABLE>
     >];
 
@@ -215,7 +225,7 @@ digraph ClassDiagram {
     CourseAccessControl -> Video [
         style=dashed, arrowhead=vee,
         label="检查可见性", lp="702,594",
-        pos="e,667,550 667,706 667,656.33 667,606.67 667,557"
+        pos="e,667,550 667,676 667,636.33 667,596.67 667,557"
     ];
 
     Video -> ExternalProcessingAuthorization [
@@ -298,10 +308,10 @@ digraph ClassDiagram {
 
     Video -> ReviewSubmission [
         dir=none,
-        label="审核提交", lp="463,465",
+        label="审核提交", lp="463,450",
         taillabel="1", tail_lp="568,484",
-        headlabel="0..*", head_lp="422,444",
-        pos="580,473 560,473 540,473 520,473 520,466 520,459 520,452 482.33,452 444.67,452 407,452"
+        headlabel="0..*", head_lp="422,429",
+        pos="580,473 560,473 540,473 520,473 520,461 520,449 520,437 482.33,437 444.67,437 407,437"
     ];
 
     Video -> RevisionLog [
@@ -323,9 +333,9 @@ digraph ClassDiagram {
     SubtitleSegment -> ErrorFeedback [
         dir=none,
         label="关联片段", lp="877,296",
-        taillabel="0..1", tail_lp="920,350",
+        taillabel="0..1", tail_lp="920,299",
         headlabel="0..*", head_lp="854,260",
-        pos="910,358 910,333 910,308 910,283 887.67,283 865.33,283 843,283 843,271.67 843,260.33 843,249"
+        pos="910,307 910,299 910,291 910,283 887.67,283 865.33,283 843,283 843,271.67 843,260.33 843,249"
     ];
 
     // 单一互斥约束连接两条反馈关联。定位点只用于绘制虚线。
@@ -341,22 +351,22 @@ digraph ClassDiagram {
 
     CourseAccessControl -> LoginSession [
         style=dashed, arrowhead=vee,
-        pos="e,100,680 507,760 371.33,760 235.67,760 100,760 100,735.67 100,711.33 100,687"
+        pos="e,100,717 507,776 371.33,776 235.67,776 100,776 100,758.67 100,741.33 100,724"
     ];
 
     CourseAccessControl -> CourseMember [
         style=dashed, arrowhead=vee,
-        pos="e,271,680 507,733 428.33,733 349.67,733 271,733 271,717.67 271,702.33 271,687"
+        pos="e,271,680 507,753 428.33,753 349.67,753 271,753 271,731 271,709 271,687"
     ];
 
     // 记录的操作者与反馈处理
 
     User -> ReviewSubmission [
         dir=none,
-        label="助教提交", lp="235,464",
+        label="助教提交", lp="235,449",
         taillabel="1", tail_lp="173,492",
-        headlabel="0..*", head_lp="243,444",
-        pos="165,480 180,480 195,480 210,480 210,470.67 210,461.33 210,452 226.67,452 243.33,452 260,452"
+        headlabel="0..*", head_lp="243,429",
+        pos="165,480 180,480 195,480 210,480 210,465.67 210,451.33 210,437 226.67,437 243.33,437 260,437"
     ];
 
     User -> RevisionLog [
@@ -369,13 +379,13 @@ digraph ClassDiagram {
 
     User -> ErrorFeedback [
         dir=none,
-        label="提交与处理", lp="480,170",
-        taillabel="1..2", tail_lp="120,439",
-        headlabel="0..*", head_lp="854,177",
-        pos="110,447 110,350.33 110,253.67 110,157 354.33,157 598.67,157 843,157 843,166.67 843,176.33 843,186"
+        label="1 名学生提交，可由 1 名有权限的教师或助教处理", lp="480,113",
+        taillabel="1..2", tail_lp="120,418",
+        headlabel="0..*", head_lp="854,126",
+        pos="110,426 110,317.33 110,208.67 110,100 354.33,100 598.67,100 843,100 843,111.67 843,123.33 843,135"
     ];
 
-    DiagramLegend [pos="667,75!", shape=plain, label=<
+    DiagramLegend [pos="667,18!", shape=plain, label=<
         <TABLE BORDER="0" COLOR="#CAD6DF" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
             <TR>
                 <TD WIDTH="153" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#E8F0F7"><FONT POINT-SIZE="11"><B>课程与权限</B></FONT></TD>
@@ -391,7 +401,7 @@ digraph ClassDiagram {
             </TR>
             <TR>
                 <TD WIDTH="153" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#F3E0EC"><FONT POINT-SIZE="11"><B>内容审核与发布</B></FONT></TD>
-                <TD WIDTH="1088" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#F7F9FB"><FONT POINT-SIZE="11">修订保留片段与章节编号。每条反馈恰好关联一个字幕片段或一个章节，同一学生对同一目标最多一条未处理反馈。</FONT></TD>
+                <TD WIDTH="1088" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#F7F9FB"><FONT POINT-SIZE="11">修订沿用片段与章节编号，留痕按目标类型和编号追溯。每条反馈恰好关联一个字幕片段或一个章节，同一学生对同一目标最多一条未处理反馈。</FONT></TD>
             </TR>
         </TABLE>
     >];
