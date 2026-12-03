@@ -115,8 +115,8 @@ ReviewSubmission -[hidden]down- RevisionLog
 
 User "1" -down- "0..*" RevisionLog : 操作人
 
-Chapter "0..1" -down- "0..*" ErrorFeedback : 关联章节
-SubtitleSegment "0..1" -down- "0..*" ErrorFeedback : 关联片段
+Chapter "0..1" -down- "0..*" ErrorFeedback : {xor} 关联章节
+SubtitleSegment "0..1" -down- "0..*" ErrorFeedback : {xor} 关联片段
 User "1..2" -down- "0..*" ErrorFeedback : 提交与处理
 
 note left of CourseMember
