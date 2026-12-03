@@ -16,14 +16,14 @@ digraph ClassDiagram {
 
     // A · 课程与权限，UC-CRS-01 至 UC-CRS-06
 
-    Course [pos="440.5,681.5!", shape=plain, label=<
+    Course [pos="440.5,696.5!", shape=plain, label=<
         <TABLE BORDER="1" COLOR="#8296A6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="#E8F0F7"
-               WIDTH="101" HEIGHT="129" FIXEDSIZE="TRUE">
+               WIDTH="101" HEIGHT="159" FIXEDSIZE="TRUE">
             <TR><TD WIDTH="99" HEIGHT="24" BGCOLOR="#D8E5F0"><FONT POINT-SIZE="13"><B>课程</B></FONT></TD></TR>
             <HR/>
             <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">课程编号<BR ALIGN="LEFT"/>课程名称</FONT></TD></TR>
             <HR/>
-            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">创建课程()<BR ALIGN="LEFT"/>编辑课程信息()<BR ALIGN="LEFT"/>授予成员权限()<BR ALIGN="LEFT"/>撤销成员权限()</FONT></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="11">创建课程()<BR ALIGN="LEFT"/>编辑课程信息()<BR ALIGN="LEFT"/>授予成员权限()<BR ALIGN="LEFT"/>撤销成员权限()<BR ALIGN="LEFT"/>列出已上传视频()<BR ALIGN="LEFT"/>列出课程反馈()</FONT></TD></TR>
         </TABLE>
     >];
 
@@ -351,12 +351,12 @@ digraph ClassDiagram {
 
     CourseAccessControl -> LoginSession [
         style=dashed, arrowhead=vee,
-        pos="e,100,717 507,776 371.33,776 235.67,776 100,776 100,758.67 100,741.33 100,724"
+        pos="e,100,717 551,783 551,788.67 551,794.33 551,800 400.67,800 250.33,800 100,800 100,774.67 100,749.33 100,724"
     ];
 
     CourseAccessControl -> CourseMember [
         style=dashed, arrowhead=vee,
-        pos="e,271,680 507,753 428.33,753 349.67,753 271,753 271,731 271,709 271,687"
+        pos="e,271,680 522,783 522,784.67 522,786.33 522,788 438.33,788 354.67,788 271,788 271,754.33 271,720.67 271,687"
     ];
 
     // 记录的操作者与反馈处理
@@ -397,7 +397,7 @@ digraph ClassDiagram {
             </TR>
             <TR>
                 <TD WIDTH="153" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#FAF1DF"><FONT POINT-SIZE="11"><B>学生检索与观看</B></FONT></TD>
-                <TD WIDTH="1088" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#F7F9FB"><FONT POINT-SIZE="11">仅返回获授权的已发布内容。点击后重新校验并读取最新起点，章节入口只显示当前视频已确认章节。</FONT></TD>
+                <TD WIDTH="1088" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#F7F9FB"><FONT POINT-SIZE="11">仅返回获授权的已发布内容。点击后重新校验并读取最新起点。当前视频已发布且学生有权查看时，章节目录仅显示该视频中已确认的章节。</FONT></TD>
             </TR>
             <TR>
                 <TD WIDTH="153" HEIGHT="24" ALIGN="LEFT" BGCOLOR="#F3E0EC"><FONT POINT-SIZE="11"><B>内容审核与发布</B></FONT></TD>
