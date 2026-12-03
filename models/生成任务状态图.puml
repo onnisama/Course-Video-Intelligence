@@ -34,14 +34,19 @@ state "失败" as Failed #F9EDEB
 
 [*] -down-> Processing
 Processing -down-> Succeeded : 完整结果已生成\n并关联原视频
-Processing -right-> Failed : 生成失败\n/ 显示失败提示
+Processing -right-> Failed : 生成失败或\n外发授权校验未通过\n/ 显示失败提示
 Failed -left-> Processing : 用原视频重试\n[满足重试条件]
 Succeeded -down-> [*]
 
 note left of Processing
-    **首次发起**
-    教师有处理权限，原视频已保存。
-    外发授权有效，并覆盖语音识别与章节生成。
+    **发起与外发校验**
+    首次发起须有处理权限，原视频已保存，
+    且外发授权覆盖语音识别与章节生成。
+    首次或重试前校验未通过，拒绝发起。
+    每次外发前复核授权有效性和范围。
+    授权缺失、失效、撤销或超范围时，
+    阻止本次调用并提示原因，
+    保留原视频与已有处理记录。
 end note
 
 note right of Failed
@@ -57,5 +62,7 @@ note right of Succeeded
     一并交付字幕、章节和摘要。
     视频进入待审核。
     字幕片段和章节初始为待确认。
+    重试成功只替换失败任务的临时产物，
+    保留已有审核稿和已发布内容。
 end note
 @enduml
