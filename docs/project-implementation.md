@@ -119,7 +119,9 @@ Issue 标题使用 `[英文类型] 中文描述` 格式。类型按以下写法�
 
 ### Git 分支与提交
 
-- `main` 为受保护的稳定分支，所有改动在对应 Issue 的独立工作分支上进行，经 PR 合入 `main`。
+- `dev` 是组内开发集成分支。业务功能、修复和配套测试从 `dev` 创建对应 Issue 的独立工作分支，经 PR 评审和 CI 检查后合回 `dev`，在本地或组内开发环境联调。
+- `main` 是受保护的稳定分支，承载课程检查点和可交付版本。独立的课程材料从 `main` 创建 `docs/*` 分支，经 PR 合入 `main`。需要随代码一起评审的设计、接口和测试文档随相应业务 PR 一起提交。
+- 课程材料合入 `main` 后，将 `main` 同步到 `dev`，让开发使用已评审的需求和设计。一个增量在 `dev` 验收后，以 `dev` 为来源、`main` 为目标发起交付 PR，核对分支差异均属于本次交付范围。尚在开发的任务留在各自的工作分支。
 
 分支名建议使用英文类型和以连字符连接的小写英文短名，例如 `feature/transcript-search`。分支类型按改动内容选择。
 
@@ -138,9 +140,17 @@ Commit 首行建议采用 Conventional Commits 格式 `type(scope): 中文描述
 
 ### 拉取、同步与推送
 
-以下用 `origin` 表示团队仓库，`docs/git-workflow` 表示工作分支。按顺序逐条执行，遇到错误先处理。切换分支或合并前先用 `git status` 确认当前分支和工作区，妥善保存未提交的改动。
+以下用 `origin` 表示团队仓库。切换分支或合并前先用 `git status` 确认当前分支和工作区，妥善保存未提交的改动。首次共享 `dev` 时，由仓库维护者按授权建立远程 `dev`。
 
-**开始新任务**。确认 Issue 后，从已同步的 `main` 创建工作分支。
+**开始业务任务**。确认 Issue 后，从已同步的 `dev` 创建工作分支，PR 的目标选 `dev`。首次在本地检出 `dev` 时，先按下文的跟踪方式检出 `origin/dev`。
+
+```bash
+git switch dev
+git pull --ff-only origin dev
+git switch -c feature/course-members
+```
+
+**开始课程文档任务**。确认 Issue 后，从已同步的 `main` 创建文档分支，PR 的目标选 `main`。
 
 ```bash
 git switch main
@@ -148,21 +158,29 @@ git pull --ff-only origin main
 git switch -c docs/git-workflow
 ```
 
-**接手已有远程分支**。本地首次检出时建立跟踪关系。本地已有该分支时，切换到它并用 `git pull --ff-only` 拉取对应上游。
+**接手已有远程分支**。以首次检出共享 `dev` 为例，其他远程分支替换相应分支名。本地已有该分支时，切换到它并用 `git pull --ff-only` 拉取对应上游。
 
 ```bash
 git fetch origin
-git switch --track origin/docs/git-workflow
+git switch --track origin/dev
 ```
 
-**同步开发进度**。日常同步同名远程工作分支时用 `git pull --ff-only`。需要将最新 `main` 纳入当前工作分支时，先确认仍在工作分支，再执行下列命令。
+**同步工作分支**。日常同步同名远程分支时用 `git pull --ff-only`。需要纳入最新的 PR 目标分支时，先确认仍在工作分支，再合并 `origin/dev`（业务工作分支）或 `origin/main`（课程文档分支）。以下以业务工作分支为例。
 
 ```bash
 git fetch origin
-git merge origin/main
+git merge origin/dev
 ```
 
 如果本地和远程工作分支已分歧，先 `git fetch origin`，用 `git log --oneline --left-right HEAD...origin/docs/git-workflow` 查看双方提交。与协作者确认后，在当前工作分支上执行 `git merge origin/docs/git-workflow`。如有冲突，解决并完成此次合并后复查改动、重跑适用检查，保留已发布的提交历史。
+
+**同步课程进度**。课程材料合入 `main` 后，从最新的 `origin/dev` 建同步分支，把 `origin/main` 合入该分支，经 PR 合回 `dev`。有冲突时先在同步分支解决，再确认需求、设计和实现相符。
+
+```bash
+git fetch origin
+git switch --no-track -c chore/sync-main-to-dev origin/dev
+git merge origin/main
+```
 
 **推送工作分支**。提交并检查改动后，首次推送用 `-u` 建立上游，后续推送显式指定同一分支。因远程有新提交而被拒绝时，先在当前分支执行 `git pull --ff-only`。如果提示两端已分歧，按上面的分歧处理流程同步后再推送。
 
@@ -173,28 +191,28 @@ git push -u origin docs/git-workflow
 git push origin docs/git-workflow
 ```
 
-**PR 合并后更新本地**。确认工作区已妥善保存，切回 `main` 并拉取最新合并结果。
+**PR 合并后更新本地**。确认工作区已妥善保存，切回 PR 的目标分支并拉取最新结果。以下以业务 PR 为例，课程文档和交付 PR 将命令中的 `dev` 替换为 `main`。
 
 ```bash
-git switch main
-git pull --ff-only origin main
+git switch dev
+git pull --ff-only origin dev
 ```
 
 ### Pull Request
 
 - PR 标题沿用 Issue 的 `[英文类型] 中文描述` 格式，按 PR 实际提交的改动拟定，例如 `[Feature] 实现字幕关键词检索与时间戳跳转` 或 `[Task] 完善项目仓库协作规范`。
 - 每个 PR **必须关联一个主 Issue**，并在正文写明为什么做（变更目的）和做了什么（主要改动）。同时列出关联 Issue、实际运行的测试命令与结果、风险和 AI 参与情况。相关 Issue 可作为补充引用。
-- PR 目标为 `main` 且完整解决 Issue 时，在正文使用 `Closes #42`，使 GitHub 在合并时关闭该 Issue。只完成部分工作或仅作背景引用时，使用普通引用 `关联 #42`，保持 Issue 的状态由其验收进度决定。见 [GitHub 的 PR 与 Issue 关联说明](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue)。
-- 评审者核对 Issue 关联、改动范围和验收证据。至少一名非作者团队成员批准，所需检查通过，且冲突与评审讨论已解决后，使用 GitHub 的 **Create a merge commit** 将 PR 合入 `main`，保留分支提交历史。见 [GitHub 合并方式说明](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/about-merge-methods-on-github)。
+- 目标为 `dev` 的 PR 使用普通引用 `关联 #123`，合并后记录组内集成或验收结果。目标为 `main` 且完整解决 Issue 时使用 `Closes #123`，使 GitHub 在合并时关闭该 Issue。部分交付继续使用普通引用，按验收进度跟踪 Issue。[GitHub 的 PR 与 Issue 关联说明](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue)
+- `dev` 和 `main` 的 PR 均由评审者核对 Issue、改动范围和验收证据。合并前须有至少一名非作者团队成员批准，所需检查通过，且冲突与评审讨论已解决。合入 `main` 时使用 GitHub 的 **Create a merge commit**，保留分支提交历史。[GitHub 合并方式说明](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/about-merge-methods-on-github)
 - 不得通过无意义拆分提交或 PR 数量制造虚假贡献。
 
 ### 质量保障
 
 - 每项核心功能应有明确验收标准。
 - 新增或修改业务逻辑时同步增加或更新测试。
-- 配置 GitHub Actions 在 push 时自动运行单元测试，合并前以 CI 通过为门禁。
+- GitHub Actions 在推送和 PR 时运行检查，合并前以 CI 通过为门禁。[CI 工作流](../.github/workflows/ci.yml)
 - 测试失败时不得以跳过测试或屏蔽检查的方式绕过质量门禁。
-- 按交付计划通过 Actions 自动部署可运行系统，并为每个增量保留 Release 和部署证据。
+- 启用自动部署后，`main` 的 push CI 成功触发组员联调环境 `18081` 的更新。交付版本部署后按增量计划复验，并保留 Release 和部署证据。[联调部署说明](../deploy/README.md#自动发布到组员联调环境)
 - 需求、设计、实现和测试之间应保持可追溯关系。
 
 ## 安全与数据合规
