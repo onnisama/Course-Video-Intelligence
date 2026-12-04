@@ -1,0 +1,84 @@
+@startuml
+title 学生检索与观看类图片段
+skinparam defaultFontName PingFang SC
+skinparam defaultFontSize 19
+skinparam titleFontSize 24
+skinparam backgroundColor white
+skinparam defaultFontColor #222222
+skinparam ArrowColor #333333
+skinparam shadowing false
+skinparam roundCorner 0
+skinparam dpi 220
+skinparam classBackgroundColor white
+skinparam classBorderColor #333333
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+skinparam nodesep 38
+skinparam ranksep 55
+hide circle
+hide empty members
+' Task #40；SRS v1.0 §3.2.2、§4.2、§5.2、§6.2
+' UC-SRC-01：RetrievalControl / CourseAccessControl / Course / Video / SubtitleSegment
+' UC-SRC-02：SearchResult / SearchPage；UC-SRC-03：读取前后文()
+' UC-SRC-04：请求字幕起点跳转() / VideoPlayer；UC-SRC-05：Chapter / 请求章节起点跳转()
+' 共享别名沿用 A/C/D。省略跨模块重复属性与非必要依赖，完整职责见交接说明。
+
+package "课程与视频" {
+ class "课程" as Course
+ class "视频" as Video {
+   视频编号
+   视频名称
+   视频状态
+   视频时长
+ }
+ class "字幕片段" as SubtitleSegment {
+   片段编号
+   字幕文本
+   起始时间
+   结束时间
+ }
+ class "章节" as Chapter {
+   章节编号
+   起始时间
+   确认状态
+ }
+ Course "1" -- "0..*" Video
+ Video "1" -- "0..*" SubtitleSegment
+ Video "1" -- "0..*" Chapter
+}
+
+class "搜索命中" as SearchResult <<value>> {
+ 视频编号与名称
+ 片段编号
+ 命中字幕
+ 字幕起始时间
+}
+SubtitleSegment "1" -- "0..*" SearchResult
+
+package "检索与观看" {
+ class "课程检索页" as SearchPage <<boundary>>
+ class "检索与观看控制" as RetrievalControl <<control>> {
+   搜索课程字幕()
+   读取前后文()
+   请求字幕起点跳转()
+   读取当前视频章节()
+   请求章节起点跳转()
+ }
+ class "课程访问控制" as CourseAccessControl <<control>> {
+   校验课程操作权限()
+   校验学生视频可见性()
+ }
+ class "视频播放器" as VideoPlayer <<boundary>> {
+   定位到时间点()
+ }
+ SearchPage ..> RetrievalControl : 请求
+ RetrievalControl ..> CourseAccessControl : 校验
+ SearchPage ..> VideoPlayer : 打开并定位
+}
+RetrievalControl ..> SearchResult : 返回
+
+legend bottom left
+  搜索命中是临时结果；点击时重新验权并读取最新字幕起点。
+  前后文只取同视频相邻片段；章节入口只显示当前视频的已发布、已确认章节。
+endlegend
+@enduml
