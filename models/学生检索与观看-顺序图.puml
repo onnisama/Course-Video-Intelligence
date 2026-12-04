@@ -42,7 +42,7 @@ alt 无结果
     RetrievalControl --> SearchPage : 返回空结果
     SearchPage --> Student : 显示“无搜索结果”
 else 有结果
-    RetrievalControl --> SearchPage : 视频名称、命中字幕、起始时间
+    RetrievalControl --> SearchPage : 视频名称、命中字幕、起始时间、片段编号
     SearchPage --> Student : 显示可点击的结果
 end
 
@@ -67,9 +67,9 @@ opt 有可见结果，学生点击时间点
     Content --> RetrievalControl : 所属关系与当前发布状态
     RetrievalControl -> CourseAccessControl : 核对归属、访问权限及发布状态
     CourseAccessControl --> RetrievalControl : 检查结果
-    alt 权限已撤销或登录失效
+    alt 未登录、课程归属不符或无访问权限
         RetrievalControl --> SearchPage : 拒绝访问
-    else 视频已撤回发布
+    else 目标视频未发布（含已撤回发布）
         RetrievalControl --> SearchPage : 拒绝播放
     else 校验通过
         RetrievalControl -> Content : 读取最新起点及视频信息
