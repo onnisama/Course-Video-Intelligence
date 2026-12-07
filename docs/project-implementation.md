@@ -60,7 +60,6 @@
 ```text
 .
 ├── .github/              # Issue / PR 模板、GitHub Actions
-├── api/                  # API 契约（如采用 OpenAPI）
 ├── backend/              # 后端业务服务
 ├── frontend/             # Vue 前端
 ├── database/             # 数据库初始化、迁移和测试数据
@@ -77,6 +76,7 @@
 
 - `README.md` 和 `AGENTS.md` 位于仓库根目录。
 - `docs/` 统一存放课程要求的项目文档、需求规约、分析模型、设计规约、测试报告和迭代回顾。
+- `docs/design/` 维护[数据库 ER 图](design/database-er.md)和 [OpenAPI 契约](design/openapi.yaml)，分别与迁移和接口实现同步。
 - 文档随仓库进行版本管理，修改通过分支和 PR 提交。
 - 只在相应课程阶段创建和维护文档，不提前创建大量空白模板。
 - 每张模型图的源文件独立入库，单独提交一个 PR，并与对应的需求和设计保持一致。
