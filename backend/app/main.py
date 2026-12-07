@@ -1,12 +1,11 @@
-"""FastAPI 应用入口。
-
-骨架阶段只提供健康检查接口，用于验证前端代理、本地启动和 CI 链路是否通畅。
-业务接口按 v0.1 后续任务逐步加入。
-"""
+"""FastAPI 应用入口。"""
 
 from fastapi import FastAPI
 
+from app.auth_routes import router as auth_router
+
 app = FastAPI(title="Course Video Intelligence API", version="0.1.0")
+app.include_router(auth_router)
 
 
 @app.get("/api/health")
