@@ -147,6 +147,12 @@ def test_cookie_name_uses_process_environment_then_dotenv(monkeypatch, tmp_path)
         create_app()
 
 
+def test_app_rejects_reserved_cookie_name_at_startup(monkeypatch):
+    monkeypatch.setenv("AUTH_COOKIE_NAME", "Path")
+    with pytest.raises(ValueError, match="AUTH_COOKIE_NAME.*保留"):
+        create_app()
+
+
 def test_distinct_cookie_names_isolate_sessions_across_ports(login_fixture, monkeypatch):
     first_engine, _, first_identity, password = login_fixture
     second_engine = sa.create_engine(

@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
+from http.cookies import CookieError, SimpleCookie
 import re
 from typing import Annotated
 
@@ -25,6 +26,11 @@ def get_auth_cookie_name() -> str:
     name = load_settings().get("AUTH_COOKIE_NAME") or DEFAULT_COOKIE_NAME
     if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name):
         raise ValueError("AUTH_COOKIE_NAME 必须是有效的 Cookie 名称。")
+    try:
+        cookie = SimpleCookie()
+        cookie[name] = ""
+    except CookieError as exc:
+        raise ValueError("AUTH_COOKIE_NAME 不能使用 Cookie 保留属性名。") from exc
     return name
 
 
