@@ -107,7 +107,7 @@
 
 ## 本地运行
 
-以下命令在仓库根目录执行。首次运行需安装依赖，之后可直接启动。
+每位组员可在自己的电脑上按下面顺序启动并验收登录功能。首次使用从仓库根目录开始；每段命令注明了执行目录。
 
 ### 环境要求
 
@@ -118,72 +118,88 @@
 | pnpm | 11.1.1 | 前端包管理器，版本由 `frontend/package.json` 的 `packageManager` 字段固定 |
 | Docker Compose | 支持 `up --wait` | 启动本地 PostgreSQL |
 
-### 启动本地 PostgreSQL
+### 1. 启动本地 PostgreSQL
 
-启动 Docker 后，首次使用时将根目录的 `.env.example` 复制为 `.env`，填写自己的本地开发密码 `POSTGRES_PASSWORD`。默认端口为 `5432`。如果端口已被占用，修改 `.env` 中的 `POSTGRES_PORT`。
+启动 Docker。首次使用时将仓库根目录的 `.env.example` 复制为 `.env`，填写自己的本地开发数据库密码 `POSTGRES_PASSWORD`。已有 `.env` 时沿用现有配置。默认端口为 `5432`，被占用时可在 `.env` 中修改 `POSTGRES_PORT`。
 
 ```bash
 docker compose up -d --wait db
 docker compose ps db
-docker compose exec db psql -h 127.0.0.1 -U course_video -d course_video -W -tAc 'SELECT 1'
 ```
 
-容器状态应为 `healthy`。最后一条命令使用示例中的用户名和库名，输入本地密码后应输出 `1`。本机客户端使用 `127.0.0.1` 和 `.env` 中的 `POSTGRES_PORT` 连接。
+容器状态应为 `healthy`。本机后端通过 `127.0.0.1` 和 `.env` 中的端口连接。
 
 执行 `docker compose down` 可停止开发数据库，数据保存在 `postgres_data` 命名卷中。用户名、库名和密码在数据卷首次初始化时生效。
 
-### 启动后端
+### 2. 安装后端依赖
+
+从仓库根目录进入 `backend/`，创建虚拟环境。已有 `.venv` 时直接激活。
 
 ```bash
 cd backend
 python -m venv .venv
+```
 
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
-# macOS / Linux
-source .venv/bin/activate
+Windows PowerShell 使用 `.venv` 下的激活脚本：
 
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+macOS 或 Linux 使用 `source .venv/bin/activate`。激活后，在 `backend/` 下安装依赖。若 Windows 终端限制运行激活脚本，可把下文的 `python` 改为 `.\.venv\Scripts\python.exe`。
+
+```bash
 python -m pip install -r requirements-dev.txt
-python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-验证健康检查：
+### 3. 执行迁移并创建本地测试账号
 
-```bash
-curl http://127.0.0.1:8000/api/health
-# {"status":"ok"}
-```
-
-运行后端测试：
-
-```bash
-cd backend
-python -m pytest
-```
-
-### 检查后端数据库连接并执行迁移
-
-启动 PostgreSQL 并安装后端依赖后，在 `backend/` 目录执行以下命令。后端和 Alembic 都读取仓库根目录的 `.env`，进程环境变量优先。`POSTGRES_HOST` 默认为 `127.0.0.1`。如果本地密码含 `$`、`#` 或空格，在 `.env` 中用单引号包住该值。
+保持在 `backend/`，连接本地 PostgreSQL 并将数据库迁移到当前分支的最新版本。后端和 Alembic 都读取仓库根目录的 `.env`，进程环境变量优先。如果本地数据库密码含 `$`、`#` 或空格，在 `.env` 中用单引号包住该值。
 
 ```bash
 python -m app.database
 python -m alembic upgrade head
-python -m alembic current
+python -m alembic current --check-heads
 ```
 
-连接检查应输出 `1`，迁移状态应显示 `0001 (head)`。`0001` 建立 Alembic 版本基线，业务表由后续功能的迁移创建。运行数据库集成检查时使用单独的本地或 CI 测试库。
+连接检查应输出 `1`，当前登录功能的迁移状态应显示 `0002 (head)`。迁移创建账号和会话表，测试账号通过下列命令另行创建。
 
-### 启动前端
+在同一个 `backend/` 终端创建本地测试账号。按提示自设测试密码，输入时终端不会显示字符。已有同名测试账号时，可用原密码登录，或换一个测试账号名。
 
-另开一个终端：
+```bash
+python -m app.seed_auth_account demo-user
+```
+
+### 4. 启动后端和前端
+
+在当前 `backend/` 终端启动 FastAPI，并保持终端运行。
+
+```bash
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+另开一个终端，从仓库根目录进入 `frontend/`。
 
 ```bash
 cd frontend
-pnpm install
+pnpm install --frozen-lockfile
 pnpm run dev
 ```
 
-浏览器访问 <http://127.0.0.1:5173>。页面经 Vite 开发代理请求 `/api/health` 并显示后端连接状态；后端未启动时页面显示连接失败，可点击「重新检查」重试。若端口 5173 已被占用，Vite 会报错退出，释放端口后再启动。
+### 5. 验收登录与退出
+
+浏览器打开 <http://127.0.0.1:5173>，页面底部应显示「服务运行正常」。登录和退出使用此同源前端入口。若 Vite 报端口 `5173` 被占用，释放端口后再启动。
+
+1. 使用测试账号和错误密码登录，确认页面显示登录错误。
+2. 使用正确密码登录，确认「当前账号」显示输入的测试账号名。
+3. 刷新页面，确认仍显示该账号。
+4. 点击「退出登录」再刷新，确认回到登录页。此时访问 <http://127.0.0.1:5173/api/auth/me> 应得到 `401`，响应错误码为 `AUTH_REQUIRED`。
+
+`/api/health` 用于检查后端响应，登录验收以这四步为准。登录会话默认有效 8 小时，退出撤销当前会话。使用 HTTP 客户端向登录或退出接口发 POST 时，`Origin` 须与前端入口一致。
+
+如果同一浏览器通过同一主机名访问多个实例，即使端口不同，也要为每个实例在 `.env` 或进程环境中设置不同的 `AUTH_COOKIE_NAME` 并重启后端。本地默认 `coursemind_session`。更换实例的 Cookie 名称后，重新登录该实例即可继续使用。
+
+在已激活虚拟环境的 `backend/` 下运行 `python -m pytest -q`，可自动验证错误凭据、跨源请求拦截和退出后旧会话失效。
 
 其他前端命令：
 
@@ -194,7 +210,7 @@ pnpm run build       # 类型检查 + 生产构建，产物在 frontend/dist/
 
 ### 持续集成
 
-`.github/workflows/ci.yml` 在 push 和 Pull Request 时运行后端测试、数据库连接与迁移检查、前端类型检查与构建。后端任务使用专用的临时 PostgreSQL 服务，校验连接、执行迁移并检查所有最新版本均已应用。
+`.github/workflows/ci.yml` 在 push 和 Pull Request 时运行 OpenAPI 契约校验、后端测试、数据库连接与迁移检查、前端类型检查与构建。后端任务使用专用的临时 PostgreSQL 服务，校验连接、执行迁移并检查所有最新版本均已应用。
 
 组内服务器的启动、验证和回滚步骤见[联调环境部署说明](deploy/README.md)。
 
@@ -218,6 +234,8 @@ docker compose version
 ### 2. 配置环境、构建并迁移
 
 首次部署时执行下面的命令，并用文本编辑器在 `.env.production` 中设置专用的 `POSTGRES_PASSWORD` 和 `PROD_IMAGE_TAG`。建议用第 1 步确认的提交 SHA 作为镜像标签。容器内的数据库地址固定为 `db:5432`，模板中的 `POSTGRES_HOST` 和 `POSTGRES_PORT` 供本地开发使用。启动 Web 容器前，确认 ECS 的 TCP `80` 入方向规则仍限制在获准范围内。升级已有数据库前，由团队确认备份和迁移方案。
+
+生产 Compose 模板默认使用 `coursemind_production_session`。同一个浏览器主机上的其他实例可在各自的环境文件设置不同的 `AUTH_COOKIE_NAME`。
 
 ```bash
 umask 077
@@ -259,8 +277,6 @@ dc exec -T backend python -m app.database
 dc exec -T backend python -m alembic current --check-heads
 ```
 
-确认公网发布条件和备案要求后，由部署负责人在阿里云 ECS 安全组添加 TCP `80` 入方向规则，授权范围按组内测试需要配置。复核 `8000` 和 `5432` 的入方向权限。随后请组员用浏览器打开服务器公网 IP，确认页面显示「连接成功」，并检查 `/api/health`。HTTP 暂用于课程组内测试，传输不具备 HTTPS 加密保护，测试使用合成数据。中国内地服务器通过公网 IP 提供 Web 服务也适用备案要求。 [阿里云安全组说明](https://help.aliyun.com/zh/ecs/user-guide/start-using-security-groups) · [阿里云 IP 网站备案说明](https://help.aliyun.com/zh/icp-filing/basic-icp-service/product-overview/icp-filing-requirements-for-a-regular-website)
-
 ### 4. 停止和回滚
 
 使用 `dc down` 停止服务，生产数据库数据保留在本项目的命名卷中。恢复时用同一份 `.env.production` 执行 `dc up -d --wait --no-build --pull never`。应用回滚时检出前一个已验收的提交，并在 `.env.production` 选择该版本的镜像标签。由团队确认数据库兼容性后启动并复跑第 3 步。
@@ -270,6 +286,8 @@ dc exec -T backend python -m alembic current --check-heads
 仓库目前处于项目筹备阶段，已收录项目说明和过程文档。
 
 - [项目实施与协作说明](docs/project-implementation.md)汇总课程要求、交付增量、目录约定、开发流程和数据合规要求。
+- [数据库 ER 图](docs/design/database-er.md)记录业务表、键和数据关系。
+- [OpenAPI 接口契约](docs/design/openapi.yaml)记录请求字段、会话要求、响应和错误码。
 - [团队角色与分工](docs/roles-and-responsibilities.md)记录成员职责和任务分配安排。
 - [AI 使用规约与使用记录](docs/AI-usage.md)说明 AI 使用边界、人工核验和记录要求。
 - [教师版课程要求](docs/requirements/软件工程课程设计要求-版本2.pdf)说明立项、过程、工程实践和交付要求。

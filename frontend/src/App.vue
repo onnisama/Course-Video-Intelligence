@@ -1,163 +1,229 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 
-type Status = 'checking' | 'ok' | 'error'
+import { ApiError, checkHealth, currentUser, login, logout, type UserIdentity } from './api'
 
-const status = ref<Status>('checking')
-const message = ref('正在检查后端连接…')
+const user = ref<UserIdentity | null>(null)
+const username = ref('')
+const password = ref('')
+const usernameInput = ref<HTMLInputElement | null>(null)
+const sessionLoading = ref(true)
+const submitting = ref(false)
+const error = ref('')
+const health = ref<'checking' | 'ok' | 'error'>('checking')
 
-async function checkHealth(): Promise<void> {
-  status.value = 'checking'
-  message.value = '正在检查后端连接…'
-
+async function restoreSession(): Promise<void> {
   try {
-    const response = await fetch('/api/health')
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-
-    const data: unknown = await response.json()
-    const isOk = typeof data === 'object' && data !== null && (data as { status?: unknown }).status === 'ok'
-    if (!isOk) {
-      throw new Error('响应格式与约定不符')
-    }
-
-    status.value = 'ok'
-    message.value = '后端连接正常，健康检查返回 status: ok'
-  } catch (error) {
-    status.value = 'error'
-    message.value = error instanceof Error ? error.message : String(error)
+    user.value = await currentUser()
+  } catch {
+    error.value = '暂时无法检查登录状态，请稍后重试。'
+  } finally {
+    sessionLoading.value = false
   }
 }
 
-onMounted(checkHealth)
+async function refreshHealth(): Promise<void> {
+  health.value = 'checking'
+  try {
+    await checkHealth()
+    health.value = 'ok'
+  } catch {
+    health.value = 'error'
+  }
+}
+
+async function submitLogin(): Promise<void> {
+  if (submitting.value || !username.value.trim() || !password.value) return
+  submitting.value = true
+  error.value = ''
+  try {
+    user.value = await login(username.value.trim(), password.value)
+  } catch (failure) {
+    error.value = failure instanceof ApiError && failure.status === 401
+      ? '账号或密码有误，或账号当前不可用。'
+      : '暂时无法登录，请稍后重试。'
+  } finally {
+    password.value = ''
+    submitting.value = false
+  }
+}
+
+async function submitLogout(): Promise<void> {
+  if (submitting.value) return
+  submitting.value = true
+  error.value = ''
+  try {
+    await logout()
+    user.value = null
+    await nextTick()
+    usernameInput.value?.focus()
+  } catch {
+    error.value = '退出失败，请重试。'
+  } finally {
+    submitting.value = false
+  }
+}
+
+onMounted(() => {
+  void restoreSession()
+  void refreshHealth()
+})
 </script>
 
 <template>
-  <main class="page">
-    <h1>课程视频智能平台</h1>
-    <p class="subtitle">v0.1 项目骨架 · 前后端连通性检查</p>
+  <div class="shell">
+    <header class="masthead">
+      <p>课程视频智能平台</p>
+    </header>
 
-    <section class="card" :data-status="status">
-      <p class="label">GET /api/health</p>
+    <main class="layout">
+      <section class="intro" aria-labelledby="page-title">
+        <h1 id="page-title">{{ user ? '账号' : '登录' }}</h1>
+        <p v-if="!user">使用你的项目账号访问课程平台。</p>
+      </section>
 
-      <p class="state">
-        <span class="dot" aria-hidden="true"></span>
-        <span v-if="status === 'checking'">检查中…</span>
-        <span v-else-if="status === 'ok'">连接成功</span>
-        <span v-else>连接失败</span>
-      </p>
+      <section class="panel" :aria-busy="sessionLoading || submitting">
+        <p v-if="sessionLoading" role="status">正在检查登录状态…</p>
 
-      <p class="message">{{ message }}</p>
+        <template v-else-if="user">
+          <p class="account-label">当前账号</p>
+          <p class="account-name">{{ user.username }}</p>
+          <p v-if="error" class="error" role="alert">{{ error }}</p>
+          <button class="secondary" type="button" :disabled="submitting" @click="submitLogout">
+            {{ submitting ? '正在退出…' : '退出登录' }}
+          </button>
+        </template>
 
-      <p v-if="status === 'error'" class="hint">
-        请确认后端已启动（默认 http://127.0.0.1:8000），然后重试。
-      </p>
+        <form v-else class="form" @submit.prevent="submitLogin">
+          <div class="field">
+            <label for="username">账号</label>
+            <input id="username" ref="usernameInput" v-model="username" name="username"
+                   autocomplete="username" required maxlength="128" :disabled="submitting">
+          </div>
+          <div class="field">
+            <label for="password">密码</label>
+            <input id="password" v-model="password" name="password" type="password"
+                   autocomplete="current-password" required maxlength="1024" :disabled="submitting">
+          </div>
+          <p v-if="error" class="error" role="alert">{{ error }}</p>
+          <button class="primary" type="submit" :disabled="submitting || !username.trim() || !password">
+            {{ submitting ? '正在登录…' : '登录' }}
+          </button>
+        </form>
+      </section>
+    </main>
 
-      <button type="button" :disabled="status === 'checking'" @click="checkHealth">
-        {{ status === 'checking' ? '检查中' : '重新检查' }}
-      </button>
-    </section>
-  </main>
+    <footer class="footer" :data-status="health">
+      <span role="status">
+        <template v-if="health === 'checking'">正在检查服务状态…</template>
+        <template v-else-if="health === 'ok'">服务运行正常</template>
+        <template v-else>暂时无法连接后端服务</template>
+      </span>
+      <button v-if="health === 'error'" class="link" type="button" @click="refreshHealth">重新检查</button>
+    </footer>
+  </div>
 </template>
 
-<style scoped>
-.page {
-  max-width: 40rem;
-  margin: 0 auto;
-  padding: 4rem 1.5rem;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-  color: #1f2933;
+<style>
+:root {
+  font-family: 'Helvetica Neue', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: #191b22;
+  background: #fff;
+  font-synthesis: none;
+  --accent: #002fa7;
+  --muted: #535861;
+  --rule: #d5d7de;
+  --surface: #f7f7f8;
 }
 
-h1 {
-  margin: 0 0 0.5rem;
-  font-size: 1.75rem;
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+
+.shell {
+  width: min(70rem, calc(100% - clamp(2rem, 10vw, 8rem)));
+  min-height: 100vh;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
 }
 
-.subtitle {
-  margin: 0 0 2rem;
-  color: #616e7c;
+.masthead {
+  border-block-end: 1px solid var(--rule);
+  padding-block: 1.4rem;
+  font-size: .95rem;
+  font-weight: 700;
+}
+.masthead p { margin: 0; }
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(18rem, 28rem);
+  gap: clamp(2rem, 7vw, 7rem);
+  align-items: start;
+  padding-block: clamp(3rem, 12vh, 9rem);
 }
 
-.card {
-  padding: 1.5rem;
-  border: 1px solid #d9e2ec;
-  border-radius: 0.75rem;
-  background: #ffffff;
+.intro h1 {
+  margin: 0;
+  font-size: clamp(3rem, 9vw, 6.25rem);
+  line-height: 1.05;
+  letter-spacing: -.04em;
+}
+.intro p { margin: 1rem 0 0; color: var(--muted); line-height: 1.65; }
+
+.panel {
+  border-block-start: 4px solid var(--accent);
+  border-inline: 1px solid var(--rule);
+  border-block-end: 1px solid var(--rule);
+  padding: clamp(1.35rem, 4vw, 2.5rem);
+  background: var(--surface);
+}
+.panel p:first-child { margin-top: 0; }
+.form, .field { display: grid; }
+.form { gap: 1.25rem; }
+.field { gap: .5rem; }
+label, .account-label { font-size: .9rem; font-weight: 700; }
+input {
+  width: 100%;
+  min-height: 2.875rem;
+  border: 1px solid #848995;
+  border-radius: 0;
+  background: #fff;
+  color: inherit;
+  padding: .65rem .75rem;
 }
 
-.card[data-status='ok'] {
-  border-color: #9ae6b4;
-  background: #f0fff4;
+.primary, .secondary {
+  min-height: 2.875rem;
+  border: 1px solid var(--accent);
+  border-radius: 0;
+  padding: .65rem 1.15rem;
+  font-weight: 700;
 }
+.primary { background: var(--accent); color: #fff; }
+.secondary { background: transparent; color: var(--accent); }
+.primary:disabled { opacity: .55; }
 
-.card[data-status='error'] {
-  border-color: #feb2b2;
-  background: #fff5f5;
-}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.account-name { margin: 0 0 1.5rem; font-size: 1.5rem; overflow-wrap: anywhere; }
+.error { margin: 0 0 .25rem; color: #191b22; font-size: .9rem; line-height: 1.5; }
 
-.label {
-  margin: 0 0 1rem;
-  font-family: ui-monospace, 'Cascadia Code', monospace;
-  font-size: 0.875rem;
-  color: #616e7c;
-}
-
-.state {
+.footer {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.5rem;
-  font-size: 1.125rem;
-  font-weight: 600;
+  gap: 1rem;
+  border-block-start: 1px solid var(--rule);
+  padding-block: 1.15rem;
+  margin-top: auto;
+  color: var(--muted);
+  font-size: .85rem;
 }
+.link { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; }
 
-.dot {
-  width: 0.625rem;
-  height: 0.625rem;
-  border-radius: 50%;
-  background: #cbd2d9;
-}
-
-.card[data-status='ok'] .dot {
-  background: #38a169;
-}
-
-.card[data-status='error'] .dot {
-  background: #e53e3e;
-}
-
-.message {
-  margin: 0 0 1rem;
-  color: #323f4b;
-  word-break: break-word;
-}
-
-.hint {
-  margin: 0 0 1rem;
-  padding: 0.75rem;
-  border-radius: 0.5rem;
-  background: #ffffff;
-  font-size: 0.875rem;
-  color: #616e7c;
-}
-
-button {
-  padding: 0.5rem 1rem;
-  border: 1px solid #bcccdc;
-  border-radius: 0.5rem;
-  background: #ffffff;
-  font-size: 0.9375rem;
-  cursor: pointer;
-}
-
-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-button:not(:disabled):hover {
-  border-color: #7b8794;
+@media (max-width: 42rem) {
+  .layout { grid-template-columns: 1fr; padding-block: 3rem; }
 }
 </style>

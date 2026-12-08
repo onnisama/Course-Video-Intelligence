@@ -1,0 +1,197 @@
+openapi: 3.1.0
+info:
+  title: 课程视频智能平台 API
+  version: 0.1.0
+  description: >-
+    从同源前端入口访问。登录和退出请求的 Origin 必须与该入口的协议、主机和端口一致。
+    浏览器自动管理会话 Cookie。认证接口返回 Cache-Control: no-store。
+servers:
+  - url: /
+tags:
+  - name: status
+    description: 应用健康检查
+  - name: auth
+    description: 登录、当前用户与退出（FR-CRS-01）
+paths:
+  /api/health:
+    get:
+      tags: [status]
+      operationId: readHealth
+      summary: 查询后端健康状态
+      responses:
+        '200':
+          description: 后端可响应
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+  /api/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: 登录并创建当前会话
+      parameters:
+        - $ref: '#/components/parameters/SameOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: 登录成功，返回账号身份并设置会话 Cookie
+          headers:
+            Set-Cookie:
+              description: 会话 Cookie 名由 AUTH_COOKIE_NAME 配置，本地默认 coursemind_session。Path=/api，HttpOnly，SameSite=Lax，有效八小时。HTTPS 请求设置 Secure。
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserIdentity'
+        '401':
+          description: 账号未知、已停用或密码错误
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+              example:
+                detail:
+                  code: INVALID_CREDENTIALS
+        '403':
+          $ref: '#/components/responses/OriginForbidden'
+        '422':
+          description: 请求格式或字段不合法，响应中省略输入内容
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+              example:
+                detail:
+                  code: INVALID_REQUEST
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /api/auth/me:
+    get:
+      tags: [auth]
+      operationId: currentUser
+      summary: 获取当前登录用户
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 当前会话有效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserIdentity'
+        '401':
+          description: 会话缺失、无效、过期、已撤销，或关联账号已停用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+              example:
+                detail:
+                  code: AUTH_REQUIRED
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /api/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: 退出并撤销当前会话
+      description: 使用 Cookie 标识要撤销的会话。无有效会话时也返回 204。
+      parameters:
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+        - {}
+      responses:
+        '204':
+          description: 退出完成，无响应体
+          headers:
+            Set-Cookie:
+              description: 使用 Path=/api 清除本实例配置的会话 Cookie。
+              schema:
+                type: string
+        '403':
+          $ref: '#/components/responses/OriginForbidden'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: coursemind_session
+      description: 此处列出本地默认名称。运行时以 AUTH_COOKIE_NAME 为准，实例的 /openapi.json 会提供实际名称。
+  parameters:
+    SameOrigin:
+      name: Origin
+      in: header
+      required: true
+      description: 由浏览器设置，值为同源前端入口的协议、主机和端口。
+      schema:
+        type: string
+  schemas:
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 长度限制应用于去除首尾空白后的账号。
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 1
+          maxLength: 1024
+    UserIdentity:
+      type: object
+      required: [id, username]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+    AuthError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: object
+          required: [code]
+          properties:
+            code:
+              type: string
+              enum: [INVALID_CREDENTIALS, AUTH_REQUIRED, ORIGIN_FORBIDDEN, INVALID_REQUEST, AUTH_UNAVAILABLE]
+  responses:
+    OriginForbidden:
+      description: 请求来源缺失或与同源前端入口不一致
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AuthError'
+          example:
+            detail:
+              code: ORIGIN_FORBIDDEN
+    AuthUnavailable:
+      description: 认证服务暂不可用
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AuthError'
+          example:
+            detail:
+              code: AUTH_UNAVAILABLE
