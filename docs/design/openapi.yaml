@@ -48,7 +48,7 @@ paths:
           description: 登录成功，返回账号身份并设置会话 Cookie
           headers:
             Set-Cookie:
-              description: coursemind_session，Path=/api，HttpOnly，SameSite=Lax，默认有效八小时。HTTPS 请求设置 Secure。
+              description: 会话 Cookie 名由 AUTH_COOKIE_NAME 配置，本地默认 coursemind_session。Path=/api，HttpOnly，SameSite=Lax，有效八小时。HTTPS 请求设置 Secure。
               schema:
                 type: string
           content:
@@ -118,7 +118,7 @@ paths:
           description: 退出完成，无响应体
           headers:
             Set-Cookie:
-              description: 使用 Path=/api 清除 coursemind_session。
+              description: 使用 Path=/api 清除本实例配置的会话 Cookie。
               schema:
                 type: string
         '403':
@@ -131,6 +131,7 @@ components:
       type: apiKey
       in: cookie
       name: coursemind_session
+      description: 此处列出本地默认名称。运行时以 AUTH_COOKIE_NAME 为准，实例的 /openapi.json 会提供实际名称。
   parameters:
     SameOrigin:
       name: Origin

@@ -197,6 +197,8 @@ pnpm run dev
 
 `/api/health` 用于检查后端响应，登录验收以这四步为准。登录会话默认有效 8 小时，退出撤销当前会话。使用 HTTP 客户端向登录或退出接口发 POST 时，`Origin` 须与前端入口一致。
 
+如果同一浏览器通过同一主机名访问多个实例，即使端口不同，也要为每个实例在 `.env` 或进程环境中设置不同的 `AUTH_COOKIE_NAME` 并重启后端。本地默认 `coursemind_session`。更换实例的 Cookie 名称后，重新登录该实例即可继续使用。
+
 在已激活虚拟环境的 `backend/` 下运行 `python -m pytest -q`，可自动验证错误凭据、跨源请求拦截和退出后旧会话失效。
 
 其他前端命令：
@@ -232,6 +234,8 @@ docker compose version
 ### 2. 配置环境、构建并迁移
 
 首次部署时执行下面的命令，并用文本编辑器在 `.env.production` 中设置专用的 `POSTGRES_PASSWORD` 和 `PROD_IMAGE_TAG`。建议用第 1 步确认的提交 SHA 作为镜像标签。容器内的数据库地址固定为 `db:5432`，模板中的 `POSTGRES_HOST` 和 `POSTGRES_PORT` 供本地开发使用。启动 Web 容器前，确认 ECS 的 TCP `80` 入方向规则仍限制在获准范围内。升级已有数据库前，由团队确认备份和迁移方案。
+
+生产 Compose 模板默认使用 `coursemind_production_session`。同一个浏览器主机上的其他实例可在各自的环境文件设置不同的 `AUTH_COOKIE_NAME`。
 
 ```bash
 umask 077

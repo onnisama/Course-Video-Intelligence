@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from http.cookiejar import CookieJar
 from secrets import token_urlsafe
 
 import pytest
@@ -7,11 +8,11 @@ import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import StaticPool
 
-from app import auth, auth_routes
-from app.main import app
+from app import auth, auth_routes, database
+from app.main import app, create_app
 
 ORIGIN = "http://127.0.0.1:5173"
-COOKIE = auth_routes.COOKIE_NAME
+COOKIE = auth_routes.get_auth_cookie_name()
 
 
 @pytest.fixture
@@ -130,3 +131,56 @@ def test_account_names_are_unique(login_fixture):
     engine, _, identity, password = login_fixture
     with pytest.raises(IntegrityError):
         auth.create_account(engine, identity.username, password)
+
+
+def test_cookie_name_uses_process_environment_then_dotenv(monkeypatch, tmp_path):
+    env_file = tmp_path / ".env"
+    monkeypatch.setattr(database, "_ENV_FILE", env_file)
+    monkeypatch.delenv("AUTH_COOKIE_NAME", raising=False)
+    assert auth_routes.get_auth_cookie_name() == auth_routes.DEFAULT_COOKIE_NAME
+    env_file.write_text("AUTH_COOKIE_NAME=fixture_from_file\n", encoding="utf-8")
+    assert auth_routes.get_auth_cookie_name() == "fixture_from_file"
+    monkeypatch.setenv("AUTH_COOKIE_NAME", "fixture_from_env")
+    assert auth_routes.get_auth_cookie_name() == "fixture_from_env"
+    monkeypatch.setenv("AUTH_COOKIE_NAME", "invalid; cookie")
+    with pytest.raises(ValueError, match="AUTH_COOKIE_NAME"):
+        create_app()
+
+
+def test_distinct_cookie_names_isolate_sessions_across_ports(login_fixture, monkeypatch):
+    first_engine, _, first_identity, password = login_fixture
+    second_engine = sa.create_engine(
+        "sqlite+pysqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
+    )
+    try:
+        auth.metadata.create_all(second_engine)
+        second_identity = auth.create_account(second_engine, "fixture-second", password)
+        monkeypatch.setenv("AUTH_COOKIE_NAME", "fixture_a_session")
+        first_app = create_app()
+        monkeypatch.setenv("AUTH_COOKIE_NAME", "fixture_b_session")
+        second_app = create_app()
+        second_origin = "http://127.0.0.1:5174"
+        jar = CookieJar()
+        with TestClient(first_app, base_url=ORIGIN, cookies=jar) as first, TestClient(
+            second_app, base_url=second_origin, cookies=jar,
+        ) as second:
+            assert sign_in(first, first_identity.username, password).status_code == 200
+            monkeypatch.setattr(auth_routes, "_auth_engine", lambda: second_engine)
+            assert sign_in(second, second_identity.username, password, second_origin).status_code == 200
+            assert {cookie.name for cookie in jar} == {"fixture_a_session", "fixture_b_session"}
+            assert second.get("/api/auth/me").json() == second_identity.model_dump(mode="json")
+
+            monkeypatch.setattr(auth_routes, "_auth_engine", lambda: first_engine)
+            assert first.get("/api/auth/me").json() == first_identity.model_dump(mode="json")
+            monkeypatch.setattr(auth_routes, "_auth_engine", lambda: second_engine)
+            assert second.post("/api/auth/logout", headers={"Origin": second_origin}).status_code == 204
+            assert second.get("/api/auth/me").status_code == 401
+
+            monkeypatch.setattr(auth_routes, "_auth_engine", lambda: first_engine)
+            assert first.get("/api/auth/me").json() == first_identity.model_dump(mode="json")
+        assert any(
+            parameter["in"] == "cookie" and parameter["name"] == "fixture_b_session"
+            for parameter in second_app.openapi()["paths"]["/api/auth/me"]["get"]["parameters"]
+        )
+    finally:
+        second_engine.dispose()
