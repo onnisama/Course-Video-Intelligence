@@ -50,6 +50,8 @@ class "审核提交记录" as ReviewSubmission {
 
 class "修改留痕" as RevisionLog {
     留痕编号
+    目标类型（片段或章节）
+    目标编号
     原值
     修改后值
     操作时间
