@@ -2,6 +2,8 @@
 
 当前覆盖 v0.1 的登录与退出（`FR-CRS-01` / `UC-CRS-01`）和课程角色与课程权限（`FR-CRS-02`、`FR-CRS-04`、`NFR-CRS-01`）。表结构对应 [Alembic 0002 迁移](../../backend/alembic/versions/0002_auth_sessions.py)和 [0003 迁移](../../backend/alembic/versions/0003_course_roles.py)。需求与验收见 [Issue #44](https://github.com/onnisama/Course-Video-Intelligence/issues/44)、[Issue #49](https://github.com/onnisama/Course-Video-Intelligence/issues/49)。HTTP 接口见 [OpenAPI 契约](openapi.yaml)，权限口径见[课程角色与权限](course-permissions.md)。
 
+课程视频上传（`FR-VID-01` / `UC-VID-01`）的 `videos` 表为迁移前的设计。 [Issue #9](https://github.com/onnisama/Course-Video-Intelligence/issues/9)
+
 ## 账号与登录会话
 
 ```mermaid
@@ -63,7 +65,40 @@ erDiagram
 - 撤销成员权限删除对应记录，立即影响服务端权限校验，不影响该账号在其他课程中的权限。
 - `uq_course_members_course_user` 的唯一索引前导列已覆盖按课程查询成员，另建 `ix_course_members_user_id` 支撑按账号查获授权课程，避免重复索引。
 - `granted_by` 记录本次授予或调整角色的操作人，与 `user_id` 分别引用 `users.id`。
-- 视频的发布状态（草稿、待审核、已发布）属于视频模块，不在本图表达；学生端播放和检索须在角色校验之外另行校验发布状态。
+- 学生端播放和检索须同时校验课程权限和视频发布状态。 [课程视频状态约束](#课程视频)
+
+## 课程视频
+
+```mermaid
+erDiagram
+    courses ||..o{ videos : "包含视频"
+    users ||..o{ videos : "上传"
+
+    courses {
+        uuid id PK
+    }
+    users {
+        uuid id PK
+    }
+    videos {
+        uuid video_id PK "服务端生成"
+        uuid course_id FK "所属课程"
+        uuid uploaded_by FK "上传人"
+        text title "显示名称"
+        text original_filename "原文件名"
+        timestamptz uploaded_at "上传时间"
+        text video_status "草稿、待审核、已发布"
+        bigint size_bytes "实际文件字节数"
+        text media_type "服务端校验后的媒体类型"
+        text storage_key UK "文件存储相对标识"
+    }
+```
+
+- 每条视频记录归属一门课程，由一个账号上传。`course_id` 引用 `courses.id`，`uploaded_by` 引用 `users.id`，上传人从登录会话取得。
+- `videos` 中各字段均为非空，`size_bytes` 大于零。`video_status` 取值为 `draft`、`pending_review`、`published`，新上传时写入 `draft`。
+- 按 `(course_id, uploaded_at)` 建立列表查询索引。上传时间相同时，查询按 `video_id` 固定顺序。
+- 原视频存放在 `VIDEO_STORAGE_DIR` 指定的文件目录。数据库记录元数据和唯一的 `storage_key`，由服务端按课程 ID 和视频 ID 生成。
+- **待确认的上传限制**。格式候选为 MP4（H.264 视频、AAC 音频），单文件上限候选为 1 GiB（1,073,741,824 字节），通过 `VIDEO_MAX_UPLOAD_BYTES` 配置。
 
 ## 更新方式
 

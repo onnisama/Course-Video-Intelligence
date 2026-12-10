@@ -12,6 +12,8 @@ tags:
     description: 应用健康检查
   - name: auth
     description: 登录、当前用户与退出（FR-CRS-01）
+  - name: videos
+    description: 课程视频上传（FR-VID-01）
 paths:
   /api/health:
     get:
@@ -125,6 +127,133 @@ paths:
           $ref: '#/components/responses/OriginForbidden'
         '503':
           $ref: '#/components/responses/AuthUnavailable'
+  /api/courses/{course_id}/videos:
+    post:
+      tags: [videos]
+      operationId: uploadCourseVideo
+      summary: 教师上传课程视频
+      description: >-
+        FR-VID-01 / UC-VID-01。服务端校验当前用户在目标课程中的 video:upload 权限。
+        此权限由本课教师持有。
+        上传格式候选为 MP4（H.264 视频、AAC 音频），待确认播放器兼容性。
+        单文件上限由 VIDEO_MAX_UPLOAD_BYTES 按字节配置，候选值为 1 GiB（1,073,741,824 字节），待部署验证。
+      externalDocs:
+        description: Issue #9
+        url: https://github.com/onnisama/Course-Video-Intelligence/issues/9
+      parameters:
+        - name: course_id
+          in: path
+          required: true
+          description: 视频所属课程的 UUID。
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 每次提交一个非空视频文件。服务端检查实际文件字节数、容器和音视频编码。
+                title:
+                  type: string
+                  description: 视频显示名称。省略或去除首尾空白后为空时，使用原文件名。
+            encoding:
+              file:
+                contentType: '*/*'
+      responses:
+        '201':
+          description: 原视频保存且数据库记录提交成功，返回新建的草稿记录。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoUploadResponse'
+              example:
+                video_id: 11111111-1111-4111-8111-111111111111
+                course_id: 22222222-2222-4222-8222-222222222222
+                title: 第一讲
+                original_filename: lecture-01.mp4
+                uploaded_at: '2026-12-09T06:00:00Z'
+                video_status: draft
+        '401':
+          description: 需要有效的登录会话。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoUploadError'
+              example:
+                detail:
+                  code: AUTH_REQUIRED
+        '403':
+          description: 请求来源校验失败，或当前用户无目标课程的上传权限。课程不存在时也按无权限处理。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoUploadError'
+              examples:
+                originForbidden:
+                  summary: 请求来源缺失或与同源入口不一致
+                  value:
+                    detail:
+                      code: ORIGIN_FORBIDDEN
+                forbidden:
+                  summary: 缺少目标课程的上传权限
+                  value:
+                    detail:
+                      code: FORBIDDEN
+        '413':
+          description: 实际文件大小超过配置的上限，返回当前上限的字节数。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoTooLargeError'
+              examples:
+                candidateLimit:
+                  summary: 单文件上限候选值示例
+                  value:
+                    detail:
+                      code: VIDEO_TOO_LARGE
+                      max_size_bytes: 1073741824
+        '415':
+          description: 文件格式或实际媒体类型不受支持，返回当前允许的格式列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnsupportedVideoFormatError'
+              examples:
+                candidateFormat:
+                  summary: 上传格式候选值示例
+                  value:
+                    detail:
+                      code: UNSUPPORTED_VIDEO_FORMAT
+                      supported_formats:
+                        - MP4（H.264 视频、AAC 音频）
+        '422':
+          description: 课程 ID 或文件名不合法，或者未提交文件、文件为空。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoUploadError'
+              example:
+                detail:
+                  code: INVALID_REQUEST
+        '503':
+          description: 视频检查、文件存储或数据库暂不可用。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoUploadError'
+              example:
+                detail:
+                  code: VIDEO_SERVICE_UNAVAILABLE
 components:
   securitySchemes:
     SessionCookie:
@@ -176,6 +305,69 @@ components:
             code:
               type: string
               enum: [INVALID_CREDENTIALS, AUTH_REQUIRED, ORIGIN_FORBIDDEN, INVALID_REQUEST, AUTH_UNAVAILABLE]
+    VideoUploadResponse:
+      type: object
+      required: [video_id, course_id, title, original_filename, uploaded_at, video_status]
+      properties:
+        video_id:
+          type: string
+          format: uuid
+        course_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        original_filename:
+          type: string
+        uploaded_at:
+          type: string
+          format: date-time
+          description: 服务端记录的上传时间，以 UTC 返回。
+        video_status:
+          type: string
+          const: draft
+    VideoUploadError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: object
+          required: [code]
+          properties:
+            code:
+              type: string
+              enum: [AUTH_REQUIRED, ORIGIN_FORBIDDEN, FORBIDDEN, INVALID_REQUEST, VIDEO_SERVICE_UNAVAILABLE]
+    VideoTooLargeError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: object
+          required: [code, max_size_bytes]
+          properties:
+            code:
+              type: string
+              const: VIDEO_TOO_LARGE
+            max_size_bytes:
+              type: integer
+              format: int64
+              minimum: 1
+    UnsupportedVideoFormatError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: object
+          required: [code, supported_formats]
+          properties:
+            code:
+              type: string
+              const: UNSUPPORTED_VIDEO_FORMAT
+            supported_formats:
+              type: array
+              minItems: 1
+              items:
+                type: string
   responses:
     OriginForbidden:
       description: 请求来源缺失或与同源前端入口不一致
