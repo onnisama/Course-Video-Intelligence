@@ -4,6 +4,7 @@
 数据模型和成员关系的读写，调用方须先完成权限校验。
 """
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
@@ -62,21 +63,81 @@ class TeacherRoleImmutable(CourseError):
     code = "CANNOT_MODIFY_TEACHER_ROLE"
 
 
+@dataclass(frozen=True)
+class CourseMembership:
+    """一次成员授予的结果。created 为 True 表示新建，False 表示更新了已有角色。"""
+
+    user_id: UUID
+    role: CourseRole
+    granted_by: UUID
+    created_at: datetime
+    updated_at: datetime
+    created: bool
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _course_exists(connection: sa.Connection, course_id: UUID) -> bool:
-    return connection.execute(
-        sa.select(models.courses.c.id).where(models.courses.c.id == course_id)
-    ).scalar_one_or_none() is not None
-
-
-def _normalize_title(title: str) -> str:
+def normalize_course_title(title: str) -> str:
+    """校验并规范化课程名称，供创建课程和测试数据初始化共用。"""
     normalized = title.strip()
     if not 1 <= len(normalized) <= COURSE_TITLE_MAX_LENGTH:
         raise ValueError(f"课程名称长度应在 1 到 {COURSE_TITLE_MAX_LENGTH} 个字符之间。")
     return normalized
+
+
+def _lock_course(connection: sa.Connection, course_id: UUID) -> bool:
+    """锁定课程行，串行化同一课程的成员写操作。SQLite 会忽略 FOR UPDATE。"""
+    return connection.execute(
+        sa.select(models.courses.c.id).where(models.courses.c.id == course_id).with_for_update()
+    ).scalar_one_or_none() is not None
+
+
+def _require_course(connection: sa.Connection, course_id: UUID) -> None:
+    if not _lock_course(connection, course_id):
+        raise CourseNotFound("课程不存在。")
+
+
+def _require_active_account(connection: sa.Connection, user_id: UUID) -> None:
+    is_active = connection.execute(
+        sa.select(models.users.c.is_active).where(models.users.c.id == user_id)
+    ).scalar_one_or_none()
+    if not is_active:
+        raise UserNotFound("目标账号不存在或已停用。")
+
+
+def _grantable_role(role: CourseRole | str) -> CourseRole:
+    if not isinstance(role, CourseRole) or role not in GRANTABLE_ROLES:
+        raise ValueError("成员管理只能授予学生或助教角色。")
+    return role
+
+
+def _create_course(connection: sa.Connection, teacher_id: UUID, title: str) -> UUID:
+    """在调用方的事务中创建课程并写入创建者的教师关系。"""
+    normalized = normalize_course_title(title)
+    can_create = connection.execute(
+        sa.select(models.users.c.can_create_course).where(
+            models.users.c.id == teacher_id, models.users.c.is_active,
+        )
+    ).scalar_one_or_none()
+    if not can_create:
+        raise PermissionDenied("当前账号没有创建课程的权限。")
+
+    course_id = uuid4()
+    now = _now()
+    connection.execute(
+        models.courses.insert().values(
+            id=course_id, title=normalized, created_by=teacher_id, created_at=now, updated_at=now,
+        )
+    )
+    connection.execute(
+        models.course_members.insert().values(
+            id=uuid4(), course_id=course_id, user_id=teacher_id, role=CourseRole.TEACHER.value,
+            granted_by=teacher_id, created_at=now, updated_at=now,
+        )
+    )
+    return course_id
 
 
 def create_course(engine: Engine, teacher_id: UUID, title: str) -> UUID:
@@ -85,139 +146,130 @@ def create_course(engine: Engine, teacher_id: UUID, title: str) -> UUID:
     创建权限来自 users.can_create_course，由组内确认后授予；没有该权限时抛
     PermissionDenied。课程名称为空或超长时抛 ValueError。
     """
-    normalized = _normalize_title(title)
-    course_id = uuid4()
-    now = _now()
     with engine.begin() as connection:
-        can_create = connection.execute(
-            sa.select(models.users.c.can_create_course).where(
-                models.users.c.id == teacher_id, models.users.c.is_active,
-            )
-        ).scalar_one_or_none()
-        if not can_create:
-            raise PermissionDenied("当前账号没有创建课程的权限。")
+        return _create_course(connection, teacher_id, title)
 
-        connection.execute(
-            models.courses.insert().values(
-                id=course_id, title=normalized, created_by=teacher_id, created_at=now, updated_at=now,
-            )
+
+def _grant_course_role(
+    connection: sa.Connection, course_id: UUID, user_id: UUID, role: CourseRole, granted_by: UUID,
+) -> CourseMembership:
+    """在调用方的事务中授予或调整学生、助教角色。"""
+    resolved = _grantable_role(role)
+    _require_course(connection, course_id)
+    _require_active_account(connection, user_id)
+
+    existing = connection.execute(
+        sa.select(models.course_members.c.role, models.course_members.c.created_at).where(
+            models.course_members.c.course_id == course_id,
+            models.course_members.c.user_id == user_id,
         )
+    ).one_or_none()
+    now = _now()
+
+    if existing is None:
         connection.execute(
             models.course_members.insert().values(
-                id=uuid4(), course_id=course_id, user_id=teacher_id, role=CourseRole.TEACHER.value,
-                granted_by=teacher_id, created_at=now, updated_at=now,
-            )
-        )
-    return course_id
-
-
-def add_course_teacher(engine: Engine, course_id: UUID, user_id: UUID, granted_by: UUID) -> None:
-    """为已有课程追加教师成员关系。
-
-    仅用于课程初始化（如多教师共建课程）和测试数据准备。成员管理接口只授予和调整学生、
-    助教，不通过该函数把已有成员改为教师。
-    """
-    now = _now()
-    with engine.begin() as connection:
-        if not _course_exists(connection, course_id):
-            raise CourseNotFound("课程不存在。")
-
-        target_is_active = connection.execute(
-            sa.select(models.users.c.is_active).where(models.users.c.id == user_id)
-        ).scalar_one_or_none()
-        if not target_is_active:
-            raise UserNotFound("目标账号不存在或已停用。")
-
-        current_role = connection.execute(
-            sa.select(models.course_members.c.role).where(
-                models.course_members.c.course_id == course_id,
-                models.course_members.c.user_id == user_id,
-            )
-        ).scalar_one_or_none()
-        if current_role is not None:
-            raise ValueError("该账号已是该课程成员，不能重复加入教师。")
-
-        connection.execute(
-            models.course_members.insert().values(
-                id=uuid4(), course_id=course_id, user_id=user_id, role=CourseRole.TEACHER.value,
+                id=uuid4(), course_id=course_id, user_id=user_id, role=resolved.value,
                 granted_by=granted_by, created_at=now, updated_at=now,
             )
         )
+        return CourseMembership(user_id, resolved, granted_by, now, now, created=True)
+
+    if existing.role == CourseRole.TEACHER.value:
+        raise TeacherRoleImmutable("课程教师角色不能通过成员管理修改。")
+
+    updated = connection.execute(
+        models.course_members.update()
+        .where(
+            models.course_members.c.course_id == course_id,
+            models.course_members.c.user_id == user_id,
+        )
+        .values(role=resolved.value, granted_by=granted_by, updated_at=now)
+    )
+    if updated.rowcount != 1:
+        raise MemberNotFound("目标账号不是该课程的成员。")
+    return CourseMembership(user_id, resolved, granted_by, existing.created_at, now, created=False)
 
 
 def grant_course_role(
     engine: Engine, course_id: UUID, user_id: UUID, role: CourseRole, granted_by: UUID,
-) -> None:
+) -> CourseMembership:
     """授予或调整学生、助教角色。
 
-    同一账号在一门课程中只保留一条成员关系，重复授予会更新角色。目标账号不存在或
-    已停用时抛 UserNotFound；已有教师关系时抛 TeacherRoleImmutable。
+    同一账号在一门课程中只保留一条成员关系，重复授予会更新角色，返回结果用
+    ``created`` 区分新建与更新。目标账号不存在或已停用时抛 UserNotFound；已有教师
+    关系时抛 TeacherRoleImmutable。
     """
-    if not isinstance(role, CourseRole) or role not in GRANTABLE_ROLES:
-        raise ValueError("成员管理只能授予学生或助教角色。")
-
-    now = _now()
     with engine.begin() as connection:
-        if not _course_exists(connection, course_id):
-            raise CourseNotFound("课程不存在。")
+        return _grant_course_role(connection, course_id, user_id, role, granted_by)
 
-        target_is_active = connection.execute(
-            sa.select(models.users.c.is_active).where(models.users.c.id == user_id)
-        ).scalar_one_or_none()
-        if not target_is_active:
-            raise UserNotFound("目标账号不存在或已停用。")
 
-        current_role = connection.execute(
-            sa.select(models.course_members.c.role).where(
-                models.course_members.c.course_id == course_id,
-                models.course_members.c.user_id == user_id,
-            )
-        ).scalar_one_or_none()
+def _revoke_course_role(connection: sa.Connection, course_id: UUID, user_id: UUID) -> None:
+    """在调用方的事务中撤销学生或助教角色。"""
+    _require_course(connection, course_id)
 
-        if current_role == CourseRole.TEACHER.value:
-            raise TeacherRoleImmutable("课程教师角色不能通过成员管理修改。")
-        if current_role is None:
-            connection.execute(
-                models.course_members.insert().values(
-                    id=uuid4(), course_id=course_id, user_id=user_id, role=role.value,
-                    granted_by=granted_by, created_at=now, updated_at=now,
-                )
-            )
-        else:
-            connection.execute(
-                models.course_members.update()
-                .where(
-                    models.course_members.c.course_id == course_id,
-                    models.course_members.c.user_id == user_id,
-                )
-                .values(role=role.value, granted_by=granted_by, updated_at=now)
-            )
+    current_role = connection.execute(
+        sa.select(models.course_members.c.role).where(
+            models.course_members.c.course_id == course_id,
+            models.course_members.c.user_id == user_id,
+        )
+    ).scalar_one_or_none()
+
+    if current_role is None:
+        raise MemberNotFound("目标账号不是该课程的成员。")
+    if current_role == CourseRole.TEACHER.value:
+        raise TeacherRoleImmutable("课程教师角色不能撤销。")
+
+    deleted = connection.execute(
+        models.course_members.delete().where(
+            models.course_members.c.course_id == course_id,
+            models.course_members.c.user_id == user_id,
+        )
+    )
+    if deleted.rowcount != 1:
+        raise MemberNotFound("目标账号不是该课程的成员。")
 
 
 def revoke_course_role(engine: Engine, course_id: UUID, user_id: UUID) -> None:
     """撤销学生或助教角色，立即生效且不影响该账号在其他课程中的权限。"""
     with engine.begin() as connection:
-        if not _course_exists(connection, course_id):
-            raise CourseNotFound("课程不存在。")
+        _revoke_course_role(connection, course_id, user_id)
 
-        current_role = connection.execute(
-            sa.select(models.course_members.c.role).where(
-                models.course_members.c.course_id == course_id,
-                models.course_members.c.user_id == user_id,
-            )
-        ).scalar_one_or_none()
 
-        if current_role is None:
-            raise MemberNotFound("目标账号不是该课程的成员。")
-        if current_role == CourseRole.TEACHER.value:
-            raise TeacherRoleImmutable("课程教师角色不能撤销。")
+def _add_course_teacher(
+    connection: sa.Connection, course_id: UUID, user_id: UUID, granted_by: UUID,
+) -> CourseMembership:
+    """在调用方的事务中为课程追加教师成员关系。"""
+    _require_course(connection, course_id)
+    _require_active_account(connection, user_id)
 
-        connection.execute(
-            models.course_members.delete().where(
-                models.course_members.c.course_id == course_id,
-                models.course_members.c.user_id == user_id,
-            )
+    current_role = connection.execute(
+        sa.select(models.course_members.c.role).where(
+            models.course_members.c.course_id == course_id,
+            models.course_members.c.user_id == user_id,
         )
+    ).scalar_one_or_none()
+    if current_role is not None:
+        raise ValueError("该账号已是该课程成员，不能重复加入教师。")
+
+    now = _now()
+    connection.execute(
+        models.course_members.insert().values(
+            id=uuid4(), course_id=course_id, user_id=user_id, role=CourseRole.TEACHER.value,
+            granted_by=granted_by, created_at=now, updated_at=now,
+        )
+    )
+    return CourseMembership(user_id, CourseRole.TEACHER, granted_by, now, now, created=True)
+
+
+def add_course_teacher(engine: Engine, course_id: UUID, user_id: UUID, granted_by: UUID) -> CourseMembership:
+    """为已有课程追加教师成员关系。
+
+    仅用于课程初始化（如多教师共建课程）和测试数据准备。成员管理接口只授予和调整学生、
+    助教，不通过该函数把已有成员改为教师。
+    """
+    with engine.begin() as connection:
+        return _add_course_teacher(connection, course_id, user_id, granted_by)
 
 
 def resolve_course_role(engine: Engine, user_id: UUID, course_id: UUID) -> CourseRole | None:

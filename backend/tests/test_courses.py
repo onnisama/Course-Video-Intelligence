@@ -151,9 +151,11 @@ def test_grant_updates_existing_membership_instead_of_duplicating(engine):
     course_id = add_course(engine, teacher)
     account = add_user(engine, "fixture-account")
 
-    courses.grant_course_role(engine, course_id, account.id, CourseRole.STUDENT, teacher.id)
-    courses.grant_course_role(engine, course_id, account.id, CourseRole.TA, teacher.id)
+    first = courses.grant_course_role(engine, course_id, account.id, CourseRole.STUDENT, teacher.id)
+    second = courses.grant_course_role(engine, course_id, account.id, CourseRole.TA, teacher.id)
 
+    assert first.created is True and first.role is CourseRole.STUDENT
+    assert second.created is False and second.role is CourseRole.TA
     with engine.connect() as connection:
         rows = connection.execute(
             sa.select(models.course_members.c.role, models.course_members.c.granted_by).where(
@@ -266,16 +268,19 @@ def test_creation_permission_operations_reject_unknown_account(engine):
 def test_database_rejects_unknown_role(engine):
     teacher = add_user(engine, "fixture-teacher", can_create_course=True)
     course_id = add_course(engine, teacher)
+    # 使用尚未加入该课程的账号，避免同时触发唯一约束而掩盖检查约束。
+    outsider = add_user(engine, "fixture-outsider")
     now = datetime.now(UTC)
 
-    with pytest.raises(IntegrityError):
+    with pytest.raises(IntegrityError) as error:
         with engine.begin() as connection:
             connection.execute(
                 models.course_members.insert().values(
-                    id=uuid4(), course_id=course_id, user_id=teacher.id, role="admin",
+                    id=uuid4(), course_id=course_id, user_id=outsider.id, role="admin",
                     granted_by=teacher.id, created_at=now, updated_at=now,
                 )
             )
+    assert "ck_course_members_role" in str(error.value.orig)
 
 
 def test_membership_is_unique_per_course_and_user(engine):
