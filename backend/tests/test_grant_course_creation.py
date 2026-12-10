@@ -15,7 +15,7 @@ def test_grant_cli_grants_lists_and_revokes(file_engine, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["grant_course_creation", "cli-teacher"])
     grant_course_creation.main()
     assert "已授予" in capsys.readouterr().out
-    assert grant_course_creation.list_granted_accounts(file_engine) == ["cli-teacher"]
+    assert grant_course_creation.list_granted_accounts(file_engine) == [("cli-teacher", True)]
 
     monkeypatch.setattr(sys, "argv", ["grant_course_creation", "--list"])
     grant_course_creation.main()
@@ -25,6 +25,19 @@ def test_grant_cli_grants_lists_and_revokes(file_engine, monkeypatch, capsys):
     grant_course_creation.main()
     assert "已撤销" in capsys.readouterr().out
     assert grant_course_creation.list_granted_accounts(file_engine) == []
+
+
+def test_grant_cli_marks_disabled_accounts(file_engine, monkeypatch, capsys):
+    add_user(file_engine, "cli-disabled", active=False)
+    monkeypatch.setattr(grant_course_creation, "create_database_engine", lambda: file_engine)
+
+    monkeypatch.setattr(sys, "argv", ["grant_course_creation", "cli-disabled"])
+    grant_course_creation.main()
+    assert "已停用" in capsys.readouterr().out
+
+    monkeypatch.setattr(sys, "argv", ["grant_course_creation", "--list"])
+    grant_course_creation.main()
+    assert "cli-disabled（已停用）" in capsys.readouterr().out
 
 
 def test_grant_cli_rejects_unknown_account_and_conflicting_flags(file_engine, monkeypatch):
