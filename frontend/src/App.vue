@@ -1,7 +1,21 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from 'vue'
 
-import { ApiError, checkHealth, currentUser, login, logout, type UserIdentity } from './api'
+import {
+  ApiError,
+  checkHealth,
+  createCourse,
+  currentUser,
+  listCourses,
+  login,
+  logout,
+  renameCourse,
+  type CourseListItem,
+  type CourseRole,
+  type UserIdentity,
+} from './api'
+
+const ROLE_LABELS: Record<CourseRole, string> = { teacher: '教师', ta: '助教', student: '学生' }
 
 const user = ref<UserIdentity | null>(null)
 const username = ref('')
@@ -12,6 +26,35 @@ const submitting = ref(false)
 const error = ref('')
 const health = ref<'checking' | 'ok' | 'error'>('checking')
 
+const courses = ref<CourseListItem[]>([])
+const coursesLoading = ref(false)
+const coursesError = ref('')
+const newTitle = ref('')
+const creating = ref(false)
+const editingId = ref<string | null>(null)
+const editingTitle = ref('')
+const savingId = ref<string | null>(null)
+
+function roleLabel(role: CourseRole): string {
+  return ROLE_LABELS[role]
+}
+
+async function loadCourses(): Promise<void> {
+  if (!user.value) {
+    courses.value = []
+    return
+  }
+  coursesLoading.value = true
+  coursesError.value = ''
+  try {
+    courses.value = await listCourses()
+  } catch {
+    coursesError.value = '暂时无法加载课程列表，请稍后重试。'
+  } finally {
+    coursesLoading.value = false
+  }
+}
+
 async function restoreSession(): Promise<void> {
   try {
     user.value = await currentUser()
@@ -20,6 +63,7 @@ async function restoreSession(): Promise<void> {
   } finally {
     sessionLoading.value = false
   }
+  if (user.value) await loadCourses()
 }
 
 async function refreshHealth(): Promise<void> {
@@ -38,6 +82,7 @@ async function submitLogin(): Promise<void> {
   error.value = ''
   try {
     user.value = await login(username.value.trim(), password.value)
+    await loadCourses()
   } catch (failure) {
     error.value = failure instanceof ApiError && failure.status === 401
       ? '账号或密码有误，或账号当前不可用。'
@@ -55,12 +100,64 @@ async function submitLogout(): Promise<void> {
   try {
     await logout()
     user.value = null
+    courses.value = []
+    cancelEdit()
     await nextTick()
     usernameInput.value?.focus()
   } catch {
     error.value = '退出失败，请重试。'
   } finally {
     submitting.value = false
+  }
+}
+
+async function submitCreate(): Promise<void> {
+  const title = newTitle.value.trim()
+  if (creating.value || !title) return
+  creating.value = true
+  coursesError.value = ''
+  try {
+    await createCourse(title)
+    newTitle.value = ''
+    await loadCourses()
+  } catch (failure) {
+    coursesError.value = failure instanceof ApiError && failure.status === 403
+      ? '当前账号没有创建课程的权限。'
+      : failure instanceof ApiError && failure.status === 422
+        ? '课程名称不能为空，且不超过 200 个字符。'
+        : '创建课程失败，请稍后重试。'
+  } finally {
+    creating.value = false
+  }
+}
+
+function startEdit(course: CourseListItem): void {
+  editingId.value = course.id
+  editingTitle.value = course.title
+}
+
+function cancelEdit(): void {
+  editingId.value = null
+  editingTitle.value = ''
+}
+
+async function submitRename(course: CourseListItem): Promise<void> {
+  const title = editingTitle.value.trim()
+  if (!title || savingId.value) return
+  savingId.value = course.id
+  coursesError.value = ''
+  try {
+    await renameCourse(course.id, title)
+    cancelEdit()
+    await loadCourses()
+  } catch (failure) {
+    coursesError.value = failure instanceof ApiError && failure.status === 403
+      ? '没有修改该课程的权限。'
+      : failure instanceof ApiError && failure.status === 422
+        ? '课程名称不能为空，且不超过 200 个字符。'
+        : '修改课程失败，请稍后重试。'
+  } finally {
+    savingId.value = null
   }
 }
 
@@ -78,8 +175,9 @@ onMounted(() => {
 
     <main class="layout">
       <section class="intro" aria-labelledby="page-title">
-        <h1 id="page-title">{{ user ? '账号' : '登录' }}</h1>
+        <h1 id="page-title">{{ user ? '课程' : '登录' }}</h1>
         <p v-if="!user">使用你的项目账号访问课程平台。</p>
+        <p v-else>管理你负责的课程，或查看已加入的课程。</p>
       </section>
 
       <section class="panel" :aria-busy="sessionLoading || submitting">
@@ -112,6 +210,47 @@ onMounted(() => {
         </form>
       </section>
     </main>
+
+    <section v-if="user" class="courses" aria-labelledby="courses-title" :aria-busy="coursesLoading">
+      <header class="courses-head">
+        <h2 id="courses-title">我的课程</h2>
+        <p class="hint">教师可以创建课程，并修改自己管理的课程名称。</p>
+      </header>
+
+      <p v-if="coursesLoading" role="status">正在加载课程…</p>
+      <p v-else-if="courses.length === 0" class="empty">还没有课程。</p>
+      <ul v-else class="course-list">
+        <li v-for="course in courses" :key="course.id" class="course-item">
+          <form v-if="editingId === course.id" class="inline-form" @submit.prevent="submitRename(course)">
+            <label class="sr-only" :for="`rename-${course.id}`">课程名称</label>
+            <input :id="`rename-${course.id}`" v-model="editingTitle" maxlength="200" required
+                   :disabled="savingId === course.id">
+            <button class="primary compact" type="submit" :disabled="savingId === course.id || !editingTitle.trim()">
+              {{ savingId === course.id ? '保存中…' : '保存' }}
+            </button>
+            <button class="link" type="button" @click="cancelEdit">取消</button>
+          </form>
+          <template v-else>
+            <span class="course-title">{{ course.title }}</span>
+            <span class="role" :data-role="course.role">{{ roleLabel(course.role) }}</span>
+            <button v-if="course.role === 'teacher'" class="link" type="button" @click="startEdit(course)">
+              重命名
+            </button>
+          </template>
+        </li>
+      </ul>
+
+      <form class="create-form" @submit.prevent="submitCreate">
+        <label for="new-course">新建课程</label>
+        <input id="new-course" v-model="newTitle" maxlength="200" placeholder="课程名称"
+               :disabled="creating">
+        <button class="primary compact" type="submit" :disabled="creating || !newTitle.trim()">
+          {{ creating ? '创建中…' : '创建课程' }}
+        </button>
+      </form>
+
+      <p v-if="coursesError" class="error" role="alert">{{ coursesError }}</p>
+    </section>
 
     <footer class="footer" :data-status="health">
       <span role="status">
@@ -206,10 +345,64 @@ input {
 .primary { background: var(--accent); color: #fff; }
 .secondary { background: transparent; color: var(--accent); }
 .primary:disabled { opacity: .55; }
+.compact { min-height: 2.5rem; padding: .45rem .9rem; }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .account-name { margin: 0 0 1.5rem; font-size: 1.5rem; overflow-wrap: anywhere; }
 .error { margin: 0 0 .25rem; color: #191b22; font-size: .9rem; line-height: 1.5; }
+
+.courses {
+  border-block-start: 1px solid var(--rule);
+  padding-block: clamp(2rem, 6vw, 3.5rem) clamp(2.5rem, 8vw, 4rem);
+}
+.courses-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1.5rem; }
+.courses-head h2 { margin: 0; font-size: 1.35rem; letter-spacing: -.01em; }
+.hint, .empty { margin: 0; color: var(--muted); font-size: .9rem; }
+
+.course-list { list-style: none; margin: 1.75rem 0 0; padding: 0; display: grid; gap: .5rem; }
+.course-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem 1rem;
+  border: 1px solid var(--rule);
+  padding: .85rem 1rem;
+}
+.course-title { font-weight: 700; overflow-wrap: anywhere; }
+.role {
+  border: 1px solid var(--rule);
+  padding: .15rem .5rem;
+  font-size: .8rem;
+  color: var(--muted);
+}
+.role[data-role='teacher'] { border-color: var(--accent); color: var(--accent); }
+
+.inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; width: 100%; }
+.inline-form input { flex: 1 1 12rem; min-height: 2.5rem; }
+
+.create-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .75rem 1rem;
+  margin-top: 1.75rem;
+  padding-top: 1.75rem;
+  border-block-start: 1px solid var(--rule);
+}
+.create-form label { flex-basis: 100%; }
+.create-form input { flex: 1 1 16rem; }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
 
 .footer {
   display: flex;
