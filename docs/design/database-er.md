@@ -1,6 +1,6 @@
 # 数据库 ER 图
 
-当前覆盖 v0.1 的登录与退出（`FR-CRS-01` / `UC-CRS-01`）。表结构对应 [Alembic 0002 迁移](../../backend/alembic/versions/0002_auth_sessions.py)。[Issue #44](https://github.com/onnisama/Course-Video-Intelligence/issues/44) 记录需求和验收。HTTP 接口见 [OpenAPI 契约](openapi.yaml)。
+当前覆盖 v0.1 的登录与退出（`FR-CRS-01` / `UC-CRS-01`）和课程角色与课程权限（`FR-CRS-02`、`FR-CRS-04`、`NFR-CRS-01`）。表结构对应 [Alembic 0002 迁移](../../backend/alembic/versions/0002_auth_sessions.py)和 [0003 迁移](../../backend/alembic/versions/0003_course_roles.py)。需求与验收见 [Issue #44](https://github.com/onnisama/Course-Video-Intelligence/issues/44)、[Issue #49](https://github.com/onnisama/Course-Video-Intelligence/issues/49)。HTTP 接口见 [OpenAPI 契约](openapi.yaml)，权限口径见[课程角色与权限](course-permissions.md)。
 
 ## 账号与登录会话
 
@@ -13,6 +13,7 @@ erDiagram
         varchar(128) username UK
         text password_hash "Argon2id 哈希"
         boolean is_active
+        boolean can_create_course "组内确认后授予"
     }
 
     login_sessions {
@@ -26,7 +27,41 @@ erDiagram
 
 - 一个账号可以有零个或多个会话，每个会话属于一个账号。`login_sessions.user_id` 引用 `users.id`，并建立 `ix_login_sessions_user_id` 索引。
 - `revoked_at` 是图中唯一允许为空的字段。登录创建独立会话，默认八小时到期。退出填写当前会话的撤销时间，服务端校验账号状态、会话过期时间和撤销状态。
-- 课程角色和资源访问权限由后续课程成员关系表达。登录接口返回账号 ID 和账号名。
+- `users.can_create_course` 默认 `false`，只由组内确认后的初始化脚本或受控管理操作授予。接口不读取客户端提交的权限字段，见[课程角色与权限](course-permissions.md)。
+
+## 课程与课程成员
+
+```mermaid
+erDiagram
+    users ||--o{ courses : "创建"
+    courses ||--o{ course_members : "包含成员"
+    users ||--o{ course_members : "参与课程"
+
+    courses {
+        uuid id PK
+        varchar(200) title
+        uuid created_by FK
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    course_members {
+        uuid id PK
+        uuid course_id FK
+        uuid user_id FK
+        varchar(32) role "teacher / ta / student"
+        uuid granted_by FK
+        timestamptz created_at
+        timestamptz updated_at
+    }
+```
+
+- 课程成员关系按课程记录账号角色，`uq_course_members_course_user` 保证同一账号在同一门课程中只有一条记录。重复授予同一账号会更新角色，不新增记录。
+- 创建课程时，在同一事务内写入 `courses` 记录和创建者的 `teacher` 成员关系；没有 `can_create_course` 授权的账号无法创建课程。
+- `ck_course_members_role` 限定角色取值为 `teacher`、`ta`、`student`。成员管理只授予和调整 `ta`、`student`；`teacher` 关系不能通过成员管理修改或撤销。
+- 撤销成员权限删除对应记录，立即影响服务端权限校验，不影响该账号在其他课程中的权限。
+- `ix_course_members_course_id` 支撑按课程查成员，`ix_course_members_user_id` 支撑按账号查获授权课程。
+- 视频的发布状态（草稿、待审核、已发布）属于视频模块，不在本图表达；学生端播放和检索须在角色校验之外另行校验发布状态。
 
 ## 更新方式
 

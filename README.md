@@ -162,12 +162,28 @@ python -m alembic upgrade head
 python -m alembic current --check-heads
 ```
 
-连接检查应输出 `1`，当前登录功能的迁移状态应显示 `0002 (head)`。迁移创建账号和会话表，测试账号通过下列命令另行创建。
+连接检查应输出 `1`，迁移状态应显示 `0003 (head)`。迁移创建账号、登录会话、课程和课程成员表，测试账号通过下列命令另行创建。
 
 在同一个 `backend/` 终端创建本地测试账号。按提示自设测试密码，输入时终端不会显示字符。已有同名测试账号时，可用原密码登录，或换一个测试账号名。
 
 ```bash
 python -m app.seed_auth_account demo-user
+```
+
+需要教师、助教和学生三种课程角色时，改用下列命令一次创建 9 个合成账号（`teacher1`–`teacher3`、`assistant1`–`assistant3`、`student1`–`student3`）、一门课程及其成员关系。三个教师账号同时获得创建课程的权限。该命令只用于隔离的开发数据库。
+
+```bash
+python -m app.seed_course_roles --course 合成课程
+```
+
+9 个账号共用一个测试密码。密码不写入仓库：交互运行时按提示输入，非交互运行时通过 `SEED_TEST_PASSWORD` 环境变量传入。密码由组内私下约定。
+
+需要单独给某个账号授予或撤销创建课程的权限时使用下列命令，`--list` 可查看当前已获授权的账号：
+
+```bash
+python -m app.grant_course_creation teacher1
+python -m app.grant_course_creation --revoke teacher1
+python -m app.grant_course_creation --list
 ```
 
 ### 4. 启动后端和前端

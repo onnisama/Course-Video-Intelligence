@@ -492,6 +492,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 本地确认功能正常使用。
 
+##### AI-A-017｜课程角色与课程权限基础模型
+
+- **日期：** 2026-12-10
+- **项目阶段：** v0.1 基础平台开发
+- **AI 工具及模型：** dsh DeepSeek-v4.1-flash
+- **使用目的：** 按 Issue #49 实现教师、助教和学生的课程角色、创建课程权限和统一的课程权限校验入口。
+- **输入内容摘要：** SRS §2、`FR-CRS-02`、`FR-CRS-04`、`FR-CRS-05`、`NFR-CRS-01`，Issue #9、#24、#49 已确认的权限标识与错误响应口径，现有 `auth`、`database`、Alembic 和测试代码（不含密钥、隐私或真实课程媒体）。
+- **AI 产出：** `app/models.py` 表定义、`app/courses.py` 课程与成员关系操作、`app/permissions.py` 操作—角色矩阵与校验入口、`app/grant_course_creation.py` 创建权限的授予/撤销/查询命令、`app/seed_course_roles.py` 初始化脚本（创建 `teacher1`–`teacher3`、`assistant1`–`assistant3`、`student1`–`student3` 和一门合成课程）、`0003_course_roles` 迁移、38 项后端测试，以及 `docs/design/database-er.md`、`docs/design/course-permissions.md`、README 和 `.env.example` 的同步修改。
+- **AI 参与比例估计：** 75%.
+- **人工审核：** 对照 #9、#24 已确认的权限标识和错误码核对实现，确认成员关系唯一约束、教师关系保护、撤销即时生效和停用账号失效等不变量，并复核文档表述。
+- **验证方式与结果：** `cd backend && python -m pytest -q` 通过 65 项（新增 38 项）；其中 7 项既有 `tmp_path` 测试需临时把临时目录权限改为 0777 才能在本机沙箱下运行，未改动测试代码。在 Docker 启动的 PostgreSQL 17 上执行 `alembic upgrade head`（0002→0003）、`current --check-heads`（`0003 (head)`）、`downgrade 0002` 后再次升级，均通过；核对 `can_create_course` 为 `BOOLEAN NOT NULL DEFAULT false`、`uq_course_members_course_user`、`ck_course_members_role`、两个索引和三个外键。用 `seed_course_roles` 创建 9 个账号，逐一登录并抽查教师、助教、学生各一项允许和一项拒绝的操作，`grant_course_creation` 的授予、`--list`、撤销在 PostgreSQL 上均生效，随后清理测试数据。`python -m alembic upgrade 0002:head --sql` 生成的 SQL 经人工核对；`python ../docs/design/check_openapi.py` 通过。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 拒绝把角色做成账号级全局字段，改为课程级成员关系，避免同一账号的跨课程权限互相影响；拒绝在成员管理中授予教师角色，保留创建课程时写入且不可变的教师关系；拒绝把测试账号的明文密码写入仓库、README 或脚本，改为运行时从 `SEED_TEST_PASSWORD` 读取或交互输入，由组内私下约定。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿
