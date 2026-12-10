@@ -1,6 +1,7 @@
 """同源浏览器的登录、身份查询和退出接口。"""
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from functools import lru_cache
 from http.cookies import CookieError, SimpleCookie
 import re
@@ -21,6 +22,15 @@ DEFAULT_COOKIE_NAME = "coursemind_session"
 COOKIE_PATH = "/api"
 NO_STORE = {"Cache-Control": "no-store"}
 
+
+class AuthUnavailable(Exception):
+    """无法初始化会话数据库连接。"""
+
+
+@dataclass(frozen=True)
+class AuthenticatedSession:
+    identity: auth.UserIdentity
+    engine: Engine
 
 def get_auth_cookie_name() -> str:
     name = load_settings().get("AUTH_COOKIE_NAME") or DEFAULT_COOKIE_NAME
@@ -45,7 +55,7 @@ class AuthRequestRoute(APIRoute):
                 response = await handler(request)
             except RequestValidationError:
                 response = JSONResponse({"detail": {"code": "INVALID_REQUEST"}}, status_code=422)
-            except SQLAlchemyError:
+            except (AuthUnavailable, SQLAlchemyError):
                 response = JSONResponse({"detail": {"code": "AUTH_UNAVAILABLE"}}, status_code=503)
             response.headers.update(NO_STORE)
             return response
@@ -76,11 +86,21 @@ def _error(status_code: int, code: str) -> HTTPException:
 def _auth_engine() -> Engine:
     try:
         return create_database_engine()
-    except ValueError:
-        raise _error(503, "AUTH_UNAVAILABLE") from None
+    except ValueError as exc:
+        raise AuthUnavailable from exc
 
 
-def _require_same_origin(request: Request) -> None:
+def require_authenticated_session(token: str | None) -> AuthenticatedSession:
+    if token is None:
+        raise _error(401, "AUTH_REQUIRED")
+    engine = _auth_engine()
+    identity = auth.read_session(engine, token)
+    if identity is None:
+        raise _error(401, "AUTH_REQUIRED")
+    return AuthenticatedSession(identity, engine)
+
+
+def require_same_origin(request: Request) -> None:
     origin = f"{request.url.scheme}://{request.url.netloc}"
     if request.headers.getlist("origin") != [origin]:
         raise _error(403, "ORIGIN_FORBIDDEN")
@@ -94,12 +114,10 @@ def create_auth_router(cookie_name: str) -> APIRouter:
     )
 
     def require_current_user(token: SessionToken = None) -> auth.UserIdentity:
-        if token is None or (identity := auth.read_session(_auth_engine(), token)) is None:
-            raise _error(401, "AUTH_REQUIRED")
-        return identity
+        return require_authenticated_session(token).identity
 
     @router.post(
-        "/login", dependencies=[Depends(_require_same_origin)],
+        "/login", dependencies=[Depends(require_same_origin)],
         responses={
             401: {"model": ErrorResponse, "description": "凭据无效"},
             403: {"model": ErrorResponse, "description": "请求来源不符"},
@@ -124,7 +142,7 @@ def create_auth_router(cookie_name: str) -> APIRouter:
         return identity
 
     @router.post(
-        "/logout", dependencies=[Depends(_require_same_origin)], status_code=204,
+        "/logout", dependencies=[Depends(require_same_origin)], status_code=204,
         responses={403: {"model": ErrorResponse, "description": "请求来源不符"}},
     )
     def logout(request: Request, response: Response, token: SessionToken = None) -> None:

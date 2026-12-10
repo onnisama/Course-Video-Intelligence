@@ -4,7 +4,8 @@
 开发阶段暂用的 1 GiB 单文件上限。FFPROBE_PATH 可指定 ffprobe 可执行文件。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 import json
 import logging
 from pathlib import Path, PureWindowsPath
@@ -13,6 +14,10 @@ from tempfile import NamedTemporaryFile
 from typing import BinaryIO
 from uuid import UUID, uuid4
 
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+from app import models
 from app.database import load_settings
 
 _CANDIDATE_MAX_UPLOAD_BYTES = 1024**3
@@ -41,6 +46,7 @@ class StoredVideoFile:
     original_filename: str
     size_bytes: int
     media_type: str
+    storage_path: Path = field(repr=False)
 
 
 def _unsupported_format() -> VideoUploadError:
@@ -129,7 +135,9 @@ def save_video_upload(course_id: UUID, original_filename: str, source: BinaryIO)
         storage_key = f"{course_id}/{video_id}.mp4"
         target = storage_dir / storage_key
         target.parent.mkdir(exist_ok=True)
-        stored_file = StoredVideoFile(video_id, storage_key, original_filename, size_bytes, "video/mp4")
+        stored_file = StoredVideoFile(
+            video_id, storage_key, original_filename, size_bytes, "video/mp4", target,
+        )
         staging_path.replace(target)
         staging_path = None
         return stored_file
@@ -141,3 +149,45 @@ def save_video_upload(course_id: UUID, original_filename: str, source: BinaryIO)
                 staging_path.unlink(missing_ok=True)
             except OSError:
                 _LOGGER.error("视频上传临时文件清理失败：%s", staging_path.name)
+
+
+def save_course_video(
+    engine: Engine,
+    course_id: UUID,
+    uploaded_by: UUID,
+    *,
+    original_filename: str,
+    source: BinaryIO,
+    title: str,
+) -> dict[str, str | UUID | datetime]:
+    """保存已授权的课程视频，并在提交视频元数据后返回新记录。"""
+    saved = save_video_upload(course_id, original_filename, source)
+    record = {
+        "video_id": saved.video_id,
+        "course_id": course_id,
+        "title": title.strip() or saved.original_filename,
+        "original_filename": saved.original_filename,
+        "uploaded_at": datetime.now(UTC),
+        "video_status": "draft",
+    }
+    inserted = False
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                models.videos.insert().values(
+                    **record, uploaded_by=uploaded_by, size_bytes=saved.size_bytes,
+                    media_type=saved.media_type, storage_key=saved.storage_key,
+                )
+            )
+            inserted = True
+    except SQLAlchemyError as exc:
+        # 如果 INSERT 未完成，事务未提交。连接在 COMMIT 期间断开时，提交结果可能未知。
+        if not inserted or isinstance(exc, IntegrityError):
+            try:
+                saved.storage_path.unlink(missing_ok=True)
+            except OSError:
+                _LOGGER.error("视频入库失败后的文件清理失败：%s", saved.video_id)
+        else:
+            _LOGGER.error("视频入库提交结果未知，保留文件待核对：%s", saved.video_id)
+        raise VideoUploadError(503, "VIDEO_SERVICE_UNAVAILABLE") from exc
+    return record
