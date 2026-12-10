@@ -42,7 +42,7 @@ Draft -down-> PendingReview : 交付完整生成结果\n[生成任务成功]\n/ 
 PendingReview -down-> PublishCheck : 教师执行发布
 PublishCheck -down-> Published : [有发布权限 且\n无未确认片段与章节]
 PublishCheck -left-> PendingReview : [存在未确认项 或 无权限]\n/ 拒绝发布并提示原因
-Published -right-> PendingReview : 确认修改已发布内容\n[有权限 且 确认暂停访问]\n/ 暂停学生访问
+Published -right-> PendingReview : 确认修改已发布内容\n[有权限 且 确认暂停访问 且 校验合法无冲突]\n/ 暂停学生访问
 
 note left of Draft
     **草稿阶段**
