@@ -75,6 +75,24 @@ class CourseMembership:
     created: bool
 
 
+@dataclass(frozen=True)
+class CourseRecord:
+    """课程的基本信息，对应创建和编辑接口的响应。"""
+
+    id: UUID
+    title: str
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class CourseListing:
+    """课程列表项，附带当前账号在该课程中的角色。"""
+
+    course: CourseRecord
+    role: CourseRole
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -270,6 +288,62 @@ def add_course_teacher(engine: Engine, course_id: UUID, user_id: UUID, granted_b
     """
     with engine.begin() as connection:
         return _add_course_teacher(connection, course_id, user_id, granted_by)
+
+
+_COURSE_COLUMNS = (
+    models.courses.c.id,
+    models.courses.c.title,
+    models.courses.c.created_at,
+    models.courses.c.updated_at,
+)
+
+
+def _to_record(row: sa.Row) -> CourseRecord:
+    return CourseRecord(id=row.id, title=row.title, created_at=row.created_at, updated_at=row.updated_at)
+
+
+def get_course(engine: Engine, course_id: UUID) -> CourseRecord:
+    """读取课程基本信息，课程不存在时抛 CourseNotFound。"""
+    with engine.connect() as connection:
+        row = connection.execute(
+            sa.select(*_COURSE_COLUMNS).where(models.courses.c.id == course_id)
+        ).one_or_none()
+    if row is None:
+        raise CourseNotFound("课程不存在。")
+    return _to_record(row)
+
+
+def rename_course(engine: Engine, course_id: UUID, title: str) -> CourseRecord:
+    """修改课程名称并返回更新后的记录。
+
+    调用方须先校验调用者的课程编辑权限；名称为空或超长时抛 ValueError。
+    """
+    normalized = normalize_course_title(title)
+    with engine.begin() as connection:
+        updated = connection.execute(
+            models.courses.update()
+            .where(models.courses.c.id == course_id)
+            .values(title=normalized, updated_at=_now())
+        )
+        if updated.rowcount != 1:
+            raise CourseNotFound("课程不存在。")
+        row = connection.execute(
+            sa.select(*_COURSE_COLUMNS).where(models.courses.c.id == course_id)
+        ).one()
+    return _to_record(row)
+
+
+def list_courses_for_user(engine: Engine, user_id: UUID) -> list[CourseListing]:
+    """列出账号以任一课程角色加入的课程，按名称和 ID 稳定排序。"""
+    query = (
+        sa.select(*_COURSE_COLUMNS, models.course_members.c.role)
+        .join(models.course_members, models.course_members.c.course_id == models.courses.c.id)
+        .where(models.course_members.c.user_id == user_id)
+        .order_by(models.courses.c.title, models.courses.c.id)
+    )
+    with engine.connect() as connection:
+        rows = connection.execute(query).all()
+    return [CourseListing(course=_to_record(row), role=CourseRole(row.role)) for row in rows]
 
 
 def resolve_course_role(engine: Engine, user_id: UUID, course_id: UUID) -> CourseRole | None:

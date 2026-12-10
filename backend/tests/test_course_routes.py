@@ -1,0 +1,239 @@
+"""课程创建、编辑和列表接口的测试。"""
+
+from datetime import UTC, datetime, timedelta
+from secrets import token_urlsafe
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from fastapi.testclient import TestClient
+
+from app import auth, auth_routes, course_routes, courses, models
+from app.courses import CourseRole
+from app.main import create_app
+from tests.support import add_course, add_user
+
+ORIGIN = "http://127.0.0.1:5173"
+COOKIE = auth_routes.get_auth_cookie_name()
+
+
+@pytest.fixture
+def client(engine, monkeypatch):
+    monkeypatch.setattr(auth_routes, "_auth_engine", lambda: engine)
+    monkeypatch.setattr(course_routes, "_course_engine", lambda: engine)
+    with TestClient(create_app(), base_url=ORIGIN) as client:
+        yield client
+
+
+def issue_session(engine, user_id):
+    """直接写入登录会话，避免在课程接口测试里重复覆盖登录流程。"""
+    token = token_urlsafe(32)
+    with engine.begin() as connection:
+        connection.execute(
+            models.login_sessions.insert().values(
+                id=uuid4(), user_id=user_id, token_digest=auth._token_digest(token),
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+    return token
+
+
+def sign_in(client, engine, identity):
+    client.cookies.set(COOKIE, issue_session(engine, identity.id))
+
+
+def test_create_course_returns_record_and_teacher_membership(client, engine):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    sign_in(client, engine, teacher)
+
+    response = client.post("/api/courses", headers={"Origin": ORIGIN}, json={"title": "  数据结构  "})
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["title"] == "数据结构"
+    assert UUID(body["id"])
+    assert response.headers["cache-control"] == "no-store"
+    with engine.connect() as connection:
+        role = connection.execute(
+            sa.select(models.course_members.c.role).where(models.course_members.c.course_id == UUID(body["id"]))
+        ).scalar_one()
+    assert role == CourseRole.TEACHER.value
+
+
+def test_create_course_requires_granted_permission(client, engine):
+    account = add_user(engine, "teacher-b")
+    sign_in(client, engine, account)
+
+    response = client.post("/api/courses", headers={"Origin": ORIGIN}, json={"title": "不应创建的课程"})
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": {"code": "FORBIDDEN"}}
+    with engine.connect() as connection:
+        assert connection.execute(sa.select(sa.func.count()).select_from(models.courses)).scalar_one() == 0
+
+
+def test_create_course_requires_session(client):
+    response = client.post("/api/courses", headers={"Origin": ORIGIN}, json={"title": "未登录课程"})
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": {"code": "AUTH_REQUIRED"}}
+
+
+def test_create_course_requires_same_origin(client, engine):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    sign_in(client, engine, teacher)
+
+    response = client.post(
+        "/api/courses", headers={"Origin": "http://127.0.0.1:5174"}, json={"title": "跨源课程"},
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": {"code": "ORIGIN_FORBIDDEN"}}
+
+
+@pytest.mark.parametrize("title", ["", "   ", "长" * 201])
+def test_create_course_rejects_invalid_title(client, engine, title):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    sign_in(client, engine, teacher)
+
+    response = client.post("/api/courses", headers={"Origin": ORIGIN}, json={"title": title})
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "INVALID_REQUEST"}}
+    with engine.connect() as connection:
+        assert connection.execute(sa.select(sa.func.count()).select_from(models.courses)).scalar_one() == 0
+
+
+def test_list_courses_returns_only_own_memberships(client, engine):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    other_teacher = add_user(engine, "teacher-b", can_create_course=True)
+    own_course = add_course(engine, teacher)
+    add_course(engine, other_teacher)
+    student = add_user(engine, "student-a")
+    student_course = add_course(engine, other_teacher)
+    courses.grant_course_role(engine, student_course, student.id, CourseRole.STUDENT, other_teacher.id)
+
+    sign_in(client, engine, teacher)
+    response = client.get("/api/courses")
+
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert [item["id"] for item in items] == [str(own_course)]
+    assert items[0]["role"] == CourseRole.TEACHER.value
+
+    sign_in(client, engine, student)
+    student_items = client.get("/api/courses").json()["items"]
+    assert [(item["id"], item["role"]) for item in student_items] == [(str(student_course), CourseRole.STUDENT.value)]
+
+
+def test_list_courses_returns_empty_list_without_memberships(client, engine):
+    account = add_user(engine, "outsider")
+    sign_in(client, engine, account)
+
+    response = client.get("/api/courses")
+
+    assert response.status_code == 200
+    assert response.json() == {"items": []}
+
+
+def test_list_courses_requires_session(client):
+    response = client.get("/api/courses")
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": {"code": "AUTH_REQUIRED"}}
+
+
+def test_update_course_renames_for_teacher(client, engine):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    course_id = add_course(engine, teacher)
+    sign_in(client, engine, teacher)
+
+    response = client.patch(
+        f"/api/courses/{course_id}", headers={"Origin": ORIGIN}, json={"title": "  新课程名称  "},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "新课程名称"
+    assert response.json()["id"] == str(course_id)
+    with engine.connect() as connection:
+        title = connection.execute(
+            sa.select(models.courses.c.title).where(models.courses.c.id == course_id)
+        ).scalar_one()
+    assert title == "新课程名称"
+
+
+@pytest.mark.parametrize("role", [CourseRole.TA, CourseRole.STUDENT])
+def test_update_course_rejects_members_without_edit_permission(client, engine, role):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    course_id = add_course(engine, teacher)
+    member = add_user(engine, f"member-{uuid4().hex[:8]}")
+    courses.grant_course_role(engine, course_id, member.id, role, teacher.id)
+    sign_in(client, engine, member)
+
+    response = client.patch(f"/api/courses/{course_id}", headers={"Origin": ORIGIN}, json={"title": "越权改名"})
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": {"code": "FORBIDDEN"}}
+    with engine.connect() as connection:
+        title = connection.execute(
+            sa.select(models.courses.c.title).where(models.courses.c.id == course_id)
+        ).scalar_one()
+    assert title != "越权改名"
+
+
+def test_update_course_rejects_teacher_of_another_course(client, engine):
+    owner = add_user(engine, "teacher-a", can_create_course=True)
+    other = add_user(engine, "teacher-b", can_create_course=True)
+    course_id = add_course(engine, owner)
+    add_course(engine, other)
+    sign_in(client, engine, other)
+
+    response = client.patch(f"/api/courses/{course_id}", headers={"Origin": ORIGIN}, json={"title": "越权改名"})
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": {"code": "FORBIDDEN"}}
+
+
+@pytest.mark.parametrize("title", ["", "   ", "长" * 201])
+def test_update_course_rejects_invalid_title(client, engine, title):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    course_id = add_course(engine, teacher)
+    sign_in(client, engine, teacher)
+
+    response = client.patch(f"/api/courses/{course_id}", headers={"Origin": ORIGIN}, json={"title": title})
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "INVALID_REQUEST"}}
+
+
+def test_update_course_rejects_invalid_course_id(client, engine):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    sign_in(client, engine, teacher)
+
+    response = client.patch("/api/courses/not-a-uuid", headers={"Origin": ORIGIN}, json={"title": "课程"})
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "INVALID_REQUEST"}}
+
+
+def test_update_course_requires_same_origin(client, engine):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    course_id = add_course(engine, teacher)
+    sign_in(client, engine, teacher)
+
+    response = client.patch(
+        f"/api/courses/{course_id}", headers={"Origin": "https://another.test"}, json={"title": "跨源改名"},
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": {"code": "ORIGIN_FORBIDDEN"}}
+
+
+def test_update_course_requires_session(client, engine):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    course_id = add_course(engine, teacher)
+
+    response = client.patch(f"/api/courses/{course_id}", headers={"Origin": ORIGIN}, json={"title": "未登录改名"})
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": {"code": "AUTH_REQUIRED"}}
