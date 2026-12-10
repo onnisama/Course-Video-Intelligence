@@ -49,6 +49,7 @@ role = require_course_permission(engine, identity, course_id, CourseAction.VIDEO
 
   授权依据、首批教师名单和授予负责人由团队确认后记录在 [Issue #49](https://github.com/onnisama/Course-Video-Intelligence/issues/49)。撤销创建权限不影响已创建的课程和成员关系。
 - **课程成员**。创建课程时写入创建者的 `teacher` 关系；多教师课程由初始化流程调用 `courses.add_course_teacher` 追加；学生和助教由 #24 的成员管理接口授予或撤销，服务端调用 `courses.grant_course_role`、`courses.revoke_course_role`，并在调用前完成 `course:manage_members` 校验。
+- **与 #24 的衔接**。`grant_course_role` 返回 `CourseMembership`，其中 `created` 区分本次是新建还是更新角色：新建对应 `201`，更新对应 `200`，路由层不需要再查一次成员表。成员写操作在事务开始时锁定课程行（`SELECT ... FOR UPDATE`），并校验 `UPDATE`/`DELETE` 的影响行数，避免并发下的静默失败。
 - **测试数据**。`python -m app.seed_course_roles` 在隔离的开发数据库创建 `teacher1`–`teacher3`、`assistant1`–`assistant3`、`student1`–`student3` 和一门合成课程，教师账号同时获得创建权限。9 个账号共用一个测试密码，密码不写入仓库：交互运行时按提示输入，非交互运行时通过 `SEED_TEST_PASSWORD` 环境变量传入，由组内私下约定。
 
 ## 错误映射

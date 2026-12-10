@@ -36,6 +36,7 @@ erDiagram
     users ||--o{ courses : "创建"
     courses ||--o{ course_members : "包含成员"
     users ||--o{ course_members : "参与课程"
+    users ||--o{ course_members : "授予角色"
 
     courses {
         uuid id PK
@@ -60,7 +61,8 @@ erDiagram
 - 创建课程时，在同一事务内写入 `courses` 记录和创建者的 `teacher` 成员关系；没有 `can_create_course` 授权的账号无法创建课程。
 - `ck_course_members_role` 限定角色取值为 `teacher`、`ta`、`student`。成员管理只授予和调整 `ta`、`student`；`teacher` 关系不能通过成员管理修改或撤销。
 - 撤销成员权限删除对应记录，立即影响服务端权限校验，不影响该账号在其他课程中的权限。
-- `ix_course_members_course_id` 支撑按课程查成员，`ix_course_members_user_id` 支撑按账号查获授权课程。
+- `uq_course_members_course_user` 的唯一索引前导列已覆盖按课程查询成员，另建 `ix_course_members_user_id` 支撑按账号查获授权课程，避免重复索引。
+- `granted_by` 记录本次授予或调整角色的操作人，与 `user_id` 分别引用 `users.id`。
 - 视频的发布状态（草稿、待审核、已发布）属于视频模块，不在本图表达；学生端播放和检索须在角色校验之外另行校验发布状态。
 
 ## 更新方式
