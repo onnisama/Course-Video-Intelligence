@@ -55,7 +55,7 @@ course_members = sa.Table(
     sa.Column("id", sa.Uuid(), primary_key=True),
     sa.Column(
         "course_id", sa.Uuid(), sa.ForeignKey("courses.id", name="fk_course_members_course_id"),
-        nullable=False, index=True,
+        nullable=False,
     ),
     sa.Column(
         "user_id", sa.Uuid(), sa.ForeignKey("users.id", name="fk_course_members_user_id"),

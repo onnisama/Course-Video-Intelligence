@@ -42,13 +42,12 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["granted_by"], ["users.id"], name="fk_course_members_granted_by"),
         sa.UniqueConstraint("course_id", "user_id", name="uq_course_members_course_user"),
     )
-    op.create_index("ix_course_members_course_id", "course_members", ["course_id"])
+    # uq_course_members_course_user 的前导列已覆盖按课程查询，无需再建单列索引。
     op.create_index("ix_course_members_user_id", "course_members", ["user_id"])
 
 
 def downgrade() -> None:
     op.drop_index("ix_course_members_user_id", table_name="course_members")
-    op.drop_index("ix_course_members_course_id", table_name="course_members")
     op.drop_table("course_members")
     op.drop_table("courses")
     op.drop_column("users", "can_create_course")
