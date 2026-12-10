@@ -11,36 +11,15 @@ from pydantic import BaseModel
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-USERNAME_MAX_LENGTH = 128
+from app.models import USERNAME_MAX_LENGTH, login_sessions, metadata, users
+
 PASSWORD_MAX_LENGTH = 1024
 SESSION_LIFETIME = timedelta(hours=8)
 _password_hasher = PasswordHasher(time_cost=2, memory_cost=19 * 1024, parallelism=1)
 # 未知账号也执行一次密码校验，减少可用于枚举账号的时间差。
 _dummy_hash = _password_hasher.hash(token_urlsafe(32))
 
-metadata = sa.MetaData()
-users = sa.Table(
-    "users",
-    metadata,
-    sa.Column("id", sa.Uuid(), primary_key=True),
-    sa.Column("username", sa.String(USERNAME_MAX_LENGTH), nullable=False),
-    sa.Column("password_hash", sa.Text(), nullable=False),
-    sa.Column("is_active", sa.Boolean(), nullable=False),
-    sa.UniqueConstraint("username", name="uq_users_username"),
-)
-login_sessions = sa.Table(
-    "login_sessions",
-    metadata,
-    sa.Column("id", sa.Uuid(), primary_key=True),
-    sa.Column(
-        "user_id", sa.Uuid(), sa.ForeignKey("users.id", name="fk_login_sessions_user_id"),
-        nullable=False, index=True,
-    ),
-    sa.Column("token_digest", sa.String(64), nullable=False),
-    sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
-    sa.Column("revoked_at", sa.DateTime(timezone=True)),
-    sa.UniqueConstraint("token_digest", name="uq_login_sessions_token_digest"),
-)
+# 表定义集中在 app.models，此处保留同名引用供既有调用方使用。
 
 
 class UserIdentity(BaseModel):
@@ -50,12 +29,17 @@ class UserIdentity(BaseModel):
 
 def create_account(engine: Engine, username: str, password: str) -> UserIdentity:
     """创建账号，用于受控的本地测试数据初始化。"""
+    with engine.begin() as connection:
+        return _create_account(connection, username, password)
+
+
+def _create_account(connection: sa.Connection, username: str, password: str) -> UserIdentity:
+    """在调用方的事务中创建账号，供需要原子提交的初始化流程使用。"""
     identity = UserIdentity(id=uuid4(), username=username)
     password_hash = _password_hasher.hash(password)
-    with engine.begin() as connection:
-        connection.execute(
-            users.insert().values(**identity.model_dump(), password_hash=password_hash, is_active=True)
-        )
+    connection.execute(
+        users.insert().values(**identity.model_dump(), password_hash=password_hash, is_active=True)
+    )
     return identity
 
 

@@ -46,6 +46,7 @@ storage/
 coverage/
 playwright-report/
 test-results/
+backend/tests/.cli-fixture-*.db
 
 # Private keys and certificates
 *.pem
