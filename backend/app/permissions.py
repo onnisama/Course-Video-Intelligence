@@ -66,24 +66,32 @@ def require_course_creation_permission(engine: Engine, identity: auth.UserIdenti
         raise PermissionDenied("当前账号没有创建课程的权限。")
 
 
+def _grant_creation(connection: sa.Connection, user_id: UUID) -> None:
+    updated = connection.execute(
+        models.users.update().where(models.users.c.id == user_id).values(can_create_course=True)
+    ).rowcount
+    if not updated:
+        raise UserNotFound("目标账号不存在。")
+
+
+def _revoke_creation(connection: sa.Connection, user_id: UUID) -> None:
+    updated = connection.execute(
+        models.users.update().where(models.users.c.id == user_id).values(can_create_course=False)
+    ).rowcount
+    if not updated:
+        raise UserNotFound("目标账号不存在。")
+
+
 def grant_course_creation_permission(engine: Engine, user_id: UUID) -> None:
     """授予创建课程的权限。
 
     只由组内确认后的初始化脚本或管理操作调用，接口层不得接受客户端提交的授权字段。
     """
     with engine.begin() as connection:
-        updated = connection.execute(
-            models.users.update().where(models.users.c.id == user_id).values(can_create_course=True)
-        ).rowcount
-    if not updated:
-        raise UserNotFound("目标账号不存在。")
+        _grant_creation(connection, user_id)
 
 
 def revoke_course_creation_permission(engine: Engine, user_id: UUID) -> None:
     """撤销创建课程的权限。已创建的课程和成员关系保持不变。"""
     with engine.begin() as connection:
-        updated = connection.execute(
-            models.users.update().where(models.users.c.id == user_id).values(can_create_course=False)
-        ).rowcount
-    if not updated:
-        raise UserNotFound("目标账号不存在。")
+        _revoke_creation(connection, user_id)

@@ -3,8 +3,9 @@
 import io
 
 import pytest
+import sqlalchemy as sa
 
-from app import auth, courses, permissions, seed_course_roles
+from app import auth, courses, models, permissions, seed_course_roles
 from app.courses import CourseRole
 from app.permissions import CourseAction
 
@@ -51,6 +52,15 @@ def test_seed_rejects_existing_accounts(engine):
         seed_course_roles.seed(engine, course_title="另一门课程", password="fixture-password")
 
 
+def test_seed_rejects_invalid_course_title_without_residue(engine):
+    with pytest.raises(ValueError, match="课程名称"):
+        seed_course_roles.seed(engine, course_title="   ", password="fixture-password")
+
+    with engine.connect() as connection:
+        assert connection.execute(sa.select(sa.func.count()).select_from(models.users)).scalar_one() == 0
+        assert connection.execute(sa.select(sa.func.count()).select_from(models.courses)).scalar_one() == 0
+
+
 def test_seed_rejects_invalid_configuration(engine):
     with pytest.raises(ValueError, match="不能重复"):
         seed_course_roles.seed(
@@ -69,15 +79,16 @@ def test_seed_rejects_invalid_configuration(engine):
         )
 
 
-def test_seed_password_comes_from_environment_or_prompt(monkeypatch):
-    monkeypatch.setenv(seed_course_roles.PASSWORD_ENV, "fixture-password")
+def test_seed_password_comes_from_settings_or_prompt(monkeypatch):
+    monkeypatch.setattr(seed_course_roles, "load_settings", lambda: {seed_course_roles.PASSWORD_ENV: "fixture-password"})
     assert seed_course_roles.resolve_password() == "fixture-password"
 
-    monkeypatch.setenv(seed_course_roles.PASSWORD_ENV, "")
+    monkeypatch.setattr(seed_course_roles, "load_settings", lambda: {seed_course_roles.PASSWORD_ENV: ""})
     with pytest.raises(SystemExit, match="长度"):
         seed_course_roles.resolve_password()
 
-    monkeypatch.delenv(seed_course_roles.PASSWORD_ENV)
+    # 未配置且没有交互终端时给出可操作的提示，不静默失败。
+    monkeypatch.setattr(seed_course_roles, "load_settings", lambda: {})
     monkeypatch.setattr(seed_course_roles.sys, "stdin", io.StringIO(""))
     with pytest.raises(SystemExit, match=seed_course_roles.PASSWORD_ENV):
         seed_course_roles.resolve_password()

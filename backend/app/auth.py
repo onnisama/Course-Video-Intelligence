@@ -29,12 +29,17 @@ class UserIdentity(BaseModel):
 
 def create_account(engine: Engine, username: str, password: str) -> UserIdentity:
     """创建账号，用于受控的本地测试数据初始化。"""
+    with engine.begin() as connection:
+        return _create_account(connection, username, password)
+
+
+def _create_account(connection: sa.Connection, username: str, password: str) -> UserIdentity:
+    """在调用方的事务中创建账号，供需要原子提交的初始化流程使用。"""
     identity = UserIdentity(id=uuid4(), username=username)
     password_hash = _password_hasher.hash(password)
-    with engine.begin() as connection:
-        connection.execute(
-            users.insert().values(**identity.model_dump(), password_hash=password_hash, is_active=True)
-        )
+    connection.execute(
+        users.insert().values(**identity.model_dump(), password_hash=password_hash, is_active=True)
+    )
     return identity
 
 

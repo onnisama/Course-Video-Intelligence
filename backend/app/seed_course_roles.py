@@ -1,14 +1,13 @@
 """在隔离的开发数据库创建课程角色测试数据。
 
 一次创建 9 个合成账号（教师、助教、学生各 3 个）、一门课程及其成员关系，供本地和
-联调环境按 #49 的验收场景核对角色与课程权限。测试密码不写入仓库：优先读取
-SEED_TEST_PASSWORD，未设置时在交互终端中提示输入。仅用于隔离环境，不得对真实课程
-数据运行。
+联调环境按 #49 的验收场景核对角色与课程权限。测试密码不写入仓库：优先读取进程环境
+中的 SEED_TEST_PASSWORD，其次读取仓库根目录的 .env，未设置时在交互终端中提示输入。
+仅用于隔离环境，不得对真实课程数据运行。
 """
 
 import argparse
 from dataclasses import dataclass
-import os
 from getpass import getpass
 import sys
 from uuid import UUID
@@ -19,7 +18,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app import auth, courses, models, permissions
 from app.courses import CourseRole
-from app.database import create_database_engine
+from app.database import create_database_engine, load_settings
 
 PASSWORD_ENV = "SEED_TEST_PASSWORD"
 
@@ -45,8 +44,8 @@ class SeedResult:
 
 
 def resolve_password() -> str:
-    """读取测试密码：优先使用环境变量，否则在交互终端中提示输入。"""
-    password = os.environ.get(PASSWORD_ENV)
+    """读取测试密码：进程环境优先，其次 .env，未设置时在交互终端中提示输入。"""
+    password = load_settings().get(PASSWORD_ENV)
     if password is None:
         if not sys.stdin.isatty():
             raise SystemExit(f"请设置 {PASSWORD_ENV}，或在交互终端中运行并按提示输入测试密码。")
@@ -58,15 +57,10 @@ def resolve_password() -> str:
     return password
 
 
-def seed(
-    engine: Engine, *, course_title: str, password: str, accounts: dict[CourseRole, tuple[str, ...]] = TEST_ACCOUNTS,
-) -> SeedResult:
-    """创建测试账号、一门课程和三类角色的成员关系。
-
-    教师账号同时获得创建课程的权限，其余教师以教师身份加入同一门课程。账号已存在、
-    课程名称非法或数据库约束失败时抛出相应异常，由调用方处理。
-    """
-    usernames = [username for names in accounts.values() for username in names]
+def _validate(course_title: str, usernames: list[str], password: str) -> None:
+    """在写入任何数据前完成全部校验，避免中途失败留下半成品账号。"""
+    if not usernames:
+        raise ValueError("至少需要一个教师账号。")
     if len(set(usernames)) != len(usernames):
         raise ValueError("测试账号名不能重复。")
     for username in usernames:
@@ -74,32 +68,45 @@ def seed(
             raise ValueError(f"账号名长度应在 1 到 {auth.USERNAME_MAX_LENGTH} 个字符之间。")
     if not 1 <= len(password) <= auth.PASSWORD_MAX_LENGTH:
         raise ValueError(f"测试密码长度应在 1 到 {auth.PASSWORD_MAX_LENGTH} 个字符之间。")
+    courses.normalize_course_title(course_title)
+
+
+def seed(
+    engine: Engine, *, course_title: str, password: str, accounts: dict[CourseRole, tuple[str, ...]] = TEST_ACCOUNTS,
+) -> SeedResult:
+    """创建测试账号、一门课程和三类角色的成员关系。
+
+    全部校验在写入前完成，账号、创建权限、课程和成员关系在同一事务内提交，任何一步
+    失败都不会留下半成品数据。教师账号同时获得创建课程的权限。
+    """
+    usernames = [username for names in accounts.values() for username in names]
     if not accounts.get(CourseRole.TEACHER):
         raise ValueError("至少需要一个教师账号。")
+    _validate(course_title, usernames, password)
 
-    with engine.connect() as connection:
+    with engine.begin() as connection:
         existing = connection.execute(
             sa.select(models.users.c.username).where(models.users.c.username.in_(usernames))
         ).scalars().all()
-    if existing:
-        raise ValueError(f"测试账号已存在：{'、'.join(sorted(existing))}。")
+        if existing:
+            raise ValueError(f"测试账号已存在：{'、'.join(sorted(existing))}。")
 
-    created = {
-        role: tuple(auth.create_account(engine, username, password) for username in names)
-        for role, names in accounts.items()
-    }
+        created = {
+            role: tuple(auth._create_account(connection, username, password) for username in names)
+            for role, names in accounts.items()
+        }
 
-    for teacher in created[CourseRole.TEACHER]:
-        permissions.grant_course_creation_permission(engine, teacher.id)
+        for teacher in created[CourseRole.TEACHER]:
+            permissions._grant_creation(connection, teacher.id)
 
-    owner = created[CourseRole.TEACHER][0]
-    course_id = courses.create_course(engine, owner.id, course_title)
-    for teacher in created[CourseRole.TEACHER][1:]:
-        courses.add_course_teacher(engine, course_id, teacher.id, owner.id)
-    for assistant in created[CourseRole.TA]:
-        courses.grant_course_role(engine, course_id, assistant.id, CourseRole.TA, owner.id)
-    for student in created[CourseRole.STUDENT]:
-        courses.grant_course_role(engine, course_id, student.id, CourseRole.STUDENT, owner.id)
+        owner = created[CourseRole.TEACHER][0]
+        course_id = courses._create_course(connection, owner.id, course_title)
+        for teacher in created[CourseRole.TEACHER][1:]:
+            courses._add_course_teacher(connection, course_id, teacher.id, owner.id)
+        for assistant in created[CourseRole.TA]:
+            courses._grant_course_role(connection, course_id, assistant.id, CourseRole.TA, owner.id)
+        for student in created[CourseRole.STUDENT]:
+            courses._grant_course_role(connection, course_id, student.id, CourseRole.STUDENT, owner.id)
 
     return SeedResult(course_id=course_id, accounts=created)
 
