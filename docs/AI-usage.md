@@ -723,6 +723,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 拒绝首版中引入关系表外键字段（`目标类型`/`目标编号`）等过低抽象细节，拒绝在正式类图注释中保留「合图/补充」等内部协作话术及重复的功能点编号；针对 Smetana 渲染出现的多重性挤压、平行边报错与连线跨跳问题，经多轮调整后定稿。
 
+##### AI-D-006｜课程成员管理前后端、契约与测试实现
+
+- **日期：** 2026-12-10
+- **项目阶段：** 编码与测试
+- **AI 工具及模型：** Antigravity（Gemini 4 Neon） & DeepSeek Harness（DeepSeek-V4.1-Flash）
+- **使用目的：** 按 Issue `#24`（`FR-CRS-04` / `UC-CRS-04`）和经团队评审的设计方案，在 `feature/course-members` 分支实现课程成员管理的后端接口、OpenAPI 契约、单元测试与前端成员管理面板。
+- **输入内容摘要：** Issue `#24`、`#48`、`#49`、已合入 `dev` 的 `courses.py` / `permissions.py` / `auth_routes.py` / `course-permissions.md` / `openapi.yaml`、`PR #52` 接口与前端风格参考及仓库工程规范（不含密钥、真实用户数据或课程媒体）。
+- **AI 产出：** 新增 `backend/app/engine.py`、`backend/app/course_members.py`、`backend/app/course_member_routes.py`、`backend/tests/test_course_members.py` 与 `frontend/src/components/CourseMembersPanel.vue`，更新 `backend/app/auth_routes.py`、`backend/app/main.py`、`docs/design/openapi.yaml`、`frontend/src/api.ts` 与 `frontend/src/App.vue`，实现成员列表、受限账号精确查 `user_id`、授予/调整学生或助教角色及撤销权限的完整前后端与 14 项接口边界测试。
+- **AI 参与比例估计：** 约 75%；AI 负责按已评审契约生成前后端代码、OpenAPI 更新与测试用例并完成一轮安全与并发收口，成员 D 负责前置接口方案设计、边界裁定、人工审查代码与本地端到端验收。
+- **人工审核：** 成员 D 审阅全部 11 个改动文件、OpenAPI 契约变更与前端组件交互，并在本地隔离环境（Docker `postgres:17.12-bookworm`）按验收清单逐项操作浏览器，核对成员列表排序、授予与角色调整提示、撤销二次确认、教师行保护、错误码映射及权限隔离。
+- **验证方式与结果：** 在主工作区隔离环境实跑：`python ../docs/design/check_openapi.py` 输出 `openapi.yaml: OK`；`python -m pytest -q` 81 passed（含新增 14 项课程成员接口与权限边界测试）；核对 FastAPI `/openapi.json` 注册路径与契约一致；`pnpm run typecheck` 与 `pnpm run build` 通过。本地 PostgreSQL 17.12 上 `python -m alembic current --check-heads` 为 `0003 (head)`，`seed_course_roles` 灌入 3 教师/3 助教/3 学生与一门课程后完成浏览器验收：成员列表按教师→助教→学生排序并显示授权时间；查询 `extra-user` 返回 200、授予学生 `201`、转助教与转回学生均 `200`、撤销 `204`，教师行无操作按钮；查询不存在账号 `404 USER_NOT_FOUND`、授予 `teacher1` `409 CANNOT_MODIFY_TEACHER_ROLE`、非法课程 ID `422 INVALID_REQUEST`、格式合法但不存在的 UUID `403 FORBIDDEN`；`assistant1` 与 `student1` 加载同一课程均返回 `403 FORBIDDEN`，退出登录后成员面板随会话卸载。其中最后一项由同源接口重放复核，与浏览器端其余用例结果一致。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 复核初版实现后做了 4 处收口修订：将写操作 `Origin` 同源校验提前至会话与权限查询之前以与 `auth_routes.py` 及 `#48` 保持一致；将 `auth_routes.build_current_user_dependency` 恢复为单参数签名并将 `503 COURSE_UNAVAILABLE` 映射留在成员路由侧以降低与 PR `#52` 的合并冲突；将 `grant_course_member` 改为单事务内调用 `courses._grant_course_role` 并读取用户名以消除提交后再查的并发竞态；前端改为依据服务端 `201/200` 状态码区分授予与角色调整提示，并在账号输入框变更时自动清理旧查询结果。
+
 ## 7. 迭代检查与违规处理
 
 每轮迭代回顾时， AI 使用负责人至少检查：
