@@ -6,6 +6,7 @@
 import sqlalchemy as sa
 
 USERNAME_MAX_LENGTH = 128
+COURSE_TITLE_MAX_LENGTH = 200
 
 metadata = sa.MetaData()
 
@@ -16,6 +17,8 @@ users = sa.Table(
     sa.Column("username", sa.String(USERNAME_MAX_LENGTH), nullable=False),
     sa.Column("password_hash", sa.Text(), nullable=False),
     sa.Column("is_active", sa.Boolean(), nullable=False),
+    # 创建课程的权限由组内确认后授予，不在任何接口中由客户端指定。
+    sa.Column("can_create_course", sa.Boolean(), nullable=False, server_default=sa.false()),
     sa.UniqueConstraint("username", name="uq_users_username"),
 )
 
@@ -31,4 +34,40 @@ login_sessions = sa.Table(
     sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("revoked_at", sa.DateTime(timezone=True)),
     sa.UniqueConstraint("token_digest", name="uq_login_sessions_token_digest"),
+)
+
+courses = sa.Table(
+    "courses",
+    metadata,
+    sa.Column("id", sa.Uuid(), primary_key=True),
+    sa.Column("title", sa.String(COURSE_TITLE_MAX_LENGTH), nullable=False),
+    sa.Column(
+        "created_by", sa.Uuid(), sa.ForeignKey("users.id", name="fk_courses_created_by"), nullable=False,
+    ),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+)
+
+# 角色取值与迁移中的 ck_course_members_role 约束保持一致。
+course_members = sa.Table(
+    "course_members",
+    metadata,
+    sa.Column("id", sa.Uuid(), primary_key=True),
+    sa.Column(
+        "course_id", sa.Uuid(), sa.ForeignKey("courses.id", name="fk_course_members_course_id"),
+        nullable=False, index=True,
+    ),
+    sa.Column(
+        "user_id", sa.Uuid(), sa.ForeignKey("users.id", name="fk_course_members_user_id"),
+        nullable=False, index=True,
+    ),
+    sa.Column("role", sa.String(32), nullable=False),
+    sa.Column(
+        "granted_by", sa.Uuid(), sa.ForeignKey("users.id", name="fk_course_members_granted_by"),
+        nullable=False,
+    ),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+    sa.CheckConstraint("role IN ('teacher', 'ta', 'student')", name="ck_course_members_role"),
+    sa.UniqueConstraint("course_id", "user_id", name="uq_course_members_course_user"),
 )
