@@ -12,6 +12,8 @@ tags:
     description: 应用健康检查
   - name: auth
     description: 登录、当前用户与退出（FR-CRS-01）
+  - name: course-members
+    description: 课程成员查询、账号精确查找、授予、角色调整与撤销（FR-CRS-04 / #24）
 paths:
   /api/health:
     get:
@@ -125,6 +127,196 @@ paths:
           $ref: '#/components/responses/OriginForbidden'
         '503':
           $ref: '#/components/responses/AuthUnavailable'
+  /api/courses/{course_id}/members:
+    get:
+      tags: [course-members]
+      operationId: listCourseMembers
+      summary: 列出课程成员
+      description: >-
+        仅课程教师可查看成员列表。结果按教师、助教、学生的角色顺序，再按授权时间、
+        账号名和用户 ID 稳定排序。无成员管理权限或课程不存在时统一返回 403
+        FORBIDDEN，不通过响应区分课程是否存在。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 课程成员列表
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseMemberList'
+              example:
+                items:
+                  - user_id: 3b241101-e2bb-4255-8caf-4136c566a962
+                    username: teacher-demo
+                    role: teacher
+                    created_at: '2026-01-05T08:00:00Z'
+                    updated_at: '2026-01-05T08:00:00Z'
+                  - user_id: 8f14e45f-ea4b-4d7b-9e64-1b2c3d4e5f60
+                    username: assistant-demo
+                    role: ta
+                    created_at: '2026-01-06T09:10:00Z'
+                    updated_at: '2026-01-07T10:20:00Z'
+                  - user_id: 5c2a4d8e-1f3b-4a6c-8e7d-9b0a1c2d3e4f
+                    username: student-demo
+                    role: student
+                    created_at: '2026-01-06T09:11:00Z'
+                    updated_at: '2026-01-06T09:11:00Z'
+        '401':
+          $ref: '#/components/responses/MemberAuthRequired'
+        '403':
+          $ref: '#/components/responses/MemberForbidden'
+        '422':
+          $ref: '#/components/responses/MemberInvalidRequest'
+        '503':
+          $ref: '#/components/responses/CourseUnavailable'
+    post:
+      tags: [course-members]
+      operationId: grantCourseMember
+      summary: 授予或调整课程成员角色
+      description: >-
+        课程教师为学生或助教授予权限。目标账号已是学生或助教时更新其角色并返回 200，
+        新建成员关系时返回 201。教师关系不能在成员管理中修改，否则返回 409。
+        写操作要求请求 Origin 与当前同源前端入口完全一致。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantCourseMemberRequest'
+            examples:
+              grantStudent:
+                summary: 授予学生权限
+                value:
+                  user_id: 5c2a4d8e-1f3b-4a6c-8e7d-9b0a1c2d3e4f
+                  role: student
+              grantTa:
+                summary: 授予助教权限
+                value:
+                  user_id: 8f14e45f-ea4b-4d7b-9e64-1b2c3d4e5f60
+                  role: ta
+      responses:
+        '201':
+          description: 新建成员关系成功
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseMember'
+              example:
+                user_id: 5c2a4d8e-1f3b-4a6c-8e7d-9b0a1c2d3e4f
+                username: student-demo
+                role: student
+                created_at: '2026-01-06T09:11:00Z'
+                updated_at: '2026-01-06T09:11:00Z'
+        '200':
+          description: 已有学生或助教成员的角色已更新
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseMember'
+              example:
+                user_id: 8f14e45f-ea4b-4d7b-9e64-1b2c3d4e5f60
+                username: assistant-demo
+                role: ta
+                created_at: '2026-01-06T09:10:00Z'
+                updated_at: '2026-01-07T10:20:00Z'
+        '401':
+          $ref: '#/components/responses/MemberAuthRequired'
+        '403':
+          $ref: '#/components/responses/MemberWriteForbidden'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '409':
+          $ref: '#/components/responses/TeacherRoleImmutable'
+        '422':
+          $ref: '#/components/responses/MemberInvalidRequest'
+        '503':
+          $ref: '#/components/responses/CourseUnavailable'
+  /api/courses/{course_id}/members/lookup:
+    get:
+      tags: [course-members]
+      operationId: lookupCourseMemberAccount
+      summary: 按账号名精确查询可添加成员
+      description: >-
+        课程教师按完整账号名查询活跃账号，仅返回最小身份字段。查询前去除账号名首尾
+        空白，不做模糊搜索或全量枚举。账号不存在或已停用时返回 404 USER_NOT_FOUND。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/MemberUsername'
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 匹配的活跃账号
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserIdentity'
+              example:
+                id: 5c2a4d8e-1f3b-4a6c-8e7d-9b0a1c2d3e4f
+                username: student-demo
+        '401':
+          $ref: '#/components/responses/MemberAuthRequired'
+        '403':
+          $ref: '#/components/responses/MemberForbidden'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '422':
+          $ref: '#/components/responses/MemberInvalidRequest'
+        '503':
+          $ref: '#/components/responses/CourseUnavailable'
+  /api/courses/{course_id}/members/{user_id}:
+    delete:
+      tags: [course-members]
+      operationId: revokeCourseMember
+      summary: 撤销课程成员权限
+      description: >-
+        课程教师撤销学生或助教的课程权限，立即生效且不影响该账号在其他课程中的
+        权限。目标不是本课程成员时返回 404 MEMBER_NOT_FOUND；教师角色不能撤销，
+        返回 409。写操作要求请求 Origin 与当前同源前端入口完全一致。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/MemberUserId'
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      responses:
+        '204':
+          description: 撤销成功，无响应体
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        '401':
+          $ref: '#/components/responses/MemberAuthRequired'
+        '403':
+          $ref: '#/components/responses/MemberWriteForbidden'
+        '404':
+          $ref: '#/components/responses/MemberNotFound'
+        '409':
+          $ref: '#/components/responses/TeacherRoleImmutable'
+        '422':
+          $ref: '#/components/responses/MemberInvalidRequest'
+        '503':
+          $ref: '#/components/responses/CourseUnavailable'
 components:
   securitySchemes:
     SessionCookie:
@@ -140,6 +332,37 @@ components:
       description: 由浏览器设置，值为同源前端入口的协议、主机和端口。
       schema:
         type: string
+    CourseId:
+      name: course_id
+      in: path
+      required: true
+      description: 课程 UUID。
+      schema:
+        type: string
+        format: uuid
+    MemberUserId:
+      name: user_id
+      in: path
+      required: true
+      description: 要撤销权限的账号 UUID。
+      schema:
+        type: string
+        format: uuid
+    MemberUsername:
+      name: username
+      in: query
+      required: true
+      description: 去除首尾空白后长度为 1 到 128 的完整账号名，仅做精确匹配。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+  headers:
+    NoStore:
+      description: 成员管理响应（含错误响应）不得被浏览器或中间缓存保存。
+      schema:
+        type: string
+        const: no-store
   schemas:
     LoginRequest:
       type: object
@@ -165,6 +388,72 @@ components:
           format: uuid
         username:
           type: string
+    CourseRole:
+      type: string
+      enum: [teacher, ta, student]
+      description: 课程内角色。教师角色由课程创建或课程初始化流程写入，成员管理不能修改。
+    GrantableCourseRole:
+      type: string
+      enum: [student, ta]
+      description: 成员管理允许授予或调整的角色。
+    CourseMember:
+      type: object
+      required: [user_id, username, role, created_at, updated_at]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        username:
+          type: string
+          maxLength: 128
+        role:
+          $ref: '#/components/schemas/CourseRole'
+        created_at:
+          type: string
+          format: date-time
+          description: 成员关系首次授权时间。
+        updated_at:
+          type: string
+          format: date-time
+          description: 成员关系最近一次角色调整时间。
+    CourseMemberList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CourseMember'
+    GrantCourseMemberRequest:
+      type: object
+      required: [user_id, role]
+      additionalProperties: false
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          description: 通过受限账号查询接口获得的活跃账号 ID。
+        role:
+          $ref: '#/components/schemas/GrantableCourseRole'
+    CourseMemberError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: object
+          required: [code]
+          properties:
+            code:
+              type: string
+              enum:
+                - AUTH_REQUIRED
+                - ORIGIN_FORBIDDEN
+                - FORBIDDEN
+                - USER_NOT_FOUND
+                - MEMBER_NOT_FOUND
+                - CANNOT_MODIFY_TEACHER_ROLE
+                - INVALID_REQUEST
+                - COURSE_UNAVAILABLE
     AuthError:
       type: object
       required: [detail]
@@ -195,3 +484,107 @@ components:
           example:
             detail:
               code: AUTH_UNAVAILABLE
+    MemberAuthRequired:
+      description: 会话缺失、无效、过期、已撤销，或关联账号已停用
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CourseMemberError'
+          example:
+            detail:
+              code: AUTH_REQUIRED
+    MemberForbidden:
+      description: 当前账号没有该课程的成员管理权限，或课程不存在；两种情况统一返回 403，不泄露课程存在性
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CourseMemberError'
+          example:
+            detail:
+              code: FORBIDDEN
+    MemberWriteForbidden:
+      description: 请求来源缺失或不符（ORIGIN_FORBIDDEN），或当前账号没有该课程的成员管理权限（FORBIDDEN）
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CourseMemberError'
+          examples:
+            origin:
+              summary: 请求来源不符
+              value:
+                detail:
+                  code: ORIGIN_FORBIDDEN
+            permission:
+              summary: 无成员管理权限
+              value:
+                detail:
+                  code: FORBIDDEN
+    MemberInvalidRequest:
+      description: 路径、查询参数或请求体不合法，响应中省略输入内容
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CourseMemberError'
+          example:
+            detail:
+              code: INVALID_REQUEST
+    UserNotFound:
+      description: 目标账号不存在或已停用
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CourseMemberError'
+          example:
+            detail:
+              code: USER_NOT_FOUND
+    MemberNotFound:
+      description: 目标账号不是该课程的成员
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CourseMemberError'
+          example:
+            detail:
+              code: MEMBER_NOT_FOUND
+    TeacherRoleImmutable:
+      description: 课程教师角色不能通过成员管理修改或撤销
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CourseMemberError'
+          example:
+            detail:
+              code: CANNOT_MODIFY_TEACHER_ROLE
+    CourseUnavailable:
+      description: 数据库引擎不可用或数据库操作失败
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CourseMemberError'
+          example:
+            detail:
+              code: COURSE_UNAVAILABLE

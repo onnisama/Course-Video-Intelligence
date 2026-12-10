@@ -15,7 +15,8 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import auth
-from app.database import create_database_engine, load_settings
+from app.database import load_settings
+from app.engine import EngineUnavailable, get_engine
 
 DEFAULT_COOKIE_NAME = "coursemind_session"
 COOKIE_PATH = "/api"
@@ -75,31 +76,40 @@ def _error(status_code: int, code: str) -> HTTPException:
 @lru_cache(maxsize=1)
 def _auth_engine() -> Engine:
     try:
-        return create_database_engine()
-    except ValueError:
+        return get_engine()
+    except EngineUnavailable:
         raise _error(503, "AUTH_UNAVAILABLE") from None
 
 
-def _require_same_origin(request: Request) -> None:
+def require_same_origin(request: Request) -> None:
+    """拒绝缺少 Origin 或跨源的同源写操作。"""
     origin = f"{request.url.scheme}://{request.url.netloc}"
     if request.headers.getlist("origin") != [origin]:
         raise _error(403, "ORIGIN_FORBIDDEN")
 
 
-def create_auth_router(cookie_name: str) -> APIRouter:
+def build_current_user_dependency(cookie_name: str) -> Callable[..., auth.UserIdentity]:
+    """构造从指定会话 Cookie 读取当前身份的 FastAPI 依赖。"""
     SessionToken = Annotated[str | None, Cookie(alias=cookie_name)]
-    router = APIRouter(
-        prefix="/api/auth", tags=["auth"], route_class=AuthRequestRoute,
-        responses={503: {"model": ErrorResponse, "description": "认证服务暂不可用"}},
-    )
 
     def require_current_user(token: SessionToken = None) -> auth.UserIdentity:
         if token is None or (identity := auth.read_session(_auth_engine(), token)) is None:
             raise _error(401, "AUTH_REQUIRED")
         return identity
 
+    return require_current_user
+
+
+def create_auth_router(cookie_name: str) -> APIRouter:
+    SessionToken = Annotated[str | None, Cookie(alias=cookie_name)]
+    require_current_user = build_current_user_dependency(cookie_name)
+    router = APIRouter(
+        prefix="/api/auth", tags=["auth"], route_class=AuthRequestRoute,
+        responses={503: {"model": ErrorResponse, "description": "认证服务暂不可用"}},
+    )
+
     @router.post(
-        "/login", dependencies=[Depends(_require_same_origin)],
+        "/login", dependencies=[Depends(require_same_origin)],
         responses={
             401: {"model": ErrorResponse, "description": "凭据无效"},
             403: {"model": ErrorResponse, "description": "请求来源不符"},
@@ -124,7 +134,7 @@ def create_auth_router(cookie_name: str) -> APIRouter:
         return identity
 
     @router.post(
-        "/logout", dependencies=[Depends(_require_same_origin)], status_code=204,
+        "/logout", dependencies=[Depends(require_same_origin)], status_code=204,
         responses={403: {"model": ErrorResponse, "description": "请求来源不符"}},
     )
     def logout(request: Request, response: Response, token: SessionToken = None) -> None:
