@@ -243,3 +243,13 @@ def test_runtime_openapi_exposes_the_upload_contract(upload):
     assert multipart["required"] == ["file"]
     assert multipart["properties"]["file"]["format"] == "binary"
     assert set(operation["responses"]) == {"201", "401", "403", "413", "415", "422", "503"}
+
+
+def test_uploaded_draft_is_visible_on_the_same_course_list(upload):
+    _sign_in(upload, upload.teacher.username)
+    created = _send_video(upload, title="第一讲")
+    assert created.status_code == 201
+
+    listed = upload.client.get(upload.url)
+    assert listed.status_code == 200
+    assert listed.json() == {"items": [created.json()]}

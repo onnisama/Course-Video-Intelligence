@@ -1,7 +1,7 @@
-"""教师上传课程视频的 HTTP 接口。"""
+"""课程视频上传与已上传记录查询接口。"""
 
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -10,12 +10,12 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.security import APIKeyCookie
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import auth_routes, permissions, video_upload
+from app import auth_routes, permissions, video_upload, videos
 from app.courses import PermissionDenied
 
 _UPLOAD_BODY = {
@@ -36,13 +36,26 @@ _UPLOAD_BODY = {
 }
 
 
-class VideoUploadResponse(BaseModel):
+class VideoSummary(BaseModel):
     video_id: UUID
     course_id: UUID
     title: str
     original_filename: str
     uploaded_at: datetime
+    video_status: Literal["draft", "pending_review", "published"]
+
+    @field_validator("uploaded_at")
+    @classmethod
+    def normalize_uploaded_at(cls, value: datetime) -> datetime:
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+class VideoUploadResponse(VideoSummary):
     video_status: Literal["draft"]
+
+
+class VideoListResponse(BaseModel):
+    items: list[VideoSummary]
 
 
 class VideoTooLargeDetail(BaseModel):
@@ -63,7 +76,7 @@ class UnsupportedVideoFormatResponse(BaseModel):
     detail: UnsupportedVideoFormatDetail
 
 
-class VideoUploadRoute(APIRoute):
+class CourseVideoRoute(APIRoute):
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
         handler = super().get_route_handler()
 
@@ -83,13 +96,15 @@ class VideoUploadRoute(APIRoute):
 
 
 def create_video_router(cookie_name: str) -> APIRouter:
-    router = APIRouter(prefix="/api/courses", tags=["videos"], route_class=VideoUploadRoute)
+    router = APIRouter(prefix="/api/courses", tags=["videos"], route_class=CourseVideoRoute)
     session_cookie = APIKeyCookie(name=cookie_name, scheme_name="SessionCookie", auto_error=False)
 
-    def require_upload_permission(
-        course_id: UUID, token: Annotated[str | None, Depends(session_cookie)],
-    ) -> auth_routes.AuthenticatedSession:
-        session = auth_routes.require_authenticated_session(token)
+    def require_session(token: Annotated[str | None, Depends(session_cookie)]) -> auth_routes.AuthenticatedSession:
+        return auth_routes.require_authenticated_session(token)
+
+    Session = Annotated[auth_routes.AuthenticatedSession, Depends(require_session)]
+
+    def require_upload_permission(course_id: UUID, session: Session) -> auth_routes.AuthenticatedSession:
         permissions.require_course_permission(
             session.engine, session.identity, course_id, permissions.CourseAction.VIDEO_UPLOAD,
         )
@@ -142,5 +157,28 @@ def create_video_router(cookie_name: str) -> APIRouter:
             return VideoUploadResponse.model_validate(record)
         finally:
             await form.close()
+
+    @router.get(
+        "/{course_id}/videos",
+        operation_id="listUploadedCourseVideos",
+        summary="查看本课已上传的视频",
+        responses={
+            200: {
+                "description": "返回本课上传记录或空列表",
+                "headers": {"Cache-Control": {"schema": {"type": "string", "const": "no-store"}}},
+            },
+            401: {"model": auth_routes.ErrorResponse, "description": "需要有效的登录会话"},
+            403: {"model": auth_routes.ErrorResponse, "description": "缺少目标课程的查看权限"},
+            422: {"model": auth_routes.ErrorResponse, "description": "课程 ID 格式不合法"},
+            503: {"model": auth_routes.ErrorResponse, "description": "视频查询服务暂不可用"},
+        },
+    )
+    def list_uploaded(course_id: UUID, response: Response, session: Session) -> VideoListResponse:
+        permissions.require_course_permission(
+            session.engine, session.identity, course_id, permissions.CourseAction.VIDEO_VIEW_UPLOADED,
+        )
+        rows = videos.list_uploaded_videos(session.engine, course_id)
+        response.headers.update(auth_routes.NO_STORE)
+        return VideoListResponse(items=[VideoSummary.model_validate(row) for row in rows])
 
     return router

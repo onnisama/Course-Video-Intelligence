@@ -13,7 +13,7 @@ tags:
   - name: auth
     description: 登录、当前用户与退出（FR-CRS-01）
   - name: videos
-    description: 课程视频上传（FR-VID-01）
+    description: 课程视频上传与核对（FR-VID-01、FR-VID-02）
 paths:
   /api/health:
     get:
@@ -254,6 +254,89 @@ paths:
               example:
                 detail:
                   code: VIDEO_SERVICE_UNAVAILABLE
+    get:
+      tags: [videos]
+      operationId: listUploadedCourseVideos
+      summary: 查看本课已上传的视频
+      description: >-
+        FR-VID-02 / UC-VID-02。服务端校验目标课程的 video:view_uploaded 权限，允许本课教师和助教查看。
+        返回本课的上传记录，按上传时间倒序，时间相同时按视频 ID 升序。
+      externalDocs:
+        description: Issue #10
+        url: https://github.com/onnisama/Course-Video-Intelligence/issues/10
+      parameters:
+        - name: course_id
+          in: path
+          required: true
+          description: 目标课程的 UUID。
+          schema:
+            type: string
+            format: uuid
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 查询成功，课程暂无上传记录时返回空列表。
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoListResponse'
+              examples:
+                withVideos:
+                  summary: 本课有上传记录
+                  value:
+                    items:
+                      - video_id: 11111111-1111-4111-8111-111111111111
+                        course_id: 22222222-2222-4222-8222-222222222222
+                        title: 第一讲
+                        original_filename: lecture-01.mp4
+                        uploaded_at: '2026-12-09T06:00:00Z'
+                        video_status: draft
+                noVideos:
+                  summary: 本课暂无上传记录
+                  value:
+                    items: []
+        '401':
+          description: 需要有效的登录会话。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoUploadError'
+              example:
+                detail:
+                  code: AUTH_REQUIRED
+        '403':
+          description: 当前用户无本课的已上传视频查看权限。课程不存在时也按无权限处理。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoUploadError'
+              example:
+                detail:
+                  code: FORBIDDEN
+        '422':
+          description: 课程 ID 格式不合法。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoUploadError'
+              example:
+                detail:
+                  code: INVALID_REQUEST
+        '503':
+          description: 视频查询服务暂不可用。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoUploadError'
+              example:
+                detail:
+                  code: VIDEO_SERVICE_UNAVAILABLE
 components:
   securitySchemes:
     SessionCookie:
@@ -305,7 +388,7 @@ components:
             code:
               type: string
               enum: [INVALID_CREDENTIALS, AUTH_REQUIRED, ORIGIN_FORBIDDEN, INVALID_REQUEST, AUTH_UNAVAILABLE]
-    VideoUploadResponse:
+    VideoSummary:
       type: object
       required: [video_id, course_id, title, original_filename, uploaded_at, video_status]
       properties:
@@ -325,7 +408,22 @@ components:
           description: 服务端记录的上传时间，以 UTC 返回。
         video_status:
           type: string
-          const: draft
+          enum: [draft, pending_review, published]
+    VideoUploadResponse:
+      allOf:
+        - $ref: '#/components/schemas/VideoSummary'
+        - type: object
+          properties:
+            video_status:
+              const: draft
+    VideoListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/VideoSummary'
     VideoUploadError:
       type: object
       required: [detail]
