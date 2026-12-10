@@ -2,6 +2,7 @@
 import { nextTick, onMounted, ref } from 'vue'
 
 import { ApiError, checkHealth, currentUser, login, logout, type UserIdentity } from './api'
+import CourseMembersPanel from './components/CourseMembersPanel.vue'
 
 const user = ref<UserIdentity | null>(null)
 const username = ref('')
@@ -112,6 +113,8 @@ onMounted(() => {
         </form>
       </section>
     </main>
+
+    <CourseMembersPanel v-if="user" />
 
     <footer class="footer" :data-status="health">
       <span role="status">
