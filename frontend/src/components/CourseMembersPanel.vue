@@ -3,16 +3,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import {
   ApiError,
-  type CourseMember,
   type CourseRole,
   type GrantableCourseRole,
-  type UserIdentity,
   grantCourseMember,
   listCourseMembers,
   lookupCourseMemberAccount,
   revokeCourseMember,
 } from '../api'
-import { useCourseMemberList } from '../courseMemberList'
+import { useCourseMembersManager } from '../courseMemberList'
 
 const props = defineProps<{ courseId?: string }>()
 
@@ -25,48 +23,6 @@ const ROLE_LABELS: Record<CourseRole, string> = {
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 const queryCourseId = new URLSearchParams(window.location.search).get('courseId')?.trim() ?? ''
 const courseIdInput = ref(props.courseId?.trim() || queryCourseId)
-const activeCourseId = ref('')
-const {
-  members,
-  loading,
-  hasLoaded,
-  loadError,
-  refreshError,
-  loadMembers,
-  refreshMembers,
-  resetMembers,
-} = useCourseMemberList(listCourseMembers, (failure) => errorMessage(failure, 'load'))
-const actionError = ref('')
-const notice = ref('')
-const lookupLoading = ref(false)
-const grantLoading = ref(false)
-const lookupResult = ref<UserIdentity | null>(null)
-const lookupError = ref('')
-const accountName = ref('')
-const selectedRole = ref<GrantableCourseRole>('student')
-const memberBusyId = ref<string | null>(null)
-const confirmingRevokeId = ref<string | null>(null)
-let courseSessionVersion = 0
-
-const hasFixedCourse = computed(() => Boolean(props.courseId?.trim()))
-const nonTeacherMembers = computed(() => members.value.filter((member) => member.role !== 'teacher'))
-
-function roleLabel(role: CourseRole): string {
-  return ROLE_LABELS[role]
-}
-
-function alternateRole(role: CourseRole): GrantableCourseRole {
-  return role === 'student' ? 'ta' : 'student'
-}
-
-function alternateRoleLabel(role: CourseRole): string {
-  return role === 'student' ? '转为助教' : '转为学生'
-}
-
-function formatDate(value: string): string {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? '—' : dateFormatter.format(date)
-}
 
 type ErrorContext = 'load' | 'lookup' | 'grant' | 'revoke'
 
@@ -89,187 +45,92 @@ function errorMessage(failure: unknown, context: ErrorContext): string {
   return '操作失败，请稍后重试。'
 }
 
-async function loadCourse(): Promise<void> {
-  const courseId = props.courseId?.trim() || courseIdInput.value.trim()
-  if (!courseId) {
-    loadError.value = '请输入课程 ID。'
-    return
-  }
-
-  courseSessionVersion += 1
-  actionError.value = ''
-  refreshError.value = ''
-  notice.value = ''
-  lookupLoading.value = false
-  grantLoading.value = false
-  lookupError.value = ''
-  lookupResult.value = null
-  confirmingRevokeId.value = null
-  memberBusyId.value = null
-  activeCourseId.value = courseId
-
-  await loadMembers(courseId)
+function roleLabel(role: CourseRole): string {
+  return ROLE_LABELS[role]
 }
 
-async function lookupAccount(): Promise<void> {
-  const username = accountName.value.trim()
-  if (!username) {
-    lookupError.value = '请输入要查询的账号名。'
-    return
-  }
+const {
+  activeCourseId,
+  members,
+  loading,
+  hasLoaded,
+  loadError,
+  refreshError,
+  refreshing,
+  actionError,
+  notice,
+  lookupLoading,
+  grantLoading,
+  lookupResult,
+  lookupError,
+  memberBusyId,
+  confirmingRevokeId,
+  accountName,
+  selectedRole,
+  loadCourse,
+  reset,
+  lookupAccount,
+  submitGrant,
+  changeRole,
+  revokeMember,
+  retryRefresh,
+  clearLookup,
+} = useCourseMembersManager({
+  listMembers: listCourseMembers,
+  lookupAccount: lookupCourseMemberAccount,
+  grantMember: grantCourseMember,
+  revokeMember: revokeCourseMember,
+  formatError: errorMessage,
+  isUserNotFound: (failure) => failure instanceof ApiError && failure.code === 'USER_NOT_FOUND',
+  isMemberNotFound: (failure) => failure instanceof ApiError && failure.code === 'MEMBER_NOT_FOUND',
+  isMemberStaleError: (failure) => failure instanceof ApiError
+    && (failure.code === 'MEMBER_NOT_FOUND' || failure.code === 'CANNOT_MODIFY_TEACHER_ROLE'),
+  roleLabel,
+})
 
-  const courseId = activeCourseId.value
-  const version = courseSessionVersion
-  lookupLoading.value = true
-  lookupError.value = ''
-  lookupResult.value = null
-  actionError.value = ''
-  refreshError.value = ''
-  notice.value = ''
-  try {
-    const result = await lookupCourseMemberAccount(courseId, username)
-    if (version !== courseSessionVersion) return
-    lookupResult.value = result
-    notice.value = `已找到账号 ${result.username}`
-  } catch (failure) {
-    if (version !== courseSessionVersion) return
-    lookupError.value = errorMessage(failure, 'lookup')
-  } finally {
-    if (version === courseSessionVersion) lookupLoading.value = false
-  }
+const hasFixedCourse = computed(() => Boolean(props.courseId?.trim()))
+const nonTeacherMembers = computed(() => members.value.filter((member) => member.role !== 'teacher'))
+
+function alternateRole(role: CourseRole): GrantableCourseRole {
+  return role === 'student' ? 'ta' : 'student'
 }
 
-async function submitGrant(): Promise<void> {
-  const username = accountName.value.trim()
-  if (!username) {
-    lookupError.value = '请输入目标账号名。'
-    return
-  }
-  const courseId = activeCourseId.value
-  if (!courseId) {
-    actionError.value = '请先加载课程。'
-    return
-  }
-
-  const version = courseSessionVersion
-  const role = selectedRole.value
-  grantLoading.value = true
-  lookupError.value = ''
-  actionError.value = ''
-  refreshError.value = ''
-  notice.value = ''
-  try {
-    const found = lookupResult.value?.username === username
-      ? lookupResult.value
-      : await lookupCourseMemberAccount(courseId, username)
-    if (version !== courseSessionVersion) return
-    lookupResult.value = found
-    const mutation = await grantCourseMember(courseId, found.id, role)
-    if (version !== courseSessionVersion) return
-    notice.value = mutation.created
-      ? `已为 ${mutation.member.username} 授予${ROLE_LABELS[role]}权限`
-      : `已将 ${mutation.member.username} 调整为${ROLE_LABELS[role]}权限`
-    accountName.value = ''
-    lookupResult.value = null
-    await refreshMembers(courseId)
-  } catch (failure) {
-    if (version !== courseSessionVersion) return
-    if (failure instanceof ApiError && failure.code === 'USER_NOT_FOUND') {
-      lookupError.value = errorMessage(failure, 'lookup')
-    } else {
-      actionError.value = errorMessage(failure, 'grant')
-    }
-  } finally {
-    if (version === courseSessionVersion) grantLoading.value = false
-  }
+function alternateRoleLabel(role: CourseRole): string {
+  return role === 'student' ? '转为助教' : '转为学生'
 }
 
-async function changeRole(member: CourseMember, role: GrantableCourseRole): Promise<void> {
-  if (memberBusyId.value || member.role === role) return
-  const courseId = activeCourseId.value
-  const version = courseSessionVersion
-  memberBusyId.value = member.userId
-  actionError.value = ''
-  refreshError.value = ''
-  notice.value = ''
-  lookupError.value = ''
-  confirmingRevokeId.value = null
-  try {
-    await grantCourseMember(courseId, member.userId, role)
-    if (version !== courseSessionVersion) return
-    notice.value = `已将 ${member.username} 调整为${ROLE_LABELS[role]}权限`
-    await refreshMembers(courseId)
-  } catch (failure) {
-    if (version !== courseSessionVersion) return
-    actionError.value = errorMessage(failure, 'grant')
-  } finally {
-    if (version === courseSessionVersion) memberBusyId.value = null
-  }
+function formatDate(value: string): string {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '—' : dateFormatter.format(date)
 }
 
-async function revokeMember(member: CourseMember): Promise<void> {
-  if (memberBusyId.value) return
-  const courseId = activeCourseId.value
-  const version = courseSessionVersion
-  memberBusyId.value = member.userId
-  actionError.value = ''
-  refreshError.value = ''
-  notice.value = ''
-  lookupError.value = ''
-  try {
-    await revokeCourseMember(courseId, member.userId)
-    if (version !== courseSessionVersion) return
-    confirmingRevokeId.value = null
-    notice.value = `已撤销 ${member.username} 的课程权限`
-    await refreshMembers(courseId)
-  } catch (failure) {
-    if (version !== courseSessionVersion) return
-    actionError.value = errorMessage(failure, 'revoke')
-    if (failure instanceof ApiError && (failure.code === 'MEMBER_NOT_FOUND' || failure.code === 'CANNOT_MODIFY_TEACHER_ROLE')) {
-      await refreshMembers(courseId)
-    }
-  } finally {
-    if (version === courseSessionVersion) memberBusyId.value = null
-  }
+function submitCourse(): void {
+  void loadCourse(props.courseId?.trim() || courseIdInput.value)
 }
 
 watch(accountName, (value) => {
   if (lookupResult.value && value.trim() !== lookupResult.value.username) {
-    lookupResult.value = null
-    lookupError.value = ''
+    clearLookup()
   }
 })
 
 watch(() => props.courseId, (value) => {
   const courseId = value?.trim()
   if (!courseId) {
-    courseSessionVersion += 1
-    resetMembers()
+    reset()
     courseIdInput.value = ''
-    activeCourseId.value = ''
-    actionError.value = ''
-    notice.value = ''
-    lookupLoading.value = false
-    grantLoading.value = false
-    memberBusyId.value = null
-    lookupError.value = ''
-    lookupResult.value = null
-    confirmingRevokeId.value = null
     return
   }
   courseIdInput.value = courseId
-  void loadCourse()
+  void loadCourse(courseId)
 })
 
 onMounted(() => {
-  if (courseIdInput.value.trim()) void loadCourse()
+  if (courseIdInput.value.trim()) void loadCourse(courseIdInput.value)
 })
 
 onBeforeUnmount(() => {
-  courseSessionVersion += 1
-  resetMembers()
-  lookupResult.value = null
-  confirmingRevokeId.value = null
+  reset()
 })
 </script>
 
@@ -277,7 +138,7 @@ onBeforeUnmount(() => {
   <section
     class="members"
     aria-labelledby="course-members-title"
-    :aria-busy="loading || grantLoading || lookupLoading || memberBusyId !== null"
+    :aria-busy="loading || refreshing || grantLoading || lookupLoading || memberBusyId !== null"
   >
     <header class="members-head">
       <div>
@@ -289,7 +150,7 @@ onBeforeUnmount(() => {
       </p>
     </header>
 
-    <form v-if="!hasFixedCourse" class="course-form" @submit.prevent="loadCourse">
+    <form v-if="!hasFixedCourse" class="course-form" @submit.prevent="submitCourse">
       <div class="field">
         <label for="course-id">课程 ID</label>
         <input
@@ -384,7 +245,20 @@ onBeforeUnmount(() => {
           </div>
         </template>
 
-        <p v-if="actionError || refreshError" class="error" role="alert">{{ actionError || refreshError }}</p>
+        <div v-if="actionError || refreshError" class="feedback-stack">
+          <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
+          <div v-if="refreshError" class="error error-refresh" role="alert">
+            <p>{{ refreshError }}</p>
+            <button
+              class="button-quiet"
+              type="button"
+              :disabled="refreshing || loading"
+              @click="retryRefresh"
+            >
+              {{ refreshing ? '正在刷新…' : '重新刷新' }}
+            </button>
+          </div>
+        </div>
         <p v-if="notice" class="notice" role="status">{{ notice }}</p>
 
         <section class="grant-panel" aria-labelledby="grant-title">
@@ -393,7 +267,7 @@ onBeforeUnmount(() => {
             <p>输入完整账号名。可以直接授予，也可以先查询账号确认身份。</p>
           </div>
 
-          <form class="grant-form" @submit.prevent="submitGrant">
+          <form class="grant-form" @submit.prevent="submitGrant()">
             <div class="field">
               <label for="member-username">目标账号名</label>
               <input
@@ -424,7 +298,7 @@ onBeforeUnmount(() => {
                 class="button-secondary"
                 type="button"
                 :disabled="lookupLoading || grantLoading || !accountName.trim()"
-                @click="lookupAccount"
+                @click="lookupAccount()"
               >
                 {{ lookupLoading ? '正在查询…' : '查询账号' }}
               </button>
@@ -633,6 +507,29 @@ select:disabled {
   padding: .7rem .85rem;
   border: 1px solid #191b22;
   background: #fff;
+}
+
+.feedback-stack {
+  display: grid;
+  gap: .5rem;
+  margin-block-end: 1rem;
+}
+
+.feedback-stack .error {
+  margin-block-end: 0;
+}
+
+.error-refresh {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem .9rem;
+}
+
+.error-refresh p {
+  margin: 0;
+  flex: 1 1 16rem;
 }
 
 .table-wrap {
