@@ -3,6 +3,19 @@ export interface UserIdentity {
   username: string
 }
 
+export type CourseRole = 'teacher' | 'ta' | 'student'
+
+export interface Course {
+  id: string
+  title: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CourseListItem extends Course {
+  role: CourseRole
+}
+
 export class ApiError extends Error {
   constructor(public readonly status: number) {
     super(`HTTP ${status}`)
@@ -25,6 +38,25 @@ async function readIdentity(response: Response): Promise<UserIdentity> {
   return { id: payload.id, username: payload.username }
 }
 
+function readCourse(payload: unknown): Course {
+  if (typeof payload !== 'object' || payload === null) throw new Error('无法识别课程响应')
+  const record = payload as Record<string, unknown>
+  if (typeof record.id !== 'string' || typeof record.title !== 'string') {
+    throw new Error('无法识别课程响应')
+  }
+  return {
+    id: record.id,
+    title: record.title,
+    createdAt: typeof record.created_at === 'string' ? record.created_at : '',
+    updatedAt: typeof record.updated_at === 'string' ? record.updated_at : '',
+  }
+}
+
+function readCourseRole(value: unknown): CourseRole {
+  if (value === 'teacher' || value === 'ta' || value === 'student') return value
+  throw new Error('无法识别课程角色')
+}
+
 export async function login(username: string, password: string): Promise<UserIdentity> {
   return readIdentity(await request('/auth/login', {
     method: 'POST',
@@ -44,6 +76,30 @@ export async function currentUser(): Promise<UserIdentity | null> {
 
 export async function logout(): Promise<void> {
   await request('/auth/logout', { method: 'POST' })
+}
+
+export async function listCourses(): Promise<CourseListItem[]> {
+  const payload: unknown = await (await request('/courses')).json()
+  if (typeof payload !== 'object' || payload === null || !('items' in payload) || !Array.isArray(payload.items)) {
+    throw new Error('无法识别课程列表响应')
+  }
+  return payload.items.map((item: unknown) => ({ ...readCourse(item), role: readCourseRole((item as { role?: unknown }).role) }))
+}
+
+export async function createCourse(title: string): Promise<Course> {
+  return readCourse(await (await request('/courses', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title }),
+  })).json())
+}
+
+export async function renameCourse(id: string, title: string): Promise<Course> {
+  return readCourse(await (await request(`/courses/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title }),
+  })).json())
 }
 
 export async function checkHealth(): Promise<void> {

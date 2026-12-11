@@ -100,7 +100,7 @@ def seed(
             permissions._grant_creation(connection, teacher.id)
 
         owner = created[CourseRole.TEACHER][0]
-        course_id = courses._create_course(connection, owner.id, course_title)
+        course_id = courses._create_course(connection, owner.id, course_title).id
         for teacher in created[CourseRole.TEACHER][1:]:
             courses._add_course_teacher(connection, course_id, teacher.id, owner.id)
         for assistant in created[CourseRole.TA]:

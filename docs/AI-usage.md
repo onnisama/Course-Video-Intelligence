@@ -500,11 +500,38 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **使用目的：** 按 Issue #49 实现教师、助教和学生的课程角色、创建课程权限和统一的课程权限校验入口。
 - **输入内容摘要：** SRS §2、`FR-CRS-02`、`FR-CRS-04`、`FR-CRS-05`、`NFR-CRS-01`，Issue #9、#24、#49 已确认的权限标识与错误响应口径，现有 `auth`、`database`、Alembic 和测试代码（不含密钥、隐私或真实课程媒体）。
 - **AI 产出：** `app/models.py` 表定义、`app/courses.py` 课程与成员关系操作、`app/permissions.py` 操作—角色矩阵与校验入口、`app/grant_course_creation.py` 创建权限的授予/撤销/查询命令、`app/seed_course_roles.py` 初始化脚本（创建 `teacher1`–`teacher3`、`assistant1`–`assistant3`、`student1`–`student3` 和一门合成课程）、`0003_course_roles` 迁移、47 项后端测试，以及 `docs/design/database-er.md`、`docs/design/course-permissions.md`、README 和 `.env.example` 的同步修改。
-- **AI 参与比例估计：** 75%；AI 负责数据模型、校验入口、管理命令、迁移和测试草稿，成员 A 负责确认角色矩阵、教师授权方式、测试账号清单和错误响应口径。
+- **AI 参与比例估计：** 75%
 - **人工审核：** 成员 A 对照 #9、#24 已确认的权限标识和错误码核对实现，确认成员关系唯一约束、教师关系保护、撤销即时生效和停用账号失效等不变量，并复核文档表述。
 - **验证方式与结果：** `cd backend && python -m pytest -q` 通过 67 项（新增 47 项）。在 Docker 启动的 PostgreSQL 17 上执行 `alembic upgrade head`（0002→0003）、`current --check-heads`（`0003 (head)`）、`downgrade 0002` 后再次升级，均通过；核对 `can_create_course` 为 `BOOLEAN NOT NULL DEFAULT false`、唯一约束、角色检查约束、`ix_course_members_user_id` 和三个外键。用 `seed_course_roles` 创建 9 个账号并逐一登录，抽查教师、助教、学生各一项允许和一项拒绝的操作；重复授予返回 `created=False`，无效课程名称在写入前被拒绝且不留下账号；`grant_course_creation` 的授予、`--list`、撤销在 PostgreSQL 上均生效，随后清理测试数据。`python -m alembic upgrade 0002:head --sql` 生成的 SQL 经人工核对；`python ../docs/design/check_openapi.py` 通过。
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 拒绝把角色做成账号级全局字段，改为课程级成员关系，避免同一账号的跨课程权限互相影响；拒绝在成员管理中授予教师角色，保留创建课程时写入且不可变的教师关系；拒绝把测试账号的明文密码写入仓库、README 或脚本，改为运行时从 `SEED_TEST_PASSWORD` 读取或交互输入，由组内私下约定。按 PR #51 评审补充：测试数据初始化改为写入前统一校验并在单事务内提交，成员写操作在事务内锁定课程行并校验影响行数，授予接口返回 `created` 以衔接 #24，授权命令统一错误处理并标注停用账号，移除冗余的课程索引，并修正角色检查约束用例的假阳性。教师资格的认定依据和首批授权名单仍需团队确认，已在 Issue #49 标注。
+
+##### AI-A-018｜教师创建与编辑课程
+
+- **日期：** 2026-12-10
+- **项目阶段：** v0.1 基础平台开发
+- **AI 工具及模型：** dsh DeepSeek-v4.1-flash
+- **使用目的：** 按 Issue #48 实现教师创建课程、编辑课程名称和当前账号的课程列表。
+- **输入内容摘要：** SRS 的 `FR-CRS-02`、`FR-CRS-03`，Issue #48 的验收标准，#51 已合并的课程与权限模型，现有 FastAPI 路由、Vue 页面和 OpenAPI 契约（不含密钥、隐私或真实课程媒体）。
+- **AI 产出：** `app/course_routes.py` 的课程列表、创建和编辑接口，`app/engine.py` 的引擎单例，`courses.py` 的课程读取、改名和按账号列课，新增 `course:edit` 操作标识，前端课程列表与创建、重命名交互，OpenAPI 契约、权限说明和 README 验收步骤，以及 24 项接口与权限测试。
+- **AI 参与比例估计：** 70%
+- **验证方式与结果：** `cd backend && python -m pytest -q` 通过 91 项；`python ../docs/design/check_openapi.py` 通过；`pnpm run build`（类型检查与生产构建）通过。在 Docker 启动的 PostgreSQL 17 上启动后端，用 seed 账号完成登录、建课（名称去除首尾空格）、改名、列表和越权用例：学生建课与改名返回 `403 FORBIDDEN`，未登录返回 `401 AUTH_REQUIRED`，跨源返回 `403 ORIGIN_FORBIDDEN`，空名称和非法课程 ID 返回 `422 INVALID_REQUEST`；验证后清理测试数据。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 课程列表按账号的课程成员关系返回并附带角色，学生可见内容的进一步过滤留给 #25，避免在本 Issue 中提前实现视频可见性；编辑课程使用新增的 `course:edit`，不复用成员管理权限，保持权限粒度与 #24 的约定一致。
+
+##### AI-A-019｜课程管理 PR 评审修订
+
+- **日期：** 2026-12-11
+- **项目阶段：** v0.1 基础平台开发（编码、测试、文档）。
+- **AI 工具及模型：** Codex
+- **使用目的：** 修复 PR #52 评审指出的课程列表竞态、创建课程响应和 `503` 契约问题，并补齐 Issue #48 的课程管理入口。
+- **输入内容摘要：** PR #52 的评审意见、Issue #48 验收标准、仓库中的 Vue 页面、FastAPI 课程路由、课程数据访问代码、OpenAPI 契约及测试夹具。联调使用合成账号和课程数据。
+- **AI 产出：** 课程列表请求失效与会话隔离逻辑、教师课程管理入口、建课事务内的响应记录、`503` OpenAPI 契约、前后端回归测试、前端 CI 测试步骤及 README 验收说明。
+- **AI 参与比例估计：** 90%
+- **人工审核：** 成员 C（`SE-MAX-F`）审查原提交 `7142bf7`，指出账号切换、建课响应和 `503` 契约问题，并核对课程管理验收范围。
+- **验证方式与结果：** 后端目录运行 `python -m pytest -q`，93 项通过。前端目录运行 `pnpm test`，2 项通过，`pnpm run build` 通过。根目录运行 `python docs/design/check_openapi.py` 和 `git diff --check`，均通过。Playwright 使用连接隔离内存 SQLite 的 FastAPI，验证建课、管理入口、改名后刷新、切换账号后旧课程响应失效，以及学生账号无管理入口。PostgreSQL 联调待验证。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 用请求序号忽略迟到的课程列表响应，退出时清空课程状态。建课事务同时写入课程和教师关系，提交后直接返回记录。契约补充 `AUTH_UNAVAILABLE`，并说明它与 `COURSE_UNAVAILABLE` 的触发条件。教师可从课程列表打开管理界面并修改名称。
 
 #### 成员 B：
 
