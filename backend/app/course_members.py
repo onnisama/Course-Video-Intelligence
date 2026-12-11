@@ -91,6 +91,8 @@ def lookup_active_user_by_username(engine: Engine, username: str) -> auth.UserId
     normalized = username.strip()
     if not 1 <= len(normalized) <= models.USERNAME_MAX_LENGTH:
         raise ValueError(f"账号名长度应在 1 到 {models.USERNAME_MAX_LENGTH} 个字符之间。")
+    if "\x00" in normalized:
+        raise ValueError("账号名包含非法字符。")
 
     query = sa.select(models.users.c.id, models.users.c.username).where(
         models.users.c.username == normalized,

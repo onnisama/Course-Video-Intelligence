@@ -144,7 +144,7 @@ def test_lookup_is_exact_trimmed_and_rejects_unknown_disabled_and_invalid_input(
                 404, "USER_NOT_FOUND",
             )
 
-        for username in ("", "   ", "x" * 129):
+        for username in ("", "   ", "x" * 129, "bad\x00user"):
             assert_error(
                 client.get(f"{member_url(course_id)}/lookup", params={"username": username}),
                 422, "INVALID_REQUEST",

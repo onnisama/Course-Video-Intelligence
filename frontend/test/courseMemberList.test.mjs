@@ -414,3 +414,548 @@ test('撤销前的旧刷新响应不能把已撤销成员写回列表', async ()
   assert.deepEqual(manager.members.value, [teacher])
   assert.equal(manager.notice.value, '已撤销 student 的课程权限')
 })
+
+function createCodedError(code, message = code) {
+  return Object.assign(new Error(message), { code })
+}
+
+test('upsertMember 保持后端一致排序、就地替换既有成员并使旧刷新失效', async () => {
+  const staleRefresh = Promise.withResolvers()
+  const state = useCourseMemberList(() => staleRefresh.promise, failureMessage)
+
+  const teacher = { ...createMember('u-teacher', 'teacher'), username: 'teacher', createdAt: '2026-01-01T00:00:00.000Z' }
+  const ta1 = { ...createMember('u-ta-1', 'ta'), username: 'ta-alpha', createdAt: '2026-01-01T00:01:00.000Z' }
+  const studentB = { ...createMember('u-stu-b', 'student'), username: 'student-b', createdAt: '2026-01-01T00:02:00.000Z' }
+
+  const refreshing = state.refreshMembers('course-1')
+  state.upsertMember(studentB)
+  state.upsertMember(teacher)
+  state.upsertMember(ta1)
+
+  const ta2SameTime = { ...createMember('u-ta-2', 'ta'), username: 'ta-beta', createdAt: '2026-01-01T00:01:00.000Z' }
+  const studentA = { ...createMember('u-stu-a', 'student'), username: 'student-a', createdAt: '2026-01-01T00:02:00.000Z' }
+  state.upsertMember(ta2SameTime)
+  state.upsertMember(studentA)
+
+  assert.deepEqual(
+    state.members.value.map((item) => item.userId),
+    ['u-teacher', 'u-ta-1', 'u-ta-2', 'u-stu-a', 'u-stu-b'],
+  )
+
+  const promotedStudentB = { ...studentB, role: 'ta', updatedAt: '2026-01-01T00:05:00.000Z' }
+  state.upsertMember(promotedStudentB)
+  assert.equal(state.members.value.at(-1)?.role, 'ta')
+  assert.equal(state.members.value.length, 5)
+
+  staleRefresh.resolve([teacher])
+  assert.equal(await refreshing, false)
+  assert.equal(state.members.value.length, 5)
+})
+
+test('跨成员并发写：表单授予 alice（慢）与行内撤销 bob（快）互不阻塞', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const bob = createMember('bob', 'student')
+  const alice = createMember('alice', 'ta')
+
+  const initialList = Promise.withResolvers()
+  const afterBobRevoke = Promise.withResolvers()
+  const afterAliceGrant = Promise.withResolvers()
+  const listRequests = [initialList.promise, afterBobRevoke.promise, afterAliceGrant.promise]
+  let listCallCount = 0
+
+  const aliceGrantDeferred = Promise.withResolvers()
+  let grantCallCount = 0
+
+  const manager = useCourseMembersManager(createManagerDeps({
+    listMembers: () => {
+      listCallCount += 1
+      return listRequests.shift()
+    },
+    grantMember: () => {
+      grantCallCount += 1
+      return aliceGrantDeferred.promise
+    },
+    revokeMember: async () => {},
+  }))
+
+  const loading = manager.loadCourse('course-1')
+  initialList.resolve([teacher, bob])
+  await loading
+
+  manager.accountName.value = 'alice'
+  const grantingAlice = manager.submitGrant('alice', 'ta')
+  await waitFor(() => grantCallCount === 1, '应发出 alice 授予请求')
+  assert.equal(manager.grantLoading.value, true)
+
+  const revokingBob = manager.revokeMember(bob)
+  await waitFor(() => listCallCount === 2, '撤销 bob 后应先发起刷新')
+  afterBobRevoke.resolve([teacher])
+  await revokingBob
+
+  assert.deepEqual(manager.members.value, [teacher])
+  assert.equal(manager.notice.value, '已撤销 bob 的课程权限')
+
+  aliceGrantDeferred.resolve({ member: alice, created: true })
+  await waitFor(() => listCallCount === 3, 'alice 授予成功后仍应触发列表刷新')
+  assert.deepEqual(manager.members.value, [teacher, alice])
+  assert.equal(manager.accountName.value, '')
+  assert.equal(manager.lookupResult.value, null)
+  assert.equal(manager.notice.value, '已为 alice 授予助教权限')
+
+  afterAliceGrant.resolve([teacher, alice])
+  await grantingAlice
+  assert.equal(manager.grantLoading.value, false)
+  assert.equal(manager.actionError.value, '')
+
+  // 失败分支：bob 快速撤销成功后，alice 慢授予失败也不能被 bob 吞掉错误
+  const bob2 = createMember('bob2', 'student')
+  const list2 = Promise.withResolvers()
+  const afterBob2Revoke = Promise.withResolvers()
+  const aliceFailDeferred = Promise.withResolvers()
+  let aliceGrantCalls = 0
+  const managerFail = useCourseMembersManager(createManagerDeps({
+    listMembers: (() => {
+      const queue = [list2.promise, afterBob2Revoke.promise]
+      return () => queue.shift()
+    })(),
+    grantMember: () => {
+      aliceGrantCalls += 1
+      return aliceFailDeferred.promise
+    },
+    revokeMember: async () => {},
+  }))
+  const load2 = managerFail.loadCourse('course-1')
+  list2.resolve([teacher, bob2])
+  await load2
+
+  const aliceFailGrant = managerFail.submitGrant('alice', 'student')
+  await waitFor(() => aliceGrantCalls === 1, '应发出 alice 授予请求')
+
+  const revokeBob2 = managerFail.revokeMember(bob2)
+  afterBob2Revoke.resolve([teacher])
+  await revokeBob2
+
+  aliceFailDeferred.reject(new Error('alice 授予失败'))
+  await aliceFailGrant
+
+  assert.deepEqual(managerFail.members.value, [teacher])
+  assert.equal(managerFail.actionError.value, 'alice 授予失败')
+  assert.equal(managerFail.grantLoading.value, false)
+})
+
+test('同成员先表单改角色 200（慢）后行内撤销 503（快），改角色 200 正常落地', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const student = createMember('student', 'student')
+  const updatedStudent = createMember('student', 'ta')
+
+  const initialList = Promise.withResolvers()
+  const afterGrantList = Promise.withResolvers()
+  const listRequests = [initialList.promise, afterGrantList.promise]
+  let listCallCount = 0
+
+  const grantDeferred = Promise.withResolvers()
+  const revokeDeferred = Promise.withResolvers()
+  let grantCalls = 0
+  let revokeCalls = 0
+
+  const manager = useCourseMembersManager(createManagerDeps({
+    listMembers: () => {
+      listCallCount += 1
+      return listRequests.shift()
+    },
+    grantMember: () => {
+      grantCalls += 1
+      return grantDeferred.promise
+    },
+    revokeMember: () => {
+      revokeCalls += 1
+      return revokeDeferred.promise
+    },
+  }))
+
+  const loading = manager.loadCourse('course-1')
+  initialList.resolve([teacher, student])
+  await loading
+
+  manager.accountName.value = 'student'
+  const granting = manager.submitGrant('student', 'ta')
+  await waitFor(() => grantCalls === 1, '表单应发出改角色请求')
+
+  const revoking = manager.revokeMember(student)
+  await waitFor(() => revokeCalls === 1, '行内应发出撤销请求')
+  revokeDeferred.reject(new Error('课程服务暂不可用'))
+  await revoking
+
+  assert.equal(manager.actionError.value, '课程服务暂不可用')
+  assert.equal(manager.members.value[1].role, 'student')
+
+  grantDeferred.resolve({ member: updatedStudent, created: false })
+  await waitFor(() => listCallCount === 2, '改角色 200 返回后应触发刷新')
+
+  assert.equal(manager.members.value[1].role, 'ta')
+  assert.equal(manager.actionError.value, '')
+  assert.equal(manager.notice.value, '已将 student 调整为助教权限')
+  assert.equal(manager.accountName.value, '')
+  assert.equal(manager.lookupResult.value, null)
+
+  afterGrantList.resolve([teacher, updatedStudent])
+  await granting
+  assert.equal(manager.grantLoading.value, false)
+})
+
+test('撤销 204 后旧表单授予在服务端重建出成员（created=true）时同步本地并刷新', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const student = createMember('student', 'student')
+  const recreated = createMember('student', 'ta')
+
+  const initialList = Promise.withResolvers()
+  const revokeList = Promise.withResolvers()
+  const grantList = Promise.withResolvers()
+  const listRequests = [initialList.promise, revokeList.promise, grantList.promise]
+  let listCallCount = 0
+
+  const grantDeferred = Promise.withResolvers()
+  let grantCalls = 0
+
+  const manager = useCourseMembersManager(createManagerDeps({
+    listMembers: () => {
+      listCallCount += 1
+      return listRequests.shift()
+    },
+    grantMember: () => {
+      grantCalls += 1
+      return grantDeferred.promise
+    },
+  }))
+
+  const loading = manager.loadCourse('course-1')
+  initialList.resolve([teacher, student])
+  await loading
+
+  const granting = manager.submitGrant('student', 'ta')
+  await waitFor(() => grantCalls === 1, '表单应发出授予请求')
+
+  const revoking = manager.revokeMember(student)
+  await waitFor(() => listCallCount === 2, '撤销应先刷新')
+  revokeList.resolve([teacher])
+  await revoking
+  assert.deepEqual(manager.members.value, [teacher])
+
+  grantDeferred.resolve({ member: recreated, created: true })
+  await waitFor(() => listCallCount === 3, 'created=true 时必须刷新避免前后端分裂')
+  assert.deepEqual(manager.members.value, [teacher, recreated])
+  assert.equal(manager.notice.value, '已为 student 授予助教权限')
+
+  grantList.resolve([teacher, recreated])
+  await granting
+})
+
+test('lookupAccount 与并发写操作互相不吞结果与报错，且表单内与授予互斥', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const bob = createMember('bob', 'student')
+
+  const initialList = Promise.withResolvers()
+  const listRequests = [initialList.promise]
+  const lookupDeferred = Promise.withResolvers()
+  const revokeDeferred = Promise.withResolvers()
+  let lookupCalls = 0
+  let grantCalls = 0
+
+  const manager = useCourseMembersManager(createManagerDeps({
+    listMembers: () => listRequests.shift(),
+    lookupAccount: () => {
+      lookupCalls += 1
+      return lookupDeferred.promise
+    },
+    grantMember: async () => {
+      grantCalls += 1
+      return { member: createMember('alice', 'student'), created: true }
+    },
+    revokeMember: () => revokeDeferred.promise,
+  }))
+
+  const loading = manager.loadCourse('course-1')
+  initialList.resolve([teacher, bob])
+  await loading
+
+  // 1. lookupAccount 与失败的 revokeMember 并发：均保留各自结果与报错
+  const looking = manager.lookupAccount('alice')
+  assert.equal(manager.lookupLoading.value, true)
+  await manager.lookupAccount('alice')
+  assert.equal(lookupCalls, 1, 'lookupLoading 期间重复 lookupAccount 应被重入守卫拦截')
+  await manager.submitGrant('alice', 'student')
+  assert.equal(grantCalls, 0, 'lookupLoading 期间 submitGrant 应被重入守卫拦截')
+
+  const revoking = manager.revokeMember(bob)
+  revokeDeferred.reject(new Error('撤销失败'))
+  await revoking
+  assert.equal(manager.actionError.value, '撤销失败')
+
+  lookupDeferred.resolve({ id: 'alice', username: 'alice' })
+  await looking
+  assert.equal(lookupCalls, 1)
+  assert.deepEqual(manager.lookupResult.value, { id: 'alice', username: 'alice' })
+  assert.equal(manager.notice.value, '已找到账号 alice')
+  assert.equal(manager.actionError.value, '撤销失败', 'lookupAccount 成功不应吞掉并发写的报错')
+  assert.equal(manager.lookupLoading.value, false)
+
+  // 2. lookupAccount 失败与并发 changeRole 成功/失败互不覆盖，且先结束的 lookup 不压制慢写操作
+  const lookupFailDeferred = Promise.withResolvers()
+  const changeDeferred = Promise.withResolvers()
+  const afterChangeList = Promise.withResolvers()
+  let listCount2 = 0
+  const manager2 = useCourseMembersManager(createManagerDeps({
+    listMembers: (() => {
+      const q = [Promise.resolve([teacher, bob]), afterChangeList.promise]
+      return () => {
+        listCount2 += 1
+        return q.shift()
+      }
+    })(),
+    lookupAccount: () => lookupFailDeferred.promise,
+    grantMember: () => changeDeferred.promise,
+  }))
+  await manager2.loadCourse('course-1')
+
+  const lookingMissing = manager2.lookupAccount('missing')
+  const changingBob = manager2.changeRole(bob, 'ta')
+
+  lookupFailDeferred.reject(new Error('账号不存在'))
+  await lookingMissing
+  assert.equal(manager2.lookupError.value, '账号不存在')
+
+  const updatedBob = createMember('bob', 'ta')
+  changeDeferred.resolve({ member: updatedBob, created: false })
+  await waitFor(() => listCount2 === 2, '先结束的 lookup 不应压制在途写操作')
+  afterChangeList.resolve([teacher, updatedBob])
+  await changingBob
+
+  assert.equal(manager2.members.value[1].role, 'ta')
+  assert.equal(manager2.notice.value, '已将 bob 调整为助教权限')
+  assert.equal(manager2.lookupError.value, '账号不存在', '行写操作不应抹掉并发查询的报错')
+})
+
+test('changeRole 返回 200 但后续刷新返回 503 时立即本地更新角色，并可通过 retryRefresh 恢复', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const student = createMember('student', 'student')
+  const updated = createMember('student', 'ta')
+
+  const initialList = Promise.withResolvers()
+  const failingRefresh = Promise.withResolvers()
+  const retryList = Promise.withResolvers()
+  const listRequests = [initialList.promise, failingRefresh.promise, retryList.promise]
+  let listCallCount = 0
+
+  const manager = useCourseMembersManager(createManagerDeps({
+    listMembers: () => {
+      listCallCount += 1
+      return listRequests.shift()
+    },
+    grantMember: async () => ({ member: updated, created: false }),
+  }))
+
+  const loading = manager.loadCourse('course-1')
+  initialList.resolve([teacher, student])
+  await loading
+
+  const changing = manager.changeRole(student, 'ta')
+  await waitFor(() => listCallCount === 2, '改角色成功后应发起列表刷新')
+  assert.equal(manager.members.value[1].role, 'ta', '刷新未返回前本地列表已同步为助教')
+
+  failingRefresh.reject(new Error('课程服务暂不可用'))
+  await changing
+
+  assert.equal(manager.members.value[1].role, 'ta', '刷新 503 时不能残留旧角色')
+  assert.equal(manager.notice.value, '已将 student 调整为助教权限')
+  assert.equal(manager.refreshError.value, '课程服务暂不可用')
+  assert.equal(manager.memberBusyId.value, null)
+
+  const retrying = manager.retryRefresh()
+  retryList.resolve([teacher, updated])
+  assert.equal(await retrying, true)
+  assert.equal(manager.refreshError.value, '')
+  assert.equal(manager.members.value[1].role, 'ta')
+})
+
+test('changeRole 遇到 USER_NOT_FOUND 或 CANNOT_MODIFY_TEACHER_ROLE 时触发列表刷新', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const disabledStudent = createMember('disabled-student', 'student')
+  const promotedUser = createMember('promoted-user', 'student')
+
+  let callIndex = 0
+  const listResponses = [
+    [teacher, disabledStudent, promotedUser],
+    [teacher, promotedUser],
+    [teacher, { ...promotedUser, role: 'teacher' }],
+  ]
+
+  const manager = useCourseMembersManager(createManagerDeps({
+    listMembers: async () => listResponses[callIndex++],
+    grantMember: async (_courseId, userId) => {
+      if (userId === 'disabled-student') {
+        throw createCodedError('USER_NOT_FOUND', '账号不存在或已停用')
+      }
+      throw createCodedError('CANNOT_MODIFY_TEACHER_ROLE', '教师角色受保护')
+    },
+    isUserNotFound: (failure) => failure?.code === 'USER_NOT_FOUND',
+    isMemberNotFound: (failure) => failure?.code === 'MEMBER_NOT_FOUND',
+    isMemberStaleError: (failure) => failure?.code === 'MEMBER_NOT_FOUND' || failure?.code === 'CANNOT_MODIFY_TEACHER_ROLE',
+  }))
+
+  await manager.loadCourse('course-1')
+  assert.equal(manager.members.value.length, 3)
+
+  await manager.changeRole(disabledStudent, 'ta')
+  assert.equal(manager.actionError.value, '账号不存在或已停用')
+  assert.equal(callIndex, 2)
+  assert.deepEqual(manager.members.value.map((m) => m.userId), ['teacher', 'promoted-user'])
+
+  await manager.changeRole(promotedUser, 'ta')
+  assert.equal(manager.actionError.value, '教师角色受保护')
+  assert.equal(callIndex, 3)
+  assert.equal(manager.members.value[1].role, 'teacher')
+})
+
+test('命中 lookupResult 缓存后 submitGrant 收到 USER_NOT_FOUND 时清空 lookupResult', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  let lookupCalls = 0
+
+  const manager = useCourseMembersManager(createManagerDeps({
+    listMembers: async () => [teacher],
+    lookupAccount: async (_courseId, username) => {
+      lookupCalls += 1
+      return { id: username, username }
+    },
+    grantMember: async () => {
+      throw createCodedError('USER_NOT_FOUND', '账号不存在或已停用')
+    },
+    isUserNotFound: (failure) => failure?.code === 'USER_NOT_FOUND',
+  }))
+
+  await manager.loadCourse('course-1')
+  await manager.lookupAccount('alice')
+  assert.deepEqual(manager.lookupResult.value, { id: 'alice', username: 'alice' })
+  assert.equal(lookupCalls, 1)
+
+  await manager.submitGrant('alice', 'student')
+  assert.equal(lookupCalls, 1, '应命中 lookupResult 缓存')
+  assert.equal(manager.lookupResult.value, null)
+  assert.equal(manager.lookupError.value, '账号不存在或已停用')
+  assert.equal(manager.actionError.value, '')
+})
+
+test('处于 refreshError 状态时执行 lookupAccount 或校验失败不会清空 refreshError', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const student = createMember('student', 'student')
+  let listCount = 0
+
+  const manager = useCourseMembersManager(createManagerDeps({
+    listMembers: async () => {
+      listCount += 1
+      if (listCount === 1) return [teacher, student]
+      if (listCount === 2) throw new Error('课程服务暂不可用')
+      return [teacher]
+    },
+    lookupAccount: async (_courseId, username) => {
+      if (username === 'missing') throw new Error('账号不存在')
+      return { id: username, username }
+    },
+  }))
+
+  await manager.loadCourse('course-1')
+  await manager.revokeMember(student)
+  assert.equal(manager.refreshError.value, '课程服务暂不可用')
+
+  await manager.lookupAccount('alice')
+  assert.deepEqual(manager.lookupResult.value, { id: 'alice', username: 'alice' })
+  assert.equal(manager.refreshError.value, '课程服务暂不可用')
+
+  await manager.lookupAccount('missing')
+  assert.equal(manager.lookupError.value, '账号不存在')
+  assert.equal(manager.refreshError.value, '课程服务暂不可用')
+
+  await manager.lookupAccount('   ')
+  await manager.submitGrant('   ', 'student')
+  assert.equal(manager.refreshError.value, '课程服务暂不可用')
+
+  assert.equal(await manager.retryRefresh(), true)
+  assert.equal(manager.refreshError.value, '')
+  assert.deepEqual(manager.members.value, [teacher])
+})
+
+test('submitGrant 更新成员时清空同行 confirmingRevokeId，且挂起的旧 retryRefresh 不锁死新一轮刷新重试', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const student = createMember('student', 'student')
+  const alice = createMember('alice', 'student')
+
+  const initialList = Promise.withResolvers()
+  const failRefresh1 = Promise.withResolvers()
+  const hangingRetry = Promise.withResolvers()
+  const failRefresh2 = Promise.withResolvers()
+  const secondRetry = Promise.withResolvers()
+  const listQueue = [
+    initialList.promise,
+    failRefresh1.promise,
+    hangingRetry.promise,
+    failRefresh2.promise,
+    secondRetry.promise,
+  ]
+  let listCallCount = 0
+
+  const manager = useCourseMembersManager(createManagerDeps({
+    listMembers: () => {
+      listCallCount += 1
+      return listQueue.shift()
+    },
+    grantMember: async (_courseId, userId, role) => ({
+      member: createMember(userId, role),
+      created: userId === 'alice',
+    }),
+  }))
+
+  const loading = manager.loadCourse('course-1')
+  initialList.resolve([teacher, student])
+  await loading
+
+  // 1. 更新 other 时保留 student 的 confirmingRevokeId；更新 student 时清空 confirmingRevokeId
+  manager.confirmingRevokeId.value = 'student'
+  const grantStudent = manager.submitGrant('student', 'ta')
+  await waitFor(() => listCallCount === 2, '应发起刷新 #1')
+  assert.equal(manager.confirmingRevokeId.value, null)
+
+  failRefresh1.reject(new Error('课程服务暂不可用 #1'))
+  await grantStudent
+  assert.equal(manager.refreshError.value, '课程服务暂不可用 #1')
+
+  // 2. 启动挂起的旧 retryRefresh，再执行一轮成功授予但刷新失败的操作
+  const hangingRetryPromise = manager.retryRefresh()
+  await waitFor(() => listCallCount === 3, '应发起挂起的重试刷新')
+  assert.equal(manager.refreshing.value, true)
+
+  manager.confirmingRevokeId.value = 'student'
+  const grantAlice = manager.submitGrant('alice', 'student')
+  await waitFor(() => listCallCount === 4, '应发起新一轮刷新 #2')
+  assert.equal(manager.confirmingRevokeId.value, 'student', '更新其他成员不应清空 student 的确认状态')
+  assert.equal(manager.refreshing.value, false, '新一轮刷新应释放旧挂起重试占用的 refreshing 状态')
+
+  failRefresh2.reject(new Error('课程服务暂不可用 #2'))
+  await grantAlice
+  assert.equal(manager.refreshError.value, '课程服务暂不可用 #2')
+  assert.equal(manager.refreshing.value, false)
+
+  // 3. 此时即使旧 retryRefresh 仍未返回，也应能立即点击新一轮 retryRefresh
+  const secondRetryPromise = manager.retryRefresh()
+  await waitFor(() => listCallCount === 5, '应能再次发起重试刷新')
+  assert.equal(manager.refreshing.value, true)
+  secondRetry.resolve([teacher, createMember('student', 'ta'), alice])
+  assert.equal(await secondRetryPromise, true)
+  assert.equal(manager.refreshError.value, '')
+  assert.equal(manager.refreshing.value, false)
+
+  // 4. 旧挂起 retryRefresh 最终返回时不能污染最新状态
+  hangingRetry.resolve([teacher])
+  assert.equal(await hangingRetryPromise, false)
+  assert.deepEqual(manager.members.value.map((m) => m.userId), ['teacher', 'student', 'alice'])
+  assert.equal(manager.refreshError.value, '')
+  assert.equal(manager.refreshing.value, false)
+})

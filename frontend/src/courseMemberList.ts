@@ -8,6 +8,40 @@ import type {
   UserIdentity,
 } from './api'
 
+const ROLE_ORDER: Record<CourseRole, number> = {
+  teacher: 0,
+  ta: 1,
+  student: 2,
+}
+
+function compareStrings(left: string, right: string): number {
+  if (left < right) return -1
+  if (left > right) return 1
+  return 0
+}
+
+function compareTimestamps(left: string, right: string): number {
+  const leftMs = Date.parse(left)
+  const rightMs = Date.parse(right)
+  if (Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs !== rightMs) {
+    return leftMs - rightMs
+  }
+  return compareStrings(left, right)
+}
+
+function compareMembers(left: CourseMember, right: CourseMember): number {
+  const roleDiff = ROLE_ORDER[left.role] - ROLE_ORDER[right.role]
+  if (roleDiff !== 0) return roleDiff
+
+  const createdDiff = compareTimestamps(left.createdAt, right.createdAt)
+  if (createdDiff !== 0) return createdDiff
+
+  const usernameDiff = compareStrings(left.username, right.username)
+  if (usernameDiff !== 0) return usernameDiff
+
+  return compareStrings(left.userId, right.userId)
+}
+
 export function useCourseMemberList(
   fetchMembers: (courseId: string) => Promise<CourseMember[]>,
   formatError: (failure: unknown) => string,
@@ -61,6 +95,25 @@ export function useCourseMemberList(
     }
   }
 
+  function upsertMember(member: CourseMember): void {
+    // Invalidate any in-flight list response so a stale refresh cannot put an
+    // outdated role back or drop the member we just granted.
+    listRequestVersion += 1
+    const existingIndex = members.value.findIndex((item) => item.userId === member.userId)
+    if (existingIndex !== -1) {
+      const next = [...members.value]
+      next[existingIndex] = member
+      members.value = next
+      return
+    }
+
+    const insertIndex = members.value.findIndex((item) => compareMembers(member, item) < 0)
+    const next = [...members.value]
+    if (insertIndex === -1) next.push(member)
+    else next.splice(insertIndex, 0, member)
+    members.value = next
+  }
+
   function removeMember(userId: string): void {
     // Invalidate any in-flight list response so a stale refresh cannot put the
     // member we just removed back into the table.
@@ -85,6 +138,7 @@ export function useCourseMemberList(
     refreshError,
     loadMembers,
     refreshMembers,
+    upsertMember,
     removeMember,
     resetMembers,
   }
@@ -123,11 +177,11 @@ function releasePending(counts: PendingCounts, userId: string): void {
 /**
  * Owns the asynchronous state machine behind CourseMembersPanel.
  *
- * Two monotonic counters keep concurrent responses honest:
+ * Two layers of monotonic counters keep concurrent responses honest:
  * - `courseSessionVersion` invalidates work started for another course/reset.
- * - `operationVersion` / `latestFeedbackSeq` make sure a slow, older mutation
- *   can never overwrite feedback written by a newer mutation that already
- *   finished (for example a delayed grant 200 arriving after a revoke 204).
+ * - `mutationVersion` + per-user `userCompletedSeq` allow mutations on different
+ *   members (and `lookupAccount`) to proceed independently while preventing an
+ *   older stale response for the same user from overwriting a newer completion.
  */
 export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
   const list = useCourseMemberList(
@@ -142,6 +196,7 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     refreshError,
     loadMembers,
     refreshMembers,
+    upsertMember,
     removeMember,
     resetMembers,
   } = list
@@ -160,14 +215,32 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
   const confirmingRevokeId = ref<string | null>(null)
 
   let courseSessionVersion = 0
-  let operationVersion = 0
-  let latestFeedbackSeq = 0
+  let mutationVersion = 0
   let lookupRequestId = 0
   let grantRequestId = 0
   let rowRequestId = 0
+  let retryRequestId = 0
 
   const pendingUserIds: PendingCounts = new Map()
   const formPendingUserIds: PendingCounts = new Map()
+  const userCompletedSeq = new Map<string, number>()
+
+  function recordUserCompletion(userId: string, opSeq: number): void {
+    const current = userCompletedSeq.get(userId) ?? 0
+    if (opSeq > current) userCompletedSeq.set(userId, opSeq)
+  }
+
+  function hasNewerUserCompletion(userId: string, opSeq: number): boolean {
+    return opSeq < (userCompletedSeq.get(userId) ?? 0)
+  }
+
+  async function triggerRefresh(courseId: string): Promise<boolean> {
+    // Supersede any pending manual retry so a stalled retryRefresh cannot keep
+    // the retry button disabled after a newer mutation-driven refresh fails.
+    retryRequestId += 1
+    refreshing.value = false
+    return refreshMembers(courseId)
+  }
 
   function clearFeedback(): void {
     actionError.value = ''
@@ -190,6 +263,43 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     refreshError.value = ''
     pendingUserIds.clear()
     formPendingUserIds.clear()
+    userCompletedSeq.clear()
+  }
+
+  function beginSession(courseId: string): void {
+    courseSessionVersion += 1
+    mutationVersion += 1
+    lookupRequestId += 1
+    grantRequestId += 1
+    rowRequestId += 1
+    retryRequestId += 1
+    activeCourseId.value = courseId
+    refreshing.value = false
+    clearTransientState()
+  }
+
+  async function handleRowMutationFailure(
+    courseId: string,
+    userId: string,
+    opSeq: number,
+    context: 'grant' | 'revoke',
+    failure: unknown,
+  ): Promise<void> {
+    if (hasNewerUserCompletion(userId, opSeq)) return
+    const memberNotFound = deps.isMemberNotFound(failure)
+    if (memberNotFound) {
+      recordUserCompletion(userId, opSeq)
+      if (confirmingRevokeId.value === userId) confirmingRevokeId.value = null
+      removeMember(userId)
+    }
+    actionError.value = deps.formatError(failure, context)
+    if (
+      memberNotFound
+      || deps.isMemberStaleError(failure)
+      || (context === 'grant' && deps.isUserNotFound(failure))
+    ) {
+      await triggerRefresh(courseId)
+    }
   }
 
   async function loadCourse(courseId: string = activeCourseId.value): Promise<void> {
@@ -199,33 +309,17 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
       return
     }
 
-    courseSessionVersion += 1
-    operationVersion += 1
-    latestFeedbackSeq = operationVersion
-    lookupRequestId += 1
-    grantRequestId += 1
-    rowRequestId += 1
-    activeCourseId.value = trimmed
-    refreshing.value = false
-    clearTransientState()
-
+    beginSession(trimmed)
     await loadMembers(trimmed)
   }
 
   function reset(): void {
-    courseSessionVersion += 1
-    operationVersion += 1
-    latestFeedbackSeq = operationVersion
-    lookupRequestId += 1
-    grantRequestId += 1
-    rowRequestId += 1
-    activeCourseId.value = ''
-    refreshing.value = false
     resetMembers()
-    clearTransientState()
+    beginSession('')
   }
 
   async function lookupAccount(username: string = accountName.value): Promise<void> {
+    if (lookupLoading.value || grantLoading.value) return
     const trimmed = username.trim()
     if (!trimmed) {
       lookupError.value = '请输入要查询的账号名。'
@@ -238,26 +332,18 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     }
 
     const session = courseSessionVersion
-    const opSeq = ++operationVersion
     const requestId = ++lookupRequestId
     lookupLoading.value = true
     clearLookup()
-    actionError.value = ''
-    refreshError.value = ''
     notice.value = ''
 
     try {
       const result = await deps.lookupAccount(courseId, trimmed)
-      if (session !== courseSessionVersion) return
-      if (opSeq < latestFeedbackSeq) return
-      latestFeedbackSeq = opSeq
-      actionError.value = ''
+      if (session !== courseSessionVersion || requestId !== lookupRequestId) return
       lookupResult.value = result
       notice.value = `已找到账号 ${result.username}`
     } catch (failure) {
-      if (session !== courseSessionVersion) return
-      if (opSeq < latestFeedbackSeq) return
-      latestFeedbackSeq = opSeq
+      if (session !== courseSessionVersion || requestId !== lookupRequestId) return
       lookupError.value = deps.formatError(failure, 'lookup')
     } finally {
       if (session === courseSessionVersion && requestId === lookupRequestId) {
@@ -270,6 +356,7 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     username: string = accountName.value,
     role: GrantableCourseRole = selectedRole.value,
   ): Promise<void> {
+    if (grantLoading.value || lookupLoading.value) return
     const trimmed = username.trim()
     if (!trimmed) {
       lookupError.value = '请输入目标账号名。'
@@ -282,12 +369,11 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     }
 
     const session = courseSessionVersion
-    const opSeq = ++operationVersion
+    const opSeq = ++mutationVersion
     const requestId = ++grantRequestId
     grantLoading.value = true
     lookupError.value = ''
     actionError.value = ''
-    refreshError.value = ''
     notice.value = ''
     let targetId: string | null = null
 
@@ -295,7 +381,6 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
       const cached = lookupResult.value?.username === trimmed ? lookupResult.value : null
       const found = cached ?? (await deps.lookupAccount(courseId, trimmed))
       if (session !== courseSessionVersion) return
-      if (opSeq < latestFeedbackSeq) return
 
       if (pendingUserIds.has(found.id)) {
         actionError.value = '该成员正在处理中，请稍后重试。'
@@ -309,21 +394,25 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
 
       const mutation = await deps.grantMember(courseId, found.id, role)
       if (session !== courseSessionVersion) return
-      if (opSeq < latestFeedbackSeq) return
-      latestFeedbackSeq = opSeq
+      if (hasNewerUserCompletion(mutation.member.userId, opSeq) && !mutation.created) return
 
+      recordUserCompletion(mutation.member.userId, opSeq)
+      if (confirmingRevokeId.value === mutation.member.userId) {
+        confirmingRevokeId.value = null
+      }
+      upsertMember(mutation.member)
       actionError.value = ''
       notice.value = mutation.created
         ? `已为 ${mutation.member.username} 授予${deps.roleLabel(role)}权限`
         : `已将 ${mutation.member.username} 调整为${deps.roleLabel(role)}权限`
       accountName.value = ''
       lookupResult.value = null
-      await refreshMembers(courseId)
+      await triggerRefresh(courseId)
     } catch (failure) {
       if (session !== courseSessionVersion) return
-      if (opSeq < latestFeedbackSeq) return
-      latestFeedbackSeq = opSeq
+      if (targetId !== null && hasNewerUserCompletion(targetId, opSeq)) return
       if (deps.isUserNotFound(failure)) {
+        lookupResult.value = null
         lookupError.value = deps.formatError(failure, 'lookup')
       } else {
         actionError.value = deps.formatError(failure, 'grant')
@@ -349,29 +438,27 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     if (formPendingUserIds.has(member.userId)) return
 
     const session = courseSessionVersion
-    const opSeq = ++operationVersion
+    const opSeq = ++mutationVersion
     const requestId = ++rowRequestId
     memberBusyId.value = member.userId
     markPending(pendingUserIds, member.userId)
     actionError.value = ''
-    refreshError.value = ''
     notice.value = ''
-    lookupError.value = ''
     confirmingRevokeId.value = null
 
     try {
-      await deps.grantMember(courseId, member.userId, role)
+      const mutation = await deps.grantMember(courseId, member.userId, role)
       if (session !== courseSessionVersion) return
-      if (opSeq < latestFeedbackSeq) return
-      latestFeedbackSeq = opSeq
+      if (hasNewerUserCompletion(mutation.member.userId, opSeq) && !mutation.created) return
+
+      recordUserCompletion(mutation.member.userId, opSeq)
+      upsertMember(mutation.member)
       actionError.value = ''
-      notice.value = `已将 ${member.username} 调整为${deps.roleLabel(role)}权限`
-      await refreshMembers(courseId)
+      notice.value = `已将 ${mutation.member.username} 调整为${deps.roleLabel(role)}权限`
+      await triggerRefresh(courseId)
     } catch (failure) {
       if (session !== courseSessionVersion) return
-      if (opSeq < latestFeedbackSeq) return
-      latestFeedbackSeq = opSeq
-      actionError.value = deps.formatError(failure, 'grant')
+      await handleRowMutationFailure(courseId, member.userId, opSeq, 'grant', failure)
     } finally {
       if (session === courseSessionVersion) releasePending(pendingUserIds, member.userId)
       if (session === courseSessionVersion && requestId === rowRequestId) {
@@ -388,39 +475,28 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     if (memberBusyId.value) return
 
     const session = courseSessionVersion
-    const opSeq = ++operationVersion
+    const opSeq = ++mutationVersion
     const requestId = ++rowRequestId
     memberBusyId.value = member.userId
     markPending(pendingUserIds, member.userId)
     actionError.value = ''
-    refreshError.value = ''
     notice.value = ''
-    lookupError.value = ''
 
     try {
       await deps.revokeMember(courseId, member.userId)
       if (session !== courseSessionVersion) return
+      if (hasNewerUserCompletion(member.userId, opSeq)) return
+      recordUserCompletion(member.userId, opSeq)
       if (confirmingRevokeId.value === member.userId) confirmingRevokeId.value = null
       // Remove locally before refreshing so a failed refresh (for example 503)
       // or an interleaved query cannot leave the revoked row visible and re-grantable.
       removeMember(member.userId)
-      if (opSeq < latestFeedbackSeq) return
-      latestFeedbackSeq = opSeq
       actionError.value = ''
       notice.value = `已撤销 ${member.username} 的课程权限`
-      await refreshMembers(courseId)
+      await triggerRefresh(courseId)
     } catch (failure) {
       if (session !== courseSessionVersion) return
-      if (deps.isMemberNotFound(failure)) {
-        if (confirmingRevokeId.value === member.userId) confirmingRevokeId.value = null
-        removeMember(member.userId)
-      }
-      if (opSeq < latestFeedbackSeq) return
-      latestFeedbackSeq = opSeq
-      actionError.value = deps.formatError(failure, 'revoke')
-      if (deps.isMemberNotFound(failure) || deps.isMemberStaleError(failure)) {
-        await refreshMembers(courseId)
-      }
+      await handleRowMutationFailure(courseId, member.userId, opSeq, 'revoke', failure)
     } finally {
       if (session === courseSessionVersion) releasePending(pendingUserIds, member.userId)
       if (session === courseSessionVersion && requestId === rowRequestId) {
@@ -434,11 +510,14 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     if (!courseId || refreshing.value) return false
 
     const session = courseSessionVersion
+    const requestId = ++retryRequestId
     refreshing.value = true
     try {
       return await refreshMembers(courseId)
     } finally {
-      if (session === courseSessionVersion) refreshing.value = false
+      if (session === courseSessionVersion && requestId === retryRequestId) {
+        refreshing.value = false
+      }
     }
   }
 
