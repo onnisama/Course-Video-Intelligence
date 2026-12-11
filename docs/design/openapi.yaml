@@ -391,6 +391,7 @@ components:
               type: string
               enum:
                 - AUTH_REQUIRED
+                - AUTH_UNAVAILABLE
                 - ORIGIN_FORBIDDEN
                 - FORBIDDEN
                 - COURSE_NOT_FOUND
@@ -416,11 +417,17 @@ components:
             detail:
               code: AUTH_UNAVAILABLE
     CourseUnavailable:
-      description: 课程服务暂不可用
+      description: 会话依赖无法初始化数据库引擎时返回 AUTH_UNAVAILABLE，课程接口的其他数据库故障返回 COURSE_UNAVAILABLE。
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/CourseError'
-          example:
-            detail:
-              code: COURSE_UNAVAILABLE
+          examples:
+            authUnavailable:
+              value:
+                detail:
+                  code: AUTH_UNAVAILABLE
+            courseUnavailable:
+              value:
+                detail:
+                  code: COURSE_UNAVAILABLE

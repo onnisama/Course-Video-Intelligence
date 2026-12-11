@@ -131,7 +131,7 @@ def _grantable_role(role: CourseRole | str) -> CourseRole:
     return role
 
 
-def _create_course(connection: sa.Connection, teacher_id: UUID, title: str) -> UUID:
+def _create_course(connection: sa.Connection, teacher_id: UUID, title: str) -> CourseRecord:
     """在调用方的事务中创建课程并写入创建者的教师关系。"""
     normalized = normalize_course_title(title)
     can_create = connection.execute(
@@ -155,10 +155,15 @@ def _create_course(connection: sa.Connection, teacher_id: UUID, title: str) -> U
             granted_by=teacher_id, created_at=now, updated_at=now,
         )
     )
-    return course_id
+    return CourseRecord(id=course_id, title=normalized, created_at=now, updated_at=now)
 
 
 def create_course(engine: Engine, teacher_id: UUID, title: str) -> UUID:
+    """创建课程并返回 ID，供只需要课程标识的调用方使用。"""
+    return create_course_record(engine, teacher_id, title).id
+
+
+def create_course_record(engine: Engine, teacher_id: UUID, title: str) -> CourseRecord:
     """为有创建权限的账号创建课程，并在同一事务写入创建者的教师成员关系。
 
     创建权限来自 users.can_create_course，由组内确认后授予；没有该权限时抛

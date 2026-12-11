@@ -99,7 +99,7 @@ def create_course_router(cookie_name: str) -> APIRouter:
     CurrentUser = Annotated[auth.UserIdentity, Depends(require_current_user)]
     router = APIRouter(
         prefix="/api/courses", tags=["courses"], route_class=CourseRequestRoute,
-        responses={503: {"model": CourseErrorResponse, "description": "课程服务暂不可用"}},
+        responses={503: {"model": CourseErrorResponse, "description": "认证或课程服务暂不可用"}},
     )
 
     @router.get(
@@ -133,8 +133,7 @@ def create_course_router(cookie_name: str) -> APIRouter:
     def create_course(data: CourseTitleRequest, identity: CurrentUser) -> CourseResponse:
         engine = _course_engine()
         try:
-            course_id = courses.create_course(engine, identity.id, data.title)
-            record = courses.get_course(engine, course_id)
+            record = courses.create_course_record(engine, identity.id, data.title)
         except CourseError as error:
             raise _course_error(error) from None
         return _response(record)

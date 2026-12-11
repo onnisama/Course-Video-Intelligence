@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app import auth, auth_routes, course_routes, courses, models
 from app.courses import CourseRole
+from app.engine import EngineUnavailable
 from app.main import create_app
 from tests.support import add_course, add_user
 
@@ -42,10 +43,14 @@ def sign_in(client, engine, identity):
     client.cookies.set(COOKIE, issue_session(engine, identity.id))
 
 
-def test_create_course_returns_record_and_teacher_membership(client, engine):
+def test_create_course_returns_record_and_teacher_membership_without_readback(client, engine, monkeypatch):
     teacher = add_user(engine, "teacher-a", can_create_course=True)
     sign_in(client, engine, teacher)
 
+    def fail_readback(*_args):
+        raise sa.exc.SQLAlchemyError("额外读取失败")
+
+    monkeypatch.setattr(courses, "get_course", fail_readback)
     response = client.post("/api/courses", headers={"Origin": ORIGIN}, json={"title": "  数据结构  "})
 
     assert response.status_code == 201
@@ -58,6 +63,39 @@ def test_create_course_returns_record_and_teacher_membership(client, engine):
             sa.select(models.course_members.c.role).where(models.course_members.c.course_id == UUID(body["id"]))
         ).scalar_one()
     assert role == CourseRole.TEACHER.value
+
+
+def test_create_course_rolls_back_when_teacher_membership_insert_fails(client, engine):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    sign_in(client, engine, teacher)
+
+    @sa.event.listens_for(engine, "before_execute")
+    def fail_membership_insert(_conn, statement, _multiparams, _params, _options):
+        if isinstance(statement, sa.sql.Insert) and statement.table is models.course_members:
+            raise sa.exc.SQLAlchemyError("教师成员写入失败")
+
+    response = client.post("/api/courses", headers={"Origin": ORIGIN}, json={"title": "应回滚的课程"})
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": "COURSE_UNAVAILABLE"}}
+    with engine.connect() as connection:
+        assert connection.execute(sa.select(models.courses)).all() == []
+        assert connection.execute(sa.select(models.course_members)).all() == []
+
+
+def test_course_route_reports_auth_engine_unavailable(monkeypatch):
+    def unavailable_engine():
+        raise EngineUnavailable("测试认证引擎不可用")
+
+    auth_routes._auth_engine.cache_clear()
+    monkeypatch.setattr(auth_routes, "get_engine", unavailable_engine)
+    with TestClient(create_app(), base_url=ORIGIN) as client:
+        client.cookies.set(COOKIE, "test-session-token")
+        response = client.get("/api/courses")
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": "AUTH_UNAVAILABLE"}}
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_create_course_requires_granted_permission(client, engine):
