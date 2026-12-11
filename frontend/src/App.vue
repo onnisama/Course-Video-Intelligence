@@ -14,7 +14,9 @@ import {
   type CourseRole,
   type UserIdentity,
 } from './api'
+import CourseMembersPanel from './components/CourseMembersPanel.vue'
 import { useCourseList } from './courseList'
+import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
 
 const ROLE_LABELS: Record<CourseRole, string> = { teacher: '教师', ta: '助教', student: '学生' }
 
@@ -42,6 +44,7 @@ function roleLabel(role: CourseRole): string {
 
 function resetCourseSession(): void {
   courseSessionId++
+  resetDefaultCourseMemberPendingStore()
   resetCourses()
   newTitle.value = ''
   creating.value = false
@@ -226,6 +229,8 @@ onMounted(() => {
           </button>
           <button class="link" type="button" :disabled="!!savingId" @click="cancelEdit">返回课程列表</button>
         </form>
+        <CourseMembersPanel v-if="managedCourse.role === 'teacher'"
+                            :key="managedCourse.id" :course-id="managedCourse.id" />
       </section>
       <template v-else>
         <p v-if="coursesLoading" role="status">正在加载课程…</p>
