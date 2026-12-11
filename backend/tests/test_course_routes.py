@@ -12,7 +12,7 @@ from app import auth, auth_routes, course_routes, courses, models
 from app.courses import CourseRole
 from app.engine import EngineUnavailable
 from app.main import create_app
-from tests.support import add_course, add_user
+from tests.support import add_course, add_member, add_user
 
 ORIGIN = "http://127.0.0.1:5173"
 COOKIE = auth_routes.get_auth_cookie_name()
@@ -172,6 +172,33 @@ def test_list_courses_returns_empty_list_without_memberships(client, engine):
 
     assert response.status_code == 200
     assert response.json() == {"items": []}
+
+
+@pytest.mark.parametrize("role", [CourseRole.STUDENT, CourseRole.TA], ids=["student", "ta"])
+def test_list_courses_reflects_membership_revocation_without_relogin(client, engine, role):
+    teacher = add_user(engine, "teacher-revoke", can_create_course=True)
+    revoked_course = add_course(engine, teacher)
+    retained_course = add_course(engine, teacher)
+    member = add_member(engine, revoked_course, role, teacher)
+    courses.grant_course_role(engine, retained_course, member.id, role, teacher.id)
+    sign_in(client, engine, member)
+
+    before = client.get("/api/courses")
+    assert before.status_code == 200
+    before_items = {item["id"]: item for item in before.json()["items"]}
+    assert {course_id: item["role"] for course_id, item in before_items.items()} == {
+        str(revoked_course): role.value,
+        str(retained_course): role.value,
+    }
+
+    courses.revoke_course_role(engine, revoked_course, member.id)
+
+    after = client.get("/api/courses")
+    assert after.status_code == 200
+    assert after.json() == {"items": [before_items[str(retained_course)]]}
+    identity = client.get("/api/auth/me")
+    assert identity.status_code == 200
+    assert identity.json() == member.model_dump(mode="json")
 
 
 def test_list_courses_requires_session(client):
