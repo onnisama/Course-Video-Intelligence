@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 
 import {
   ApiError,
@@ -14,6 +14,7 @@ import {
   type CourseRole,
   type UserIdentity,
 } from './api'
+import { useCourseList } from './courseList'
 
 const ROLE_LABELS: Record<CourseRole, string> = { teacher: '教师', ta: '助教', student: '学生' }
 
@@ -26,33 +27,26 @@ const submitting = ref(false)
 const error = ref('')
 const health = ref<'checking' | 'ok' | 'error'>('checking')
 
-const courses = ref<CourseListItem[]>([])
-const coursesLoading = ref(false)
-const coursesError = ref('')
+const { courses, coursesLoading, coursesError, loadCourses, resetCourses } = useCourseList(listCourses)
+let courseSessionId = 0
 const newTitle = ref('')
 const creating = ref(false)
 const editingId = ref<string | null>(null)
 const editingTitle = ref('')
 const savingId = ref<string | null>(null)
+const managedCourse = computed(() => courses.value.find(course => course.id === editingId.value))
 
 function roleLabel(role: CourseRole): string {
   return ROLE_LABELS[role]
 }
 
-async function loadCourses(): Promise<void> {
-  if (!user.value) {
-    courses.value = []
-    return
-  }
-  coursesLoading.value = true
-  coursesError.value = ''
-  try {
-    courses.value = await listCourses()
-  } catch {
-    coursesError.value = '暂时无法加载课程列表，请稍后重试。'
-  } finally {
-    coursesLoading.value = false
-  }
+function resetCourseSession(): void {
+  courseSessionId++
+  resetCourses()
+  newTitle.value = ''
+  creating.value = false
+  savingId.value = null
+  cancelEdit()
 }
 
 async function restoreSession(): Promise<void> {
@@ -82,7 +76,7 @@ async function submitLogin(): Promise<void> {
   error.value = ''
   try {
     user.value = await login(username.value.trim(), password.value)
-    await loadCourses()
+    void loadCourses()
   } catch (failure) {
     error.value = failure instanceof ApiError && failure.status === 401
       ? '账号或密码有误，或账号当前不可用。'
@@ -100,8 +94,7 @@ async function submitLogout(): Promise<void> {
   try {
     await logout()
     user.value = null
-    courses.value = []
-    cancelEdit()
+    resetCourseSession()
     await nextTick()
     usernameInput.value?.focus()
   } catch {
@@ -113,21 +106,24 @@ async function submitLogout(): Promise<void> {
 
 async function submitCreate(): Promise<void> {
   const title = newTitle.value.trim()
-  if (creating.value || !title) return
+  if (!user.value || creating.value || !title) return
+  const session = courseSessionId
   creating.value = true
   coursesError.value = ''
   try {
     await createCourse(title)
+    if (session !== courseSessionId) return
     newTitle.value = ''
     await loadCourses()
   } catch (failure) {
+    if (session !== courseSessionId) return
     coursesError.value = failure instanceof ApiError && failure.status === 403
       ? '当前账号没有创建课程的权限。'
       : failure instanceof ApiError && failure.status === 422
         ? '课程名称不能为空，且不超过 200 个字符。'
         : '创建课程失败，请稍后重试。'
   } finally {
-    creating.value = false
+    if (session === courseSessionId) creating.value = false
   }
 }
 
@@ -143,21 +139,24 @@ function cancelEdit(): void {
 
 async function submitRename(course: CourseListItem): Promise<void> {
   const title = editingTitle.value.trim()
-  if (!title || savingId.value) return
+  if (!user.value || !title || savingId.value) return
+  const session = courseSessionId
   savingId.value = course.id
   coursesError.value = ''
   try {
     await renameCourse(course.id, title)
+    if (session !== courseSessionId) return
     cancelEdit()
     await loadCourses()
   } catch (failure) {
+    if (session !== courseSessionId) return
     coursesError.value = failure instanceof ApiError && failure.status === 403
       ? '没有修改该课程的权限。'
       : failure instanceof ApiError && failure.status === 422
         ? '课程名称不能为空，且不超过 200 个字符。'
         : '修改课程失败，请稍后重试。'
   } finally {
-    savingId.value = null
+    if (session === courseSessionId) savingId.value = null
   }
 }
 
@@ -217,37 +216,40 @@ onMounted(() => {
         <p class="hint">教师可以创建课程，并修改自己管理的课程名称。</p>
       </header>
 
-      <p v-if="coursesLoading" role="status">正在加载课程…</p>
-      <p v-else-if="courses.length === 0" class="empty">还没有课程。</p>
-      <ul v-else class="course-list">
-        <li v-for="course in courses" :key="course.id" class="course-item">
-          <form v-if="editingId === course.id" class="inline-form" @submit.prevent="submitRename(course)">
-            <label class="sr-only" :for="`rename-${course.id}`">课程名称</label>
-            <input :id="`rename-${course.id}`" v-model="editingTitle" maxlength="200" required
-                   :disabled="savingId === course.id">
-            <button class="primary compact" type="submit" :disabled="savingId === course.id || !editingTitle.trim()">
-              {{ savingId === course.id ? '保存中…' : '保存' }}
-            </button>
-            <button class="link" type="button" @click="cancelEdit">取消</button>
-          </form>
-          <template v-else>
+      <section v-if="managedCourse" class="course-settings" aria-labelledby="course-settings-title">
+        <h3 id="course-settings-title">管理课程 · {{ managedCourse.title }}</h3>
+        <form class="inline-form" @submit.prevent="submitRename(managedCourse)">
+          <label for="course-name">课程名称</label>
+          <input id="course-name" v-model="editingTitle" maxlength="200" required :disabled="!!savingId">
+          <button class="primary compact" type="submit" :disabled="!!savingId || !editingTitle.trim()">
+            {{ savingId ? '保存中…' : '保存' }}
+          </button>
+          <button class="link" type="button" :disabled="!!savingId" @click="cancelEdit">返回课程列表</button>
+        </form>
+      </section>
+      <template v-else>
+        <p v-if="coursesLoading" role="status">正在加载课程…</p>
+        <p v-else-if="courses.length === 0 && !coursesError" class="empty">还没有课程。</p>
+        <ul v-else-if="courses.length" class="course-list">
+          <li v-for="course in courses" :key="course.id" class="course-item">
             <span class="course-title">{{ course.title }}</span>
             <span class="role" :data-role="course.role">{{ roleLabel(course.role) }}</span>
-            <button v-if="course.role === 'teacher'" class="link" type="button" @click="startEdit(course)">
-              重命名
+            <button v-if="course.role === 'teacher'" class="link" type="button"
+                    :aria-label="`管理课程 ${course.title}`" @click="startEdit(course)">
+              管理课程
             </button>
-          </template>
-        </li>
-      </ul>
+          </li>
+        </ul>
 
-      <form class="create-form" @submit.prevent="submitCreate">
-        <label for="new-course">新建课程</label>
-        <input id="new-course" v-model="newTitle" maxlength="200" placeholder="课程名称"
-               :disabled="creating">
-        <button class="primary compact" type="submit" :disabled="creating || !newTitle.trim()">
-          {{ creating ? '创建中…' : '创建课程' }}
-        </button>
-      </form>
+        <form class="create-form" @submit.prevent="submitCreate">
+          <label for="new-course">新建课程</label>
+          <input id="new-course" v-model="newTitle" maxlength="200" placeholder="课程名称"
+                 :disabled="creating">
+          <button class="primary compact" type="submit" :disabled="creating || !newTitle.trim()">
+            {{ creating ? '创建中…' : '创建课程' }}
+          </button>
+        </form>
+      </template>
 
       <p v-if="coursesError" class="error" role="alert">{{ coursesError }}</p>
     </section>
@@ -377,6 +379,8 @@ input {
 }
 .role[data-role='teacher'] { border-color: var(--accent); color: var(--accent); }
 
+.course-settings { margin-top: 1.75rem; padding: 1rem; border: 1px solid var(--rule); }
+.course-settings h3 { margin: 0 0 1rem; overflow-wrap: anywhere; }
 .inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; width: 100%; }
 .inline-form input { flex: 1 1 12rem; min-height: 2.5rem; }
 
@@ -391,18 +395,6 @@ input {
 }
 .create-form label { flex-basis: 100%; }
 .create-form input { flex: 1 1 16rem; }
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
-}
 
 .footer {
   display: flex;
