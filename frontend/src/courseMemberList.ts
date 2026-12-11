@@ -222,8 +222,31 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
   let retryRequestId = 0
 
   const pendingUserIds: PendingCounts = new Map()
-  const formPendingUserIds: PendingCounts = new Map()
+  const pendingUsernames: PendingCounts = new Map()
+  const pendingVersion = ref(0)
   const userCompletedSeq = new Map<string, number>()
+
+  function markPendingTarget(userId: string | null, username: string | null): void {
+    if (userId) markPending(pendingUserIds, userId)
+    if (username) markPending(pendingUsernames, username)
+    pendingVersion.value += 1
+  }
+
+  function releasePendingTarget(userId: string | null, username: string | null): void {
+    if (userId) releasePending(pendingUserIds, userId)
+    if (username) releasePending(pendingUsernames, username)
+    pendingVersion.value += 1
+  }
+
+  function isTargetPending(userId: string | null, username: string | null): boolean {
+    void pendingVersion.value
+    return (userId !== null && pendingUserIds.has(userId))
+      || (username !== null && pendingUsernames.has(username))
+  }
+
+  function isMemberPending(member: Pick<CourseMember, 'userId' | 'username'>): boolean {
+    return isTargetPending(member.userId, member.username)
+  }
 
   function recordUserCompletion(userId: string, opSeq: number): void {
     const current = userCompletedSeq.get(userId) ?? 0
@@ -262,7 +285,8 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     confirmingRevokeId.value = null
     refreshError.value = ''
     pendingUserIds.clear()
-    formPendingUserIds.clear()
+    pendingUsernames.clear()
+    pendingVersion.value += 1
     userCompletedSeq.clear()
   }
 
@@ -368,6 +392,14 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
       return
     }
 
+    const knownMember = members.value.find((item) => item.username === trimmed)
+    const cachedLookup = lookupResult.value?.username === trimmed ? lookupResult.value : null
+    const knownUserId = knownMember?.userId ?? cachedLookup?.id ?? null
+    if (isTargetPending(knownUserId, trimmed)) {
+      actionError.value = '该成员正在处理中，请稍后重试。'
+      return
+    }
+
     const session = courseSessionVersion
     const opSeq = ++mutationVersion
     const requestId = ++grantRequestId
@@ -375,26 +407,35 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     lookupError.value = ''
     actionError.value = ''
     notice.value = ''
-    let targetId: string | null = null
+    if (knownUserId && confirmingRevokeId.value === knownUserId) {
+      confirmingRevokeId.value = null
+    }
+    let lockedUserId: string | null = knownUserId
+    const lockedUsername = trimmed
+    markPendingTarget(lockedUserId, lockedUsername)
 
     try {
-      const cached = lookupResult.value?.username === trimmed ? lookupResult.value : null
-      const found = cached ?? (await deps.lookupAccount(courseId, trimmed))
+      const found = cachedLookup ?? (await deps.lookupAccount(courseId, trimmed))
       if (session !== courseSessionVersion) return
 
-      if (pendingUserIds.has(found.id)) {
-        actionError.value = '该成员正在处理中，请稍后重试。'
-        return
+      if (lockedUserId !== found.id) {
+        if (pendingUserIds.has(found.id)) {
+          actionError.value = '该成员正在处理中，请稍后重试。'
+          return
+        }
+        if (lockedUserId !== null) releasePendingTarget(lockedUserId, null)
+        lockedUserId = found.id
+        markPendingTarget(lockedUserId, null)
       }
 
+      if (confirmingRevokeId.value === found.id) {
+        confirmingRevokeId.value = null
+      }
       lookupResult.value = found
-      targetId = found.id
-      markPending(pendingUserIds, found.id)
-      markPending(formPendingUserIds, found.id)
 
       const mutation = await deps.grantMember(courseId, found.id, role)
       if (session !== courseSessionVersion) return
-      if (hasNewerUserCompletion(mutation.member.userId, opSeq) && !mutation.created) return
+      if (hasNewerUserCompletion(mutation.member.userId, opSeq)) return
 
       recordUserCompletion(mutation.member.userId, opSeq)
       if (confirmingRevokeId.value === mutation.member.userId) {
@@ -410,7 +451,7 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
       await triggerRefresh(courseId)
     } catch (failure) {
       if (session !== courseSessionVersion) return
-      if (targetId !== null && hasNewerUserCompletion(targetId, opSeq)) return
+      if (lockedUserId !== null && hasNewerUserCompletion(lockedUserId, opSeq)) return
       if (deps.isUserNotFound(failure)) {
         lookupResult.value = null
         lookupError.value = deps.formatError(failure, 'lookup')
@@ -418,9 +459,8 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
         actionError.value = deps.formatError(failure, 'grant')
       }
     } finally {
-      if (targetId !== null && session === courseSessionVersion) {
-        releasePending(pendingUserIds, targetId)
-        releasePending(formPendingUserIds, targetId)
+      if (session === courseSessionVersion) {
+        releasePendingTarget(lockedUserId, lockedUsername)
       }
       if (session === courseSessionVersion && requestId === grantRequestId) {
         grantLoading.value = false
@@ -434,14 +474,17 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     if (!members.value.some((item) => item.userId === member.userId)) return
     if (memberBusyId.value) return
     if (member.role === role) return
-    // A form grant already owns this user; do not start a competing row write.
-    if (formPendingUserIds.has(member.userId)) return
+    // Prevent concurrent writes on the same member across form and row controls.
+    if (isMemberPending(member)) {
+      actionError.value = '该成员正在处理中，请稍后重试。'
+      return
+    }
 
     const session = courseSessionVersion
     const opSeq = ++mutationVersion
     const requestId = ++rowRequestId
     memberBusyId.value = member.userId
-    markPending(pendingUserIds, member.userId)
+    markPendingTarget(member.userId, member.username)
     actionError.value = ''
     notice.value = ''
     confirmingRevokeId.value = null
@@ -449,7 +492,7 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     try {
       const mutation = await deps.grantMember(courseId, member.userId, role)
       if (session !== courseSessionVersion) return
-      if (hasNewerUserCompletion(mutation.member.userId, opSeq) && !mutation.created) return
+      if (hasNewerUserCompletion(mutation.member.userId, opSeq)) return
 
       recordUserCompletion(mutation.member.userId, opSeq)
       upsertMember(mutation.member)
@@ -460,7 +503,7 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
       if (session !== courseSessionVersion) return
       await handleRowMutationFailure(courseId, member.userId, opSeq, 'grant', failure)
     } finally {
-      if (session === courseSessionVersion) releasePending(pendingUserIds, member.userId)
+      if (session === courseSessionVersion) releasePendingTarget(member.userId, member.username)
       if (session === courseSessionVersion && requestId === rowRequestId) {
         memberBusyId.value = null
       }
@@ -473,12 +516,18 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     // Never act on a stale row object that has already been removed locally.
     if (!members.value.some((item) => item.userId === member.userId)) return
     if (memberBusyId.value) return
+    // Keep role updates and revocations mutually exclusive per member so an
+    // earlier delayed POST cannot reach the server after DELETE and re-grant.
+    if (isMemberPending(member)) {
+      actionError.value = '该成员正在处理中，请稍后重试。'
+      return
+    }
 
     const session = courseSessionVersion
     const opSeq = ++mutationVersion
     const requestId = ++rowRequestId
     memberBusyId.value = member.userId
-    markPending(pendingUserIds, member.userId)
+    markPendingTarget(member.userId, member.username)
     actionError.value = ''
     notice.value = ''
 
@@ -498,7 +547,7 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
       if (session !== courseSessionVersion) return
       await handleRowMutationFailure(courseId, member.userId, opSeq, 'revoke', failure)
     } finally {
-      if (session === courseSessionVersion) releasePending(pendingUserIds, member.userId)
+      if (session === courseSessionVersion) releasePendingTarget(member.userId, member.username)
       if (session === courseSessionVersion && requestId === rowRequestId) {
         memberBusyId.value = null
       }
@@ -547,5 +596,6 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     revokeMember,
     retryRefresh,
     clearLookup,
+    isMemberPending,
   }
 }

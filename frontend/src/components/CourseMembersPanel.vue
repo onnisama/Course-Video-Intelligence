@@ -75,6 +75,7 @@ const {
   revokeMember,
   retryRefresh,
   clearLookup,
+  isMemberPending,
 } = useCourseMembersManager({
   listMembers: listCourseMembers,
   lookupAccount: lookupCourseMemberAccount,
@@ -206,7 +207,7 @@ onBeforeUnmount(() => {
                       <button
                         class="button-quiet danger"
                         type="button"
-                        :disabled="memberBusyId !== null"
+                        :disabled="memberBusyId !== null || isMemberPending(member)"
                         @click="revokeMember(member)"
                       >
                         {{ memberBusyId === member.userId ? '正在撤销…' : '确认撤销' }}
@@ -214,7 +215,7 @@ onBeforeUnmount(() => {
                       <button
                         class="button-quiet"
                         type="button"
-                        :disabled="memberBusyId !== null"
+                        :disabled="memberBusyId !== null || isMemberPending(member)"
                         @click="confirmingRevokeId = null"
                       >
                         取消
@@ -224,15 +225,15 @@ onBeforeUnmount(() => {
                       <button
                         class="button-quiet"
                         type="button"
-                        :disabled="memberBusyId !== null"
+                        :disabled="memberBusyId !== null || isMemberPending(member)"
                         @click="changeRole(member, alternateRole(member.role))"
                       >
-                        {{ memberBusyId === member.userId ? '处理中…' : alternateRoleLabel(member.role) }}
+                        {{ memberBusyId === member.userId || isMemberPending(member) ? '处理中…' : alternateRoleLabel(member.role) }}
                       </button>
                       <button
                         class="button-quiet danger"
                         type="button"
-                        :disabled="memberBusyId !== null"
+                        :disabled="memberBusyId !== null || isMemberPending(member)"
                         @click="confirmingRevokeId = member.userId"
                       >
                         撤销权限

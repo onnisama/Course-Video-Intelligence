@@ -288,95 +288,130 @@ test('撤销 204 后刷新 503 时立即移除成员，并可重新刷新恢复�
   assert.equal(manager.refreshing.value, false)
 })
 
-test('延迟的改角色 200 不能覆盖撤销 204 写入的提示与列表', async () => {
+test('同一成员改角色延迟发送到服务端时阻止并发撤销，待改角色完成后再撤销并保持服务端与列表已移除', async () => {
   const teacher = createMember('teacher', 'teacher')
-  const student = createMember('student')
-  const initialList = Promise.withResolvers()
-  const revokeRefresh = Promise.withResolvers()
-  const listRequests = [initialList.promise, revokeRefresh.promise]
-  let listCallCount = 0
-  const grantDeferred = Promise.withResolvers()
-  const grantCalls = []
+  const student = createMember('student', 'student')
+  const serverMembers = new Map([
+    ['teacher', teacher],
+    ['student', student],
+  ])
+  const serverOrder = []
+  const grantSendGate = Promise.withResolvers()
+  let grantEntered = false
+  let revokeCalls = 0
 
   const manager = useCourseMembersManager(createManagerDeps({
-    listMembers: () => {
-      listCallCount += 1
-      return listRequests.shift()
+    listMembers: async () => [...serverMembers.values()],
+    grantMember: async (_courseId, userId, role) => {
+      grantEntered = true
+      await grantSendGate.promise
+      serverOrder.push(`POST:${userId}:${role}`)
+      const existed = serverMembers.has(userId)
+      const next = createMember(userId, role)
+      serverMembers.set(userId, next)
+      return { member: next, created: !existed }
     },
-    grantMember: (...args) => {
-      grantCalls.push(args)
-      return grantDeferred.promise
+    revokeMember: async (_courseId, userId) => {
+      revokeCalls += 1
+      serverOrder.push(`DELETE:${userId}`)
+      serverMembers.delete(userId)
     },
   }))
 
-  const loading = manager.loadCourse('course-1')
-  initialList.resolve([teacher, student])
-  await loading
+  await manager.loadCourse('course-1')
+  assert.deepEqual(manager.members.value, [teacher, student])
 
+  // 即使该行已展开确认撤销，表单对同一成员发起改角色时也应立即锁定该成员并收起确认态。
+  manager.confirmingRevokeId.value = 'student'
   const granting = manager.submitGrant('student', 'ta')
-  await waitFor(() => grantCalls.length === 1, '表单应发出授权请求')
+  await waitFor(() => grantEntered, '表单应发起延迟到达服务端的改角色请求')
   assert.equal(manager.grantLoading.value, true)
+  assert.equal(manager.isMemberPending(student), true)
+  assert.equal(manager.confirmingRevokeId.value, null)
 
-  const revoking = manager.revokeMember(student)
-  await waitFor(() => listCallCount === 2, '撤销成功后应发起列表刷新')
-  revokeRefresh.resolve([teacher])
-  await revoking
+  // 在改角色请求到达服务端并完成前，同一成员的行内撤销与改角色都必须被互斥阻止。
+  await manager.revokeMember(student)
+  await manager.changeRole(student, 'ta')
+  assert.equal(revokeCalls, 0, '改角色未完成前绝不能发出同一成员的 DELETE 请求')
+  assert.deepEqual(serverOrder, [])
+  assert.equal(manager.actionError.value, '该成员正在处理中，请稍后重试。')
+  assert.equal(serverMembers.get('student')?.role, 'student')
 
-  assert.deepEqual(manager.members.value, [teacher])
-  assert.equal(manager.notice.value, '已撤销 student 的课程权限')
-  assert.equal(manager.memberBusyId.value, null)
-
-  grantDeferred.resolve({ member: createMember('student', 'ta'), created: false })
+  // 放行延迟的 POST，服务端先完成改角色（200），前端更新并解除互斥锁。
+  grantSendGate.resolve()
   await granting
+  assert.equal(manager.grantLoading.value, false)
+  assert.equal(manager.isMemberPending(student), false)
+  assert.equal(manager.actionError.value, '')
+  assert.equal(manager.notice.value, '已将 student 调整为助教权限')
+  assert.equal(manager.members.value.find((m) => m.userId === 'student')?.role, 'ta')
+  assert.equal(serverMembers.get('student')?.role, 'ta')
 
+  // 改角色完成后再撤销，DELETE 严格晚于 POST 到达服务端，列表和服务端均保持已移除。
+  const promotedStudent = manager.members.value.find((m) => m.userId === 'student')
+  await manager.revokeMember(promotedStudent)
+  assert.equal(revokeCalls, 1)
+  assert.deepEqual(serverOrder, ['POST:student:ta', 'DELETE:student'])
+  assert.equal(serverMembers.has('student'), false, '服务端必须保持该成员已移除，不能被旧 POST 重新授权')
   assert.deepEqual(manager.members.value, [teacher])
   assert.equal(manager.notice.value, '已撤销 student 的课程权限')
   assert.equal(manager.actionError.value, '')
-  assert.equal(manager.grantLoading.value, false)
-  assert.equal(listCallCount, 2, '被丢弃的旧授权响应不能再发起列表刷新')
 })
 
-test('撤销后旧授权失败不能覆写已成功的撤销提示', async () => {
+test('表单在 lookup 阶段即锁定同一成员，表单授予失败释放锁后可正常撤销', async () => {
   const teacher = createMember('teacher', 'teacher')
-  const student = createMember('student')
-  const initialList = Promise.withResolvers()
-  const revokeRefresh = Promise.withResolvers()
-  const listRequests = [initialList.promise, revokeRefresh.promise]
-  let listCallCount = 0
-  const grantDeferred = Promise.withResolvers()
-  const grantCalls = []
+  const student = createMember('student', 'student')
+  const serverMembers = new Map([
+    ['teacher', teacher],
+    ['student', student],
+  ])
+  const lookupDeferred = Promise.withResolvers()
+  let lookupCalls = 0
+  let grantCalls = 0
+  let revokeCalls = 0
 
   const manager = useCourseMembersManager(createManagerDeps({
-    listMembers: () => {
-      listCallCount += 1
-      return listRequests.shift()
+    listMembers: async () => [...serverMembers.values()],
+    lookupAccount: () => {
+      lookupCalls += 1
+      return lookupDeferred.promise
     },
-    grantMember: (...args) => {
-      grantCalls.push(args)
-      return grantDeferred.promise
+    grantMember: async () => {
+      grantCalls += 1
+      throw new Error('课程服务暂不可用')
+    },
+    revokeMember: async (_courseId, userId) => {
+      revokeCalls += 1
+      serverMembers.delete(userId)
     },
   }))
 
-  const loading = manager.loadCourse('course-1')
-  initialList.resolve([teacher, student])
-  await loading
+  await manager.loadCourse('course-1')
 
   const granting = manager.submitGrant('student', 'ta')
-  await waitFor(() => grantCalls.length === 1, '表单应发出授权请求')
+  await waitFor(() => lookupCalls === 1, '表单应进入 lookup 阶段')
+  assert.equal(manager.isMemberPending(student), true)
 
-  const revoking = manager.revokeMember(student)
-  await waitFor(() => listCallCount === 2, '撤销成功后应发起列表刷新')
-  revokeRefresh.resolve([teacher])
-  await revoking
+  // lookup 尚未返回时尝试撤销同一成员，同样必须被互斥拦截。
+  await manager.revokeMember(student)
+  assert.equal(revokeCalls, 0, 'lookup 阶段也不能对同一成员发出 DELETE 请求')
+  assert.equal(manager.actionError.value, '该成员正在处理中，请稍后重试。')
 
-  grantDeferred.reject(new Error('旧授权失败'))
+  // lookup 完成后 POST 失败，锁必须正确释放。
+  lookupDeferred.resolve({ id: 'student', username: 'student' })
   await granting
+  assert.equal(grantCalls, 1)
+  assert.equal(manager.grantLoading.value, false)
+  assert.equal(manager.isMemberPending(student), false)
+  assert.equal(manager.actionError.value, '课程服务暂不可用')
 
+  // 失败解锁后，用户可正常撤销该成员。
+  await manager.revokeMember(student)
+  assert.equal(revokeCalls, 1)
+  assert.equal(serverMembers.has('student'), false)
   assert.deepEqual(manager.members.value, [teacher])
   assert.equal(manager.notice.value, '已撤销 student 的课程权限')
   assert.equal(manager.actionError.value, '')
-  assert.equal(manager.lookupError.value, '')
-  assert.equal(manager.grantLoading.value, false)
 })
 
 test('撤销前的旧刷新响应不能把已撤销成员写回列表', async () => {
@@ -543,111 +578,118 @@ test('跨成员并发写：表单授予 alice（慢）与行内撤销 bob（快�
   assert.equal(managerFail.grantLoading.value, false)
 })
 
-test('同成员先表单改角色 200（慢）后行内撤销 503（快），改角色 200 正常落地', async () => {
+test('行内撤销延迟发送到服务端时阻止底部表单对同一成员发起授予或改角色', async () => {
   const teacher = createMember('teacher', 'teacher')
   const student = createMember('student', 'student')
-  const updatedStudent = createMember('student', 'ta')
-
-  const initialList = Promise.withResolvers()
-  const afterGrantList = Promise.withResolvers()
-  const listRequests = [initialList.promise, afterGrantList.promise]
-  let listCallCount = 0
-
-  const grantDeferred = Promise.withResolvers()
-  const revokeDeferred = Promise.withResolvers()
+  const serverMembers = new Map([
+    ['teacher', teacher],
+    ['student', student],
+  ])
+  const serverOrder = []
+  const revokeSendGate = Promise.withResolvers()
+  let revokeEntered = false
+  let lookupCalls = 0
   let grantCalls = 0
-  let revokeCalls = 0
 
   const manager = useCourseMembersManager(createManagerDeps({
-    listMembers: () => {
-      listCallCount += 1
-      return listRequests.shift()
+    listMembers: async () => [...serverMembers.values()],
+    lookupAccount: async (_courseId, username) => {
+      lookupCalls += 1
+      return { id: username, username }
     },
-    grantMember: () => {
+    grantMember: async (_courseId, userId, role) => {
       grantCalls += 1
-      return grantDeferred.promise
+      serverOrder.push(`POST:${userId}:${role}`)
+      const existed = serverMembers.has(userId)
+      const next = createMember(userId, role)
+      serverMembers.set(userId, next)
+      return { member: next, created: !existed }
     },
-    revokeMember: () => {
-      revokeCalls += 1
-      return revokeDeferred.promise
+    revokeMember: async (_courseId, userId) => {
+      revokeEntered = true
+      await revokeSendGate.promise
+      serverOrder.push(`DELETE:${userId}`)
+      serverMembers.delete(userId)
     },
   }))
 
-  const loading = manager.loadCourse('course-1')
-  initialList.resolve([teacher, student])
-  await loading
-
-  manager.accountName.value = 'student'
-  const granting = manager.submitGrant('student', 'ta')
-  await waitFor(() => grantCalls === 1, '表单应发出改角色请求')
+  await manager.loadCourse('course-1')
 
   const revoking = manager.revokeMember(student)
-  await waitFor(() => revokeCalls === 1, '行内应发出撤销请求')
-  revokeDeferred.reject(new Error('课程服务暂不可用'))
+  await waitFor(() => revokeEntered, '行内应发出延迟到达服务端的撤销请求')
+  assert.equal(manager.isMemberPending(student), true)
+
+  // 撤销进行中，底部表单不能对同一成员发起 lookup 或 POST。
+  await manager.submitGrant('student', 'ta')
+  assert.equal(lookupCalls, 0, '同成员撤销进行中时不应发起表单 lookup')
+  assert.equal(grantCalls, 0, '同成员撤销进行中时不应发起表单 POST')
+  assert.equal(manager.actionError.value, '该成员正在处理中，请稍后重试。')
+
+  revokeSendGate.resolve()
   await revoking
 
-  assert.equal(manager.actionError.value, '课程服务暂不可用')
-  assert.equal(manager.members.value[1].role, 'student')
-
-  grantDeferred.resolve({ member: updatedStudent, created: false })
-  await waitFor(() => listCallCount === 2, '改角色 200 返回后应触发刷新')
-
-  assert.equal(manager.members.value[1].role, 'ta')
+  assert.deepEqual(serverOrder, ['DELETE:student'])
+  assert.equal(serverMembers.has('student'), false)
+  assert.deepEqual(manager.members.value, [teacher])
+  assert.equal(manager.notice.value, '已撤销 student 的课程权限')
   assert.equal(manager.actionError.value, '')
-  assert.equal(manager.notice.value, '已将 student 调整为助教权限')
-  assert.equal(manager.accountName.value, '')
-  assert.equal(manager.lookupResult.value, null)
-
-  afterGrantList.resolve([teacher, updatedStudent])
-  await granting
-  assert.equal(manager.grantLoading.value, false)
+  assert.equal(manager.isMemberPending(student), false)
 })
 
-test('撤销 204 后旧表单授予在服务端重建出成员（created=true）时同步本地并刷新', async () => {
+test('行内改角色进行中阻止同成员表单提交，且同成员互斥不阻塞其他成员操作', async () => {
   const teacher = createMember('teacher', 'teacher')
   const student = createMember('student', 'student')
-  const recreated = createMember('student', 'ta')
-
-  const initialList = Promise.withResolvers()
-  const revokeList = Promise.withResolvers()
-  const grantList = Promise.withResolvers()
-  const listRequests = [initialList.promise, revokeList.promise, grantList.promise]
-  let listCallCount = 0
-
-  const grantDeferred = Promise.withResolvers()
+  const bob = createMember('bob', 'student')
+  const serverMembers = new Map([
+    ['teacher', teacher],
+    ['student', student],
+    ['bob', bob],
+  ])
+  const changeGate = Promise.withResolvers()
+  let changeEntered = false
   let grantCalls = 0
 
   const manager = useCourseMembersManager(createManagerDeps({
-    listMembers: () => {
-      listCallCount += 1
-      return listRequests.shift()
-    },
-    grantMember: () => {
+    listMembers: async () => [...serverMembers.values()],
+    grantMember: async (_courseId, userId, role) => {
       grantCalls += 1
-      return grantDeferred.promise
+      if (userId === 'student') {
+        changeEntered = true
+        await changeGate.promise
+      }
+      const existed = serverMembers.has(userId)
+      const next = createMember(userId, role)
+      serverMembers.set(userId, next)
+      return { member: next, created: !existed }
     },
   }))
 
-  const loading = manager.loadCourse('course-1')
-  initialList.resolve([teacher, student])
-  await loading
+  await manager.loadCourse('course-1')
 
-  const granting = manager.submitGrant('student', 'ta')
-  await waitFor(() => grantCalls === 1, '表单应发出授予请求')
+  const changing = manager.changeRole(student, 'ta')
+  await waitFor(() => changeEntered, '行内改角色请求应已进入处理')
+  assert.equal(manager.isMemberPending(student), true)
+  assert.equal(manager.isMemberPending(bob), false)
 
-  const revoking = manager.revokeMember(student)
-  await waitFor(() => listCallCount === 2, '撤销应先刷新')
-  revokeList.resolve([teacher])
-  await revoking
-  assert.deepEqual(manager.members.value, [teacher])
+  // 同一成员的表单提交被阻止，不额外发 POST。
+  await manager.submitGrant('student', 'student')
+  assert.equal(grantCalls, 1)
+  assert.equal(manager.actionError.value, '该成员正在处理中，请稍后重试。')
 
-  grantDeferred.resolve({ member: recreated, created: true })
-  await waitFor(() => listCallCount === 3, 'created=true 时必须刷新避免前后端分裂')
-  assert.deepEqual(manager.members.value, [teacher, recreated])
-  assert.equal(manager.notice.value, '已为 student 授予助教权限')
+  // 另一成员 alice 的表单授予不受 student 锁定影响。
+  const aliceGrant = manager.submitGrant('alice', 'student')
+  await aliceGrant
+  assert.equal(grantCalls, 2)
+  assert.equal(serverMembers.has('alice'), true)
 
-  grantList.resolve([teacher, recreated])
-  await granting
+  changeGate.resolve()
+  await changing
+  assert.equal(manager.isMemberPending(student), false)
+  assert.equal(serverMembers.get('student')?.role, 'ta')
+  assert.deepEqual(
+    manager.members.value.map((m) => `${m.userId}:${m.role}`),
+    ['teacher:teacher', 'student:ta', 'bob:student', 'alice:student'],
+  )
 })
 
 test('lookupAccount 与并发写操作互相不吞结果与报错，且表单内与授予互斥', async () => {
