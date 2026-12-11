@@ -792,6 +792,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 过程共识别并纠正三类 AI 初版缺陷：① 第一轮抽离 `refreshMembers` 时漏写 `finally` 复位 `loading`，导致初始加载被刷新取代时加载态卡死，复核时补齐；② 第二轮引入全局 `operationVersion / latestFeedbackSeq` 解决同成员旧写覆写提示后，经独立对抗性走查暴露出跨成员并发写被静默吞掉、同成员撤销失败 `503` 压制先发改角色 `200` 及 `lookupAccount` 与写操作互吞等副作用，拒绝保留全局锁方案，重构为按 `userId` 维度仅记录成功写操作完成序号并将 `lookupAccount` 脱离写序号竞争；③ 同步补齐 `upsertMember` 本地即时更新、`changeRole` 遇过时/停用错误触发刷新、缓存命中 `USER_NOT_FOUND` 清 `lookupResult`、保留 `refreshError` 重试按钮及挂起 `retryRefresh` 防锁死等收口修改。
 
+##### AI-D-008｜PR #53 跨面板重开写互斥修复与隔离浏览器对抗测试
+
+- **日期：** 2026-12-11
+- **项目阶段：** 编码与测试（PR 评审修订）
+- **AI 工具及模型：** Antigravity（Gemini 4 Neon）
+- **使用目的：** 响应 PR `#53` 第 3、4 轮评审意见（先完成同面板互斥 `e360ddd`，再修复「返回课程列表后重开同一门课导致在途改角色请求失去互斥保护」），并在本地隔离 SQLite 与真实浏览器环境下执行对抗性联调验证。
+- **输入内容摘要：** PR `#53` 评审记录与提交历史、`frontend/src/courseMemberList.ts`、`frontend/src/components/CourseMembersPanel.vue`、`frontend/src/App.vue`、`frontend/test/courseMemberList.test.mjs` 及后端隔离测试夹具结构（不含密钥、真实用户数据或课程媒体）。
+- **AI 产出：** 在 `frontend/src/courseMemberList.ts` 抽离会话级共享在途写操作追踪器（`createCourseMemberPendingStore` / `defaultCourseMemberPendingStore` / `resetDefaultCourseMemberPendingStore`），接入 `CourseMembersPanel.vue` 与 `App.vue` 退出登录清理边界，在 `frontend/test/courseMemberList.test.mjs` 新增 8 项跨面板与生命周期回归用例，并在本地临时 scratch 目录编写隔离 SQLite + Playwright Chromium 6 场景对抗测试脚本完成实测。
+- **AI 参与比例估计：** 约 75%；AI 负责根因分析、共享在途状态机实现、8 项前端单测与 6 场景隔离浏览器对抗测试编写及执行，成员 D 负责方案审核、确认隔离测试范围与代码验收。
+- **人工审核：** 成员 D 审核修复方案、4 个前端改动文件、回归用例覆盖面及 6 项本地隔离浏览器对抗测试结果，并授权提交推送与回复 PR。
+- **验证方式与结果：** 前端实跑 `node --test` 32 passed（含原 24 项与新增 8 项）、`vue-tsc --noEmit` 通过、`vite build` 构建通过；后端实跑 `pytest -q` 107 passed、`check_openapi.py` 输出 `openapi.yaml: OK`；本地隔离 SQLite + Playwright headless Chromium 实跑 6 项对抗场景全部通过（涵盖 A 第 4 轮延迟 `POST` 返回重开复现、延迟 `DELETE` 跨重开、跨课程隔离、同面板互斥及撤销 `204` + 刷新 `503` 重试、卸载后 `POST 503` 解锁、退出登录清理与旧会话 `401` 拦截）。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 实施前拒绝在 `upsertMember` 更新既有成员时改为重排数组，保留 `courseMemberList.test.mjs` 已验收的「就地替换既有成员」契约；另在本地隔离浏览器对抗测试脚本中纠正了 SQLite UUID 查询误用 `hex(cm.course_id)` 导致返回空映射的问题，并补加 `teacher1` 存在性断言与请求头捕获，确保数据库校验与退出登录 `401` 断言真实有效。
+
 ## 7. 迭代检查与违规处理
 
 每轮迭代回顾时， AI 使用负责人至少检查：
