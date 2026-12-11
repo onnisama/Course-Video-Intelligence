@@ -8,7 +8,7 @@ import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
-from app import auth, auth_routes, course_routes, courses, models
+from app import auth, auth_routes, course_member_routes, course_routes, courses, models
 from app.courses import CourseRole
 from app.engine import EngineUnavailable
 from app.main import create_app
@@ -175,7 +175,8 @@ def test_list_courses_returns_empty_list_without_memberships(client, engine):
 
 
 @pytest.mark.parametrize("role", [CourseRole.STUDENT, CourseRole.TA], ids=["student", "ta"])
-def test_list_courses_reflects_membership_revocation_without_relogin(client, engine, role):
+def test_course_access_reflects_membership_revocation_without_relogin(client, engine, monkeypatch, role):
+    monkeypatch.setattr(course_member_routes, "_course_member_engine", lambda: engine)
     teacher = add_user(engine, "teacher-revoke", can_create_course=True)
     revoked_course = add_course(engine, teacher)
     retained_course = add_course(engine, teacher)
@@ -194,7 +195,12 @@ def test_list_courses_reflects_membership_revocation_without_relogin(client, eng
     assert detail_before.status_code == 200
     assert detail_before.json() == before_items[str(revoked_course)]
 
-    courses.revoke_course_role(engine, revoked_course, member.id)
+    with TestClient(client.app, base_url=ORIGIN) as teacher_client:
+        sign_in(teacher_client, engine, teacher)
+        revoked = teacher_client.delete(
+            f"/api/courses/{revoked_course}/members/{member.id}", headers={"Origin": ORIGIN},
+        )
+    assert revoked.status_code == 204
 
     after = client.get("/api/courses")
     assert after.status_code == 200
