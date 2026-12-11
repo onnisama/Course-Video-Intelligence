@@ -50,6 +50,8 @@ services:
 
   web:
     image: course-video-production-web:${PROD_IMAGE_TAG:-local}
+    environment:
+      VIDEO_MAX_UPLOAD_BYTES: "${VIDEO_MAX_UPLOAD_BYTES:-1073741824}"
     build:
       context: .
       dockerfile: frontend/Dockerfile

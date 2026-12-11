@@ -1,0 +1,15 @@
+#!/bin/sh
+
+case "$VIDEO_MAX_UPLOAD_BYTES" in
+    ''|0*|*[!0-9]*)
+        echo 'VIDEO_MAX_UPLOAD_BYTES must be a positive decimal byte count.' >&2
+        exit 1
+        ;;
+esac
+
+VIDEO_MAX_REQUEST_BYTES=$((VIDEO_MAX_UPLOAD_BYTES + 2 * 1024 * 1024))
+if [ "$VIDEO_MAX_REQUEST_BYTES" -le "$VIDEO_MAX_UPLOAD_BYTES" ]; then
+    echo 'Video upload request limit is out of range.' >&2
+    exit 1
+fi
+export VIDEO_MAX_REQUEST_BYTES

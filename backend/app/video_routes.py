@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
@@ -133,6 +133,9 @@ def create_video_router(cookie_name: str) -> APIRouter:
         course_id: UUID,
         request: Request,
         session: Annotated[auth_routes.AuthenticatedSession, Depends(require_upload_permission)],
+        idempotency_key: Annotated[
+            str | None, Header(alias="Idempotency-Key", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
+        ] = None,
     ) -> VideoUploadResponse:
         # 依赖校验通过后再解析表单，避免为无权限的请求暂存文件。
         try:
@@ -152,7 +155,7 @@ def create_video_router(cookie_name: str) -> APIRouter:
 
             record = await run_in_threadpool(
                 video_upload.save_course_video, session.engine, course_id, session.identity.id,
-                original_filename=file.filename, source=file.file, title=title,
+                original_filename=file.filename, source=file.file, title=title, idempotency_key=idempotency_key,
             )
             return VideoUploadResponse.model_validate(record)
         finally:

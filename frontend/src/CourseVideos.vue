@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
-import { ApiError, listUploadedVideos, uploadCourseVideo, type CourseVideo, type VideoStatus } from './api'
+import {
+  ApiError, listUploadedVideos, prepareVideoUpload, uploadCourseVideo,
+  type CourseVideo, type VideoStatus, type VideoUploadAttempt,
+} from './api'
 
 const props = defineProps<{ courseId: string; canUpload: boolean }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
@@ -13,6 +16,7 @@ const STATUS_LABELS: Record<VideoStatus, string> = {
 }
 const uploadTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 const requests = new AbortController()
+let uploadAttempt: VideoUploadAttempt | undefined
 const videos = ref<CourseVideo[]>([])
 const loading = ref(true)
 const listError = ref('')
@@ -49,6 +53,7 @@ async function refreshVideos(): Promise<void> {
 function selectFile(event: Event): void {
   const input = event.target as HTMLInputElement
   selectedFile.value = input.files?.[0] ?? null
+  uploadAttempt = undefined
   uploadError.value = ''
   uploadSuccess.value = ''
 }
@@ -90,8 +95,12 @@ async function submitUpload(): Promise<void> {
   uploadError.value = ''
   uploadSuccess.value = ''
   try {
-    const record = await uploadCourseVideo(props.courseId, file, title.value, requests.signal)
+    uploadAttempt = prepareVideoUpload(file, title.value, uploadAttempt)
+    const record = await uploadCourseVideo(
+      props.courseId, uploadAttempt.file, uploadAttempt.title, requests.signal, uploadAttempt.idempotencyKey,
+    )
     if (requests.signal.aborted) return
+    uploadAttempt = undefined
     uploadSuccess.value = `已上传「${record.title}」。`
     title.value = ''
     selectedFile.value = null

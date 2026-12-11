@@ -2,7 +2,7 @@
 
 当前覆盖 v0.1 的登录与退出（`FR-CRS-01` / `UC-CRS-01`）和课程角色与课程权限（`FR-CRS-02`、`FR-CRS-04`、`NFR-CRS-01`）。表结构对应 [Alembic 0002 迁移](../../backend/alembic/versions/0002_auth_sessions.py)和 [0003 迁移](../../backend/alembic/versions/0003_course_roles.py)。需求与验收见 [Issue #44](https://github.com/onnisama/Course-Video-Intelligence/issues/44)、[Issue #49](https://github.com/onnisama/Course-Video-Intelligence/issues/49)。HTTP 接口见 [OpenAPI 契约](openapi.yaml)，权限口径见[课程角色与权限](course-permissions.md)。
 
-课程视频上传（`FR-VID-01` / `UC-VID-01`）的 `videos` 表为迁移前的设计。 [Issue #9](https://github.com/onnisama/Course-Video-Intelligence/issues/9)
+课程视频上传（`FR-VID-01` / `UC-VID-01`）的 `videos` 表对应 [0004](../../backend/alembic/versions/0004_videos.py) 和 [0005](../../backend/alembic/versions/0005_video_upload_idempotency.py) 迁移。 [Issue #9](https://github.com/onnisama/Course-Video-Intelligence/issues/9)
 
 ## 账号与登录会话
 
@@ -91,11 +91,13 @@ erDiagram
         bigint size_bytes "实际文件字节数"
         text media_type "服务端校验后的媒体类型"
         text storage_key UK "文件存储相对标识"
+        varchar idempotency_key "上传幂等键，可空"
     }
 ```
 
 - 每条视频记录归属一门课程，由一个账号上传。`course_id` 引用 `courses.id`，`uploaded_by` 引用 `users.id`，上传人从登录会话取得。
-- `videos` 中各字段均为非空，`size_bytes` 大于零。`video_status` 取值为 `draft`、`pending_review`、`published`，新上传时写入 `draft`。
+- `idempotency_key` 可为空，其余字段均为非空，`size_bytes` 大于零。`video_status` 取值为 `draft`、`pending_review`、`published`，新上传时写入 `draft`。
+- `(course_id, uploaded_by, idempotency_key)` 唯一。未携带幂等键的记录存为 NULL。
 - 按 `(course_id, uploaded_at)` 建立列表查询索引。上传时间相同时，查询按 `video_id` 固定顺序。
 - 原视频存放在 `VIDEO_STORAGE_DIR` 指定的文件目录。数据库记录元数据和唯一的 `storage_key`，由服务端按课程 ID 和视频 ID 生成。
 - **待确认的上传限制**。格式候选为 MP4（H.264 视频、AAC 音频），单文件上限候选为 1 GiB（1,073,741,824 字节），通过 `VIDEO_MAX_UPLOAD_BYTES` 配置。

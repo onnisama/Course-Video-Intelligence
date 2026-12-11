@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { ApiError, listUploadedVideos, uploadCourseVideo } from '../src/api.ts'
+import { ApiError, listUploadedVideos, prepareVideoUpload, uploadCourseVideo } from '../src/api.ts'
 
 const courseId = '22222222-2222-4222-8222-222222222222'
 const url = `/api/courses/${courseId}/videos`
@@ -47,6 +47,28 @@ test('上传使用 multipart 表单并保留浏览器生成的 Content-Type', as
   assert.equal((await uploadCourseVideo(courseId, file, '  示例课程视频  ')).status, 'draft')
 })
 
+test('响应丢失后的同一次上传沿用幂等键', async (t) => {
+  const file = new File(['fixture'], 'lecture.mp4', { type: 'video/mp4' })
+  const original = prepareVideoUpload(file, '  示例课程视频  ')
+  const keys = []
+  t.mock.method(globalThis, 'fetch', async (_path, options) => {
+    keys.push(new Headers(options.headers).get('Idempotency-Key'))
+    if (keys.length === 1) throw new TypeError('fixture: response lost')
+    return Response.json(draft, { status: 201 })
+  })
+
+  await assert.rejects(uploadCourseVideo(courseId, original.file, original.title, undefined, original.idempotencyKey))
+  const retry = prepareVideoUpload(file, '示例课程视频', original)
+  const saved = await uploadCourseVideo(courseId, retry.file, retry.title, undefined, retry.idempotencyKey)
+
+  assert.equal(saved.id, draft.video_id)
+  assert.match(original.idempotencyKey, /^[0-9a-f]{32}$/)
+  assert.deepEqual(keys, [original.idempotencyKey, original.idempotencyKey])
+  assert.notEqual(prepareVideoUpload(file, '新的标题', retry).idempotencyKey, original.idempotencyKey)
+  const anotherFile = new File(['second fixture'], 'lecture.mp4', { type: 'video/mp4' })
+  assert.notEqual(prepareVideoUpload(anotherFile, retry.title, retry).idempotencyKey, original.idempotencyKey)
+})
+
 test('空标题交由后端使用原文件名', async (t) => {
   const file = new File(['fixture'], 'lecture.mp4', { type: 'video/mp4' })
   t.mock.method(globalThis, 'fetch', async (path, options) => {
@@ -73,6 +95,21 @@ for (const [status, detail] of [
     })
   })
 }
+
+test('网关的 JSON 413 保留实际配置的单文件上限', async (t) => {
+  const detail = { code: 'VIDEO_TOO_LARGE', max_size_bytes: 1572864 }
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ detail }, {
+    status: 413, headers: { Server: 'nginx' },
+  }))
+  const file = new File(['fixture'], 'lecture.mp4', { type: 'video/mp4' })
+
+  await assert.rejects(uploadCourseVideo(courseId, file, ''), (error) => {
+    assert.ok(error instanceof ApiError)
+    assert.equal(error.status, 413)
+    assert.deepEqual(error.detail, detail)
+    return true
+  })
+})
 
 test('网关返回非 JSON 的超限响应时仍保留 413', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => new Response('Request Entity Too Large', { status: 413 }))

@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from app import models
+from app import models, videos
 from app.database import load_settings
 
 _CANDIDATE_MAX_UPLOAD_BYTES = 1024**3
@@ -85,12 +85,14 @@ def _validate_mp4(path: Path, ffprobe: str) -> None:
         [
             ffprobe, "-v", "error", "-f", "mov",
             "-enable_drefs", "0", "-use_absolute_path", "0", "-protocol_whitelist", "file",
-            "-show_entries", "format_tags=major_brand:stream=codec_type,codec_name:stream_disposition=attached_pic",
+            "-count_packets",
+            "-show_entries",
+            "format_tags=major_brand:stream=codec_type,codec_name,nb_read_packets,nb_frames:stream_disposition=attached_pic",
             "-of", "json", "-i", str(path),
         ],
-        capture_output=True, encoding="utf-8", timeout=20, check=False,
+        capture_output=True, encoding="utf-8", timeout=60, check=False,
     )
-    if probe.returncode != 0:
+    if probe.returncode != 0 or probe.stderr:
         raise _unsupported_format()
     try:
         metadata = json.loads(probe.stdout)
@@ -99,13 +101,24 @@ def _validate_mp4(path: Path, ffprobe: str) -> None:
 
     major_brand = metadata.get("format", {}).get("tags", {}).get("major_brand")
     streams = metadata.get("streams", [])
-    video_codecs = {
-        stream.get("codec_name") for stream in streams
+    video_streams = [
+        stream for stream in streams
         if stream.get("codec_type") == "video" and not stream.get("disposition", {}).get("attached_pic")
-    }
-    audio_codecs = {stream.get("codec_name") for stream in streams if stream.get("codec_type") == "audio"}
-    if major_brand not in _MP4_BRANDS or video_codecs != {"h264"} or audio_codecs != {"aac"}:
+    ]
+    audio_streams = [stream for stream in streams if stream.get("codec_type") == "audio"]
+    if (
+        major_brand not in _MP4_BRANDS
+        or {stream.get("codec_name") for stream in video_streams} != {"h264"}
+        or {stream.get("codec_name") for stream in audio_streams} != {"aac"}
+    ):
         raise _unsupported_format()
+
+    # 普通 MP4 可用样本表核对包数。分片 MP4 可能没有声明总数，仍须读到实际音视频包。
+    for stream in video_streams + audio_streams:
+        readable = str(stream.get("nb_read_packets", ""))
+        expected = str(stream.get("nb_frames", ""))
+        if not readable.isdecimal() or int(readable) == 0 or (expected.isdecimal() and int(readable) < int(expected)):
+            raise _unsupported_format()
 
 
 def save_video_upload(course_id: UUID, original_filename: str, source: BinaryIO) -> StoredVideoFile:
@@ -159,8 +172,13 @@ def save_course_video(
     original_filename: str,
     source: BinaryIO,
     title: str,
+    idempotency_key: str | None = None,
 ) -> dict[str, str | UUID | datetime]:
-    """保存已授权的课程视频，并在提交视频元数据后返回新记录。"""
+    """保存已授权的课程视频，或返回同一次上传的已有回执。"""
+    existing = videos.find_upload_receipt(engine, course_id, uploaded_by, idempotency_key)
+    if existing is not None:
+        return existing
+
     saved = save_video_upload(course_id, original_filename, source)
     record = {
         "video_id": saved.video_id,
@@ -176,7 +194,7 @@ def save_course_video(
             connection.execute(
                 models.videos.insert().values(
                     **record, uploaded_by=uploaded_by, size_bytes=saved.size_bytes,
-                    media_type=saved.media_type, storage_key=saved.storage_key,
+                    media_type=saved.media_type, storage_key=saved.storage_key, idempotency_key=idempotency_key,
                 )
             )
             inserted = True
@@ -189,5 +207,10 @@ def save_course_video(
                 _LOGGER.error("视频入库失败后的文件清理失败：%s", saved.video_id)
         else:
             _LOGGER.error("视频入库提交结果未知，保留文件待核对：%s", saved.video_id)
+        if isinstance(exc, IntegrityError):
+            # 同一个键的另一请求可能已提交，只清理本次候选文件并读取其回执。
+            existing = videos.find_upload_receipt(engine, course_id, uploaded_by, idempotency_key)
+            if existing is not None:
+                return existing
         raise VideoUploadError(503, "VIDEO_SERVICE_UNAVAILABLE") from exc
     return record

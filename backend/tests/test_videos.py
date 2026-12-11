@@ -41,9 +41,15 @@ def test_saves_video_metadata_with_draft_status(engine, video_record):
     assert stored["storage_key"] == video_record["storage_key"]
 
 
-def test_video_columns_are_required_and_have_a_course_time_index(engine):
+def test_video_columns_and_indexes_support_existing_rows_and_upload_keys(engine):
     inspector = sa.inspect(engine)
-    assert all(not column["nullable"] for column in inspector.get_columns("videos"))
+    assert {column["name"] for column in inspector.get_columns("videos") if column["nullable"]} == {"idempotency_key"}
+    upload_key_constraints = [
+        constraint["column_names"]
+        for constraint in inspector.get_unique_constraints("videos")
+        if constraint["name"] == "uq_videos_upload_key"
+    ]
+    assert upload_key_constraints == [["course_id", "uploaded_by", "idempotency_key"]]
     assert any(
         index["column_names"] == ["course_id", "uploaded_at"] for index in inspector.get_indexes("videos")
     )

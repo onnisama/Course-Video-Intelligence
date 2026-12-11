@@ -159,8 +159,25 @@ export async function listUploadedVideos(courseId: string, signal?: AbortSignal)
   return payload.items.map(readVideo)
 }
 
+export interface VideoUploadAttempt {
+  readonly file: File
+  readonly title: string
+  readonly idempotencyKey: string
+}
+
+export function prepareVideoUpload(
+  file: File, title: string, previous?: VideoUploadAttempt,
+): VideoUploadAttempt {
+  const normalizedTitle = title.trim()
+  if (previous?.file === file && previous.title === normalizedTitle) return previous
+
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  const idempotencyKey = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return { file, title: normalizedTitle, idempotencyKey }
+}
+
 export async function uploadCourseVideo(
-  courseId: string, file: File, title: string, signal?: AbortSignal,
+  courseId: string, file: File, title: string, signal?: AbortSignal, idempotencyKey?: string,
 ): Promise<CourseVideo> {
   const body = new FormData()
   body.append('file', file)
@@ -168,6 +185,7 @@ export async function uploadCourseVideo(
   if (normalizedTitle) body.append('title', normalizedTitle)
   const response = await request(`/courses/${encodeURIComponent(courseId)}/videos`, {
     method: 'POST', body, signal,
+    headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
   })
   return readVideo(await response.json())
 }

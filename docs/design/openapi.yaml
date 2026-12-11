@@ -310,6 +310,15 @@ paths:
             type: string
             format: uuid
         - $ref: '#/components/parameters/SameOrigin'
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: 逻辑上传的幂等键。同一上传人在同一课程用相同键重试时，返回首次上传的回执。
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: '^[A-Za-z0-9_-]+$'
       security:
         - SessionCookie: []
       requestBody:
@@ -323,7 +332,7 @@ paths:
                 file:
                   type: string
                   format: binary
-                  description: 每次提交一个非空视频文件。服务端检查实际文件字节数、容器和音视频编码。
+                  description: 每次提交一个非空视频文件。服务端检查实际文件字节数、容器、音视频编码及可读取的媒体数据。
                 title:
                   type: string
                   description: 视频显示名称。省略或去除首尾空白后为空时，使用原文件名。
@@ -332,7 +341,7 @@ paths:
                 contentType: '*/*'
       responses:
         '201':
-          description: 原视频保存且数据库记录提交成功，返回新建的草稿记录。
+          description: 返回已保存的草稿回执。使用同一个幂等键重试时返回首次上传的回执。
           content:
             application/json:
               schema:
@@ -371,7 +380,7 @@ paths:
                     detail:
                       code: FORBIDDEN
         '413':
-          description: 实际文件大小超过配置的上限，返回当前上限的字节数。
+          description: 单文件大小或网关请求体超限，均返回配置的单文件上限字节数。
           content:
             application/json:
               schema:
@@ -398,7 +407,7 @@ paths:
                       supported_formats:
                         - MP4（H.264 视频、AAC 音频）
         '422':
-          description: 课程 ID 或文件名不合法，或者未提交文件、文件为空。
+          description: 课程 ID、幂等键或文件名不合法，或者未提交文件、文件为空。
           content:
             application/json:
               schema:

@@ -89,8 +89,10 @@ videos = sa.Table(
     sa.Column("size_bytes", sa.BigInteger(), nullable=False),
     sa.Column("media_type", sa.Text(), nullable=False),
     sa.Column("storage_key", sa.Text(), nullable=False),
+    sa.Column("idempotency_key", sa.String(64), nullable=True),
     sa.CheckConstraint("video_status IN ('draft', 'pending_review', 'published')", name="ck_videos_video_status"),
     sa.CheckConstraint("size_bytes > 0", name="ck_videos_size_bytes_positive"),
     sa.UniqueConstraint("storage_key", name="uq_videos_storage_key"),
+    sa.UniqueConstraint("course_id", "uploaded_by", "idempotency_key", name="uq_videos_upload_key"),
     sa.Index("ix_videos_course_uploaded_at", "course_id", "uploaded_at"),
 )

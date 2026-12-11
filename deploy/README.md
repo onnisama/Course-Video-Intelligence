@@ -27,7 +27,7 @@ curl -fsS http://127.0.0.1:18080/api/health
 
 联调和生产 Compose 将视频卷 `video_data` 挂载到后端的 `/app/media`，容器用户 `10001:10001` 拥有目录读写权限。后端镜像内置 `ffprobe`。视频文件和 PostgreSQL 数据分别持久化。
 
-后端按文件字节数读取 `VIDEO_MAX_UPLOAD_BYTES`，默认候选值为 **1 GiB（1,073,741,824 字节）**。Nginx 在 `/api/courses/{course_id}/videos` 对完整请求体允许 **1026 MiB**，为 multipart 字段和头部预留空间。调整上限时，核对代理的请求体限制能容纳最大文件和表单开销。
+后端和 Nginx 共用 `VIDEO_MAX_UPLOAD_BYTES`，默认候选值为 **1 GiB（1,073,741,824 字节）**。Nginx 在 `/api/courses/{course_id}/videos` 对完整请求体额外预留 2 MiB。网关或后端因上传超限返回 `413` 时，页面显示该配置值对应的单文件上限。
 
 在本机的 `deploy/` 目录将 `.env.example` 另存为 `.env.video-check`。设置本地测试数据库密码、空闲的 `INTEGRATION_PORT`、`INTEGRATION_IMAGE_TAG=video-check` 和独立的 `AUTH_COOKIE_NAME`。用独立项目创建本地数据库和视频卷。
 
@@ -42,7 +42,7 @@ docker compose -p cvi-video-check --env-file .env.video-check exec -T backend sh
 docker compose -p cvi-video-check --env-file .env.video-check exec -T web nginx -t
 ```
 
-首次运行种子命令时按提示设置测试账号密码。用本地 Web 端口打开页面，执行[上传和列表的验收场景](../README.md#7-验收视频上传与列表)。测试修改上限时，在 `.env.video-check` 更新变量，再依次重建后端和 Web，使代理重新连接后端。
+首次运行种子命令时按提示设置测试账号密码。用本地 Web 端口打开页面，执行[上传和列表的验收场景](../README.md#7-验收视频上传与列表)。测试修改上限时，在 `.env.video-check` 更新变量，再依次重建后端和 Web，使两处配置一起生效。分别检查文件大小超出单文件上限、请求体超出 Nginx 上限的情况。两条路径都应返回带 `max_size_bytes` 的 JSON `413`，页面应显示相同的上限。
 
 ```text
 docker compose -p cvi-video-check --env-file .env.video-check up -d --wait --no-deps --force-recreate backend

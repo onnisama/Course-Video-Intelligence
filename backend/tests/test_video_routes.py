@@ -20,6 +20,7 @@ from tests.support import add_course, add_user
 
 _ORIGIN = "http://127.0.0.1:5173"
 _MEDIA = b"synthetic mp4 fixture"
+_TRUNCATED_MEDIA = _MEDIA[:-4]
 
 
 @dataclass(frozen=True)
@@ -44,11 +45,18 @@ def upload(engine, monkeypatch, tmp_path):
     monkeypatch.setattr(auth_routes, "_auth_engine", lambda: engine)
 
     def probe(command, **kwargs):
-        if Path(command[-1]).read_bytes() != _MEDIA:
+        data = Path(command[-1]).read_bytes()
+        if data not in (_MEDIA, _TRUNCATED_MEDIA):
             return CompletedProcess(command, 1, "")
         metadata = {
             "format": {"tags": {"major_brand": "isom"}},
-            "streams": [{"codec_type": "video", "codec_name": "h264"}, {"codec_type": "audio", "codec_name": "aac"}],
+            "streams": [
+                {"codec_type": "video", "codec_name": "h264", "nb_frames": "20", "nb_read_packets": "20"},
+                {
+                    "codec_type": "audio", "codec_name": "aac", "nb_frames": "40",
+                    "nb_read_packets": "40" if data == _MEDIA else "N/A",
+                },
+            ],
         }
         return CompletedProcess(command, 0, json.dumps(metadata))
 
@@ -68,9 +76,12 @@ def _sign_in(upload, username):
     assert response.status_code == 200
 
 
-def _send_video(upload, *, body=_MEDIA, title=None, target=None, origin=_ORIGIN):
+def _send_video(upload, *, body=_MEDIA, title=None, target=None, origin=_ORIGIN, idempotency_key=None):
+    headers = {"Origin": origin} if origin else {}
+    if idempotency_key is not None:
+        headers["Idempotency-Key"] = idempotency_key
     return upload.client.post(
-        target or upload.url, headers={"Origin": origin} if origin else {},
+        target or upload.url, headers=headers,
         files={"file": ("lecture.mp4", body, "video/mp4")},
         data={} if title is None else {"title": title},
     )
@@ -167,6 +178,17 @@ def test_small_unsupported_media_returns_415(engine, upload):
     _assert_no_upload(engine, upload)
 
 
+def test_truncated_mp4_is_rejected_without_a_file_or_list_record(engine, upload):
+    _sign_in(upload, upload.teacher.username)
+
+    response = _send_video(upload, body=_TRUNCATED_MEDIA)
+
+    assert response.status_code == 415
+    assert response.json()["detail"]["code"] == "UNSUPPORTED_VIDEO_FORMAT"
+    _assert_no_upload(engine, upload)
+    assert upload.client.get(upload.url).json() == {"items": []}
+
+
 def test_supported_file_over_limit_returns_413(engine, upload, monkeypatch):
     _sign_in(upload, upload.teacher.username)
     max_bytes = len(_MEDIA) - 1
@@ -211,7 +233,7 @@ def test_insert_failure_cleans_saved_file(engine, upload):
     _assert_no_upload(engine, upload)
 
 
-def test_unknown_commit_result_preserves_the_file(engine, upload, monkeypatch):
+def test_retry_after_unknown_commit_returns_original_receipt(engine, upload, monkeypatch):
     _sign_in(upload, upload.teacher.username)
     begin = engine.begin
 
@@ -222,14 +244,50 @@ def test_unknown_commit_result_preserves_the_file(engine, upload, monkeypatch):
         raise SQLAlchemyError("fixture lost commit acknowledgement")
 
     monkeypatch.setattr(engine, "begin", lose_commit_result)
-    response = _send_video(upload)
+    key = str(uuid4())
+    response = _send_video(upload, idempotency_key=key)
 
     assert response.status_code == 503
     assert response.json() == {"detail": {"code": "VIDEO_SERVICE_UNAVAILABLE"}}
     with engine.connect() as connection:
-        storage_key = connection.scalar(sa.select(models.videos.c.storage_key))
-    assert storage_key is not None
-    assert (upload.media_dir / storage_key).read_bytes() == _MEDIA
+        original = connection.execute(sa.select(models.videos)).mappings().one()
+    assert (upload.media_dir / original["storage_key"]).read_bytes() == _MEDIA
+
+    monkeypatch.setattr(engine, "begin", begin)
+    retried = _send_video(upload, idempotency_key=key)
+    assert retried.status_code == 201
+    assert retried.json()["video_id"] == str(original["video_id"])
+    assert upload.client.get(upload.url).json() == {"items": [retried.json()]}
+    assert list(upload.media_dir.rglob("*.mp4")) == [upload.media_dir / original["storage_key"]]
+
+
+def test_upload_key_is_scoped_to_the_course_and_uploader(engine, upload):
+    _sign_in(upload, upload.teacher.username)
+    key = str(uuid4())
+    original = _send_video(upload, idempotency_key=key)
+    assert original.status_code == 201
+    assert _send_video(upload, idempotency_key=key).json() == original.json()
+
+    other_course = add_course(engine, upload.teacher)
+    other = _send_video(upload, target=f"/api/courses/{other_course}/videos", idempotency_key=key)
+    assert other.status_code == 201
+
+    colleague = auth.create_account(engine, "fixture-another-uploader", upload.password)
+    courses.add_course_teacher(engine, upload.course_id, colleague.id, upload.teacher.id)
+    _sign_in(upload, colleague.username)
+    colleague_upload = _send_video(upload, idempotency_key=key)
+    assert colleague_upload.status_code == 201
+    assert len({result.json()["video_id"] for result in (original, other, colleague_upload)}) == 3
+
+
+def test_invalid_upload_key_returns_422(engine, upload):
+    _sign_in(upload, upload.teacher.username)
+
+    response = _send_video(upload, idempotency_key="invalid key")
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "INVALID_REQUEST"}}
+    _assert_no_upload(engine, upload)
 
 
 def test_runtime_openapi_exposes_the_upload_contract(upload):
@@ -242,6 +300,10 @@ def test_runtime_openapi_exposes_the_upload_contract(upload):
     assert schema["components"]["securitySchemes"]["SessionCookie"]["name"] == "fixture_video_session"
     assert multipart["required"] == ["file"]
     assert multipart["properties"]["file"]["format"] == "binary"
+    assert any(
+        parameter["name"] == "Idempotency-Key" and parameter["in"] == "header" and not parameter["required"]
+        for parameter in operation["parameters"]
+    )
     assert set(operation["responses"]) == {"201", "401", "403", "413", "415", "422", "503"}
 
 
