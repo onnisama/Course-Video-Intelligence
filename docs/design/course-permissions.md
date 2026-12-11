@@ -16,6 +16,7 @@
 
 | 操作标识 | 允许的角色 | 使用位置 |
 |---|---|---|
+| `course:edit` | `teacher` | #48 编辑课程信息 |
 | `course:manage_members` | `teacher` | #24 课程成员管理 |
 | `video:upload` | `teacher` | #9 上传课程视频 |
 | `video:view_uploaded` | `teacher`、`ta` | #9 已上传列表、#10 助教核对 |

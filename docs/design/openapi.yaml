@@ -12,6 +12,8 @@ tags:
     description: 应用健康检查
   - name: auth
     description: 登录、当前用户与退出（FR-CRS-01）
+  - name: courses
+    description: 课程创建、编辑与列表（FR-CRS-02、FR-CRS-03）
   - name: videos
     description: 课程视频上传与核对（FR-VID-01、FR-VID-02）
 paths:
@@ -127,6 +129,165 @@ paths:
           $ref: '#/components/responses/OriginForbidden'
         '503':
           $ref: '#/components/responses/AuthUnavailable'
+  /api/courses:
+    get:
+      tags: [courses]
+      operationId: listCourses
+      summary: 列出当前账号加入的课程
+      description: >-
+        只返回调用者以教师、助教或学生身份加入的课程，并给出课程内角色。
+        学生端可见内容的后续规则见 #25。
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 当前账号加入的课程，按课程名称和课程 ID 排序
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseList'
+        '401':
+          description: 会话缺失、无效、过期、已撤销，或关联账号已停用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseError'
+              example:
+                detail:
+                  code: AUTH_REQUIRED
+        '503':
+          $ref: '#/components/responses/CourseUnavailable'
+    post:
+      tags: [courses]
+      operationId: createCourse
+      summary: 创建课程
+      description: 只有已获创建课程权限的账号可以调用，创建者同时获得该课程的教师角色。
+      parameters:
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CourseTitleRequest'
+      responses:
+        '201':
+          description: 课程创建成功，返回课程记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Course'
+        '401':
+          description: 会话缺失、无效、过期、已撤销，或关联账号已停用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseError'
+              example:
+                detail:
+                  code: AUTH_REQUIRED
+        '403':
+          description: 没有创建课程的权限，或请求来源不符
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseError'
+              examples:
+                forbidden:
+                  value:
+                    detail:
+                      code: FORBIDDEN
+                origin:
+                  value:
+                    detail:
+                      code: ORIGIN_FORBIDDEN
+        '422':
+          description: 课程名称为空、超长或请求格式不合法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseError'
+              example:
+                detail:
+                  code: INVALID_REQUEST
+        '503':
+          $ref: '#/components/responses/CourseUnavailable'
+  /api/courses/{course_id}:
+    patch:
+      tags: [courses]
+      operationId: updateCourse
+      summary: 修改课程名称
+      description: 只有在该课程中具有编辑权限的教师可以调用，课程 ID 保持不变。
+      parameters:
+        - $ref: '#/components/parameters/SameOrigin'
+        - name: course_id
+          in: path
+          required: true
+          description: 课程 ID
+          schema:
+            type: string
+            format: uuid
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CourseTitleRequest'
+      responses:
+        '200':
+          description: 课程名称已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Course'
+        '401':
+          description: 会话缺失、无效、过期、已撤销，或关联账号已停用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseError'
+              example:
+                detail:
+                  code: AUTH_REQUIRED
+        '403':
+          description: 没有该课程的编辑权限、课程不存在且调用者无权确认其存在，或请求来源不符
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseError'
+              examples:
+                forbidden:
+                  value:
+                    detail:
+                      code: FORBIDDEN
+                origin:
+                  value:
+                    detail:
+                      code: ORIGIN_FORBIDDEN
+        '404':
+          description: 调用者有权编辑课程，但目标课程不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseError'
+              example:
+                detail:
+                  code: COURSE_NOT_FOUND
+        '422':
+          description: 课程 ID 或课程名称不合法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseError'
+              example:
+                detail:
+                  code: INVALID_REQUEST
+        '503':
+          $ref: '#/components/responses/CourseUnavailable'
   /api/courses/{course_id}/videos:
     post:
       tags: [videos]
@@ -388,6 +549,66 @@ components:
             code:
               type: string
               enum: [INVALID_CREDENTIALS, AUTH_REQUIRED, ORIGIN_FORBIDDEN, INVALID_REQUEST, AUTH_UNAVAILABLE]
+    CourseTitleRequest:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: 去除首尾空白后不能为空。
+    Course:
+      type: object
+      required: [id, title, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    CourseListItem:
+      allOf:
+        - $ref: '#/components/schemas/Course'
+        - type: object
+          required: [role]
+          properties:
+            role:
+              type: string
+              enum: [teacher, ta, student]
+              description: 当前账号在该课程中的角色。
+    CourseList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CourseListItem'
+    CourseError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: object
+          required: [code]
+          properties:
+            code:
+              type: string
+              enum:
+                - AUTH_REQUIRED
+                - AUTH_UNAVAILABLE
+                - ORIGIN_FORBIDDEN
+                - FORBIDDEN
+                - COURSE_NOT_FOUND
+                - INVALID_REQUEST
+                - COURSE_UNAVAILABLE
     VideoSummary:
       type: object
       required: [video_id, course_id, title, original_filename, uploaded_at, video_status]
@@ -485,3 +706,18 @@ components:
           example:
             detail:
               code: AUTH_UNAVAILABLE
+    CourseUnavailable:
+      description: 会话依赖无法初始化数据库引擎时返回 AUTH_UNAVAILABLE，课程接口的其他数据库故障返回 COURSE_UNAVAILABLE。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CourseError'
+          examples:
+            authUnavailable:
+              value:
+                detail:
+                  code: AUTH_UNAVAILABLE
+            courseUnavailable:
+              value:
+                detail:
+                  code: COURSE_UNAVAILABLE

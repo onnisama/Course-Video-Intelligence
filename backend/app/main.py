@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 
 from app.auth_routes import create_auth_router, get_auth_cookie_name
+from app.course_routes import create_course_router
 from app.video_routes import create_video_router
 
 
@@ -19,6 +20,7 @@ def create_app() -> FastAPI:
     app.add_api_route("/api/health", read_health, methods=["GET"])
     cookie_name = get_auth_cookie_name()
     app.include_router(create_auth_router(cookie_name))
+    app.include_router(create_course_router(cookie_name))
     app.include_router(create_video_router(cookie_name))
     return app
 

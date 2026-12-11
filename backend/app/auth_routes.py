@@ -16,21 +16,26 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import auth
-from app.database import create_database_engine, load_settings
+from app.database import load_settings
+from app.engine import EngineUnavailable, get_engine
 
 DEFAULT_COOKIE_NAME = "coursemind_session"
 COOKIE_PATH = "/api"
 NO_STORE = {"Cache-Control": "no-store"}
 
 
-class AuthUnavailable(Exception):
-    """无法初始化会话数据库连接。"""
+class AuthUnavailable(HTTPException):
+    """会话数据库引擎不可用时的认证错误。"""
+
+    def __init__(self) -> None:
+        super().__init__(503, detail={"code": "AUTH_UNAVAILABLE"}, headers=NO_STORE)
 
 
 @dataclass(frozen=True)
 class AuthenticatedSession:
     identity: auth.UserIdentity
     engine: Engine
+
 
 def get_auth_cookie_name() -> str:
     name = load_settings().get("AUTH_COOKIE_NAME") or DEFAULT_COOKIE_NAME
@@ -55,7 +60,7 @@ class AuthRequestRoute(APIRoute):
                 response = await handler(request)
             except RequestValidationError:
                 response = JSONResponse({"detail": {"code": "INVALID_REQUEST"}}, status_code=422)
-            except (AuthUnavailable, SQLAlchemyError):
+            except SQLAlchemyError:
                 response = JSONResponse({"detail": {"code": "AUTH_UNAVAILABLE"}}, status_code=503)
             response.headers.update(NO_STORE)
             return response
@@ -85,9 +90,9 @@ def _error(status_code: int, code: str) -> HTTPException:
 @lru_cache(maxsize=1)
 def _auth_engine() -> Engine:
     try:
-        return create_database_engine()
-    except ValueError as exc:
-        raise AuthUnavailable from exc
+        return get_engine()
+    except EngineUnavailable:
+        raise AuthUnavailable() from None
 
 
 def require_authenticated_session(token: str | None) -> AuthenticatedSession:
@@ -106,15 +111,23 @@ def require_same_origin(request: Request) -> None:
         raise _error(403, "ORIGIN_FORBIDDEN")
 
 
+def build_current_user_dependency(cookie_name: str):
+    """构造读取会话并返回当前账号的依赖，供其他路由模块复用。"""
+    SessionToken = Annotated[str | None, Cookie(alias=cookie_name)]
+
+    def require_current_user(token: SessionToken = None) -> auth.UserIdentity:
+        return require_authenticated_session(token).identity
+
+    return require_current_user
+
+
 def create_auth_router(cookie_name: str) -> APIRouter:
     SessionToken = Annotated[str | None, Cookie(alias=cookie_name)]
+    require_current_user = build_current_user_dependency(cookie_name)
     router = APIRouter(
         prefix="/api/auth", tags=["auth"], route_class=AuthRequestRoute,
         responses={503: {"model": ErrorResponse, "description": "认证服务暂不可用"}},
     )
-
-    def require_current_user(token: SessionToken = None) -> auth.UserIdentity:
-        return require_authenticated_session(token).identity
 
     @router.post(
         "/login", dependencies=[Depends(require_same_origin)],

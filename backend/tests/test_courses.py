@@ -13,14 +13,17 @@ from app.permissions import CourseAction
 from tests.support import add_course, add_member, add_user
 
 ACTION_MATRIX = [
+    (CourseRole.TEACHER, CourseAction.EDIT_COURSE, True),
     (CourseRole.TEACHER, CourseAction.MANAGE_MEMBERS, True),
     (CourseRole.TEACHER, CourseAction.VIDEO_UPLOAD, True),
     (CourseRole.TEACHER, CourseAction.VIDEO_VIEW_UPLOADED, True),
     (CourseRole.TEACHER, CourseAction.VIDEO_PLAY_PUBLISHED, False),
+    (CourseRole.TA, CourseAction.EDIT_COURSE, False),
     (CourseRole.TA, CourseAction.MANAGE_MEMBERS, False),
     (CourseRole.TA, CourseAction.VIDEO_UPLOAD, False),
     (CourseRole.TA, CourseAction.VIDEO_VIEW_UPLOADED, True),
     (CourseRole.TA, CourseAction.VIDEO_PLAY_PUBLISHED, False),
+    (CourseRole.STUDENT, CourseAction.EDIT_COURSE, False),
     (CourseRole.STUDENT, CourseAction.MANAGE_MEMBERS, False),
     (CourseRole.STUDENT, CourseAction.VIDEO_UPLOAD, False),
     (CourseRole.STUDENT, CourseAction.VIDEO_VIEW_UPLOADED, False),
