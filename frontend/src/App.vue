@@ -16,6 +16,7 @@ import {
 } from './api'
 import CourseMembersPanel from './components/CourseMembersPanel.vue'
 import { useCourseList } from './courseList'
+import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
 
 const ROLE_LABELS: Record<CourseRole, string> = { teacher: '教师', ta: '助教', student: '学生' }
 
@@ -43,6 +44,7 @@ function roleLabel(role: CourseRole): string {
 
 function resetCourseSession(): void {
   courseSessionId++
+  resetDefaultCourseMemberPendingStore()
   resetCourses()
   newTitle.value = ''
   creating.value = false

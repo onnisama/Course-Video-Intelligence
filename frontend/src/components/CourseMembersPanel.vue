@@ -10,7 +10,7 @@ import {
   lookupCourseMemberAccount,
   revokeCourseMember,
 } from '../api'
-import { useCourseMembersManager } from '../courseMemberList'
+import { defaultCourseMemberPendingStore, useCourseMembersManager } from '../courseMemberList'
 
 const props = defineProps<{ courseId?: string }>()
 
@@ -87,6 +87,7 @@ const {
   isMemberStaleError: (failure) => failure instanceof ApiError
     && (failure.code === 'MEMBER_NOT_FOUND' || failure.code === 'CANNOT_MODIFY_TEACHER_ROLE'),
   roleLabel,
+  pendingStore: defaultCourseMemberPendingStore,
 })
 
 const hasFixedCourse = computed(() => Boolean(props.courseId?.trim()))

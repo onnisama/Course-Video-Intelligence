@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { useCourseMemberList, useCourseMembersManager } from '../src/courseMemberList.ts'
+import {
+  createCourseMemberPendingStore,
+  defaultCourseMemberPendingStore,
+  resetDefaultCourseMemberPendingStore,
+  useCourseMemberList,
+  useCourseMembersManager,
+} from '../src/courseMemberList.ts'
 
 function createMember(userId, role = 'student') {
   return {
@@ -1000,4 +1006,502 @@ test('submitGrant 更新成员时清空同行 confirmingRevokeId，且挂起的�
   assert.deepEqual(manager.members.value.map((m) => m.userId), ['teacher', 'student', 'alice'])
   assert.equal(manager.refreshError.value, '')
   assert.equal(manager.refreshing.value, false)
+})
+
+test('延迟改角色请求 -> 返回列表 -> 重开同一门课 -> 尝试撤销：跨面板保持互斥且按序执行', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const student = createMember('student', 'student')
+  const serverMembers = new Map([
+    ['teacher', teacher],
+    ['student', student],
+  ])
+  const serverOrder = []
+  const grantSendGate = Promise.withResolvers()
+  let grantEntered = false
+  let revokeCalls = 0
+  const pendingStore = createCourseMemberPendingStore()
+
+  const deps = createManagerDeps({
+    pendingStore,
+    listMembers: async () => [...serverMembers.values()],
+    grantMember: async (_courseId, userId, role) => {
+      grantEntered = true
+      await grantSendGate.promise
+      serverOrder.push(`POST:${userId}:${role}`)
+      const existed = serverMembers.has(userId)
+      const next = createMember(userId, role)
+      serverMembers.set(userId, next)
+      return { member: next, created: !existed }
+    },
+    revokeMember: async (_courseId, userId) => {
+      revokeCalls += 1
+      serverOrder.push(`DELETE:${userId}`)
+      serverMembers.delete(userId)
+    },
+  })
+
+  // 1. 第一次进入课程管理，在表单中将学生改为助教并暂缓 POST 到达服务端。
+  const panel1 = useCourseMembersManager(deps)
+  await panel1.loadCourse('course-1')
+  const granting = panel1.submitGrant('student', 'ta')
+  await waitFor(() => grantEntered, '旧面板应已发出延迟的改角色 POST')
+  assert.equal(panel1.isMemberPending(student), true)
+
+  // 2. 点击「返回课程列表」卸载旧面板，再重新打开同一门课。
+  panel1.reset()
+  const panel2 = useCourseMembersManager(deps)
+  await panel2.loadCourse('course-1')
+  assert.equal(panel2.isMemberPending(student), true, '重开同一门课时未完成的改角色请求必须保持锁定')
+
+  // 3. 在旧 POST 完成前，新面板中对该成员的撤销、行内改角色与表单提交都必须被阻止。
+  await panel2.revokeMember(student)
+  await panel2.changeRole(student, 'ta')
+  await panel2.submitGrant('student', 'ta')
+  assert.equal(revokeCalls, 0, '旧 POST 未完成前绝不能发出 DELETE')
+  assert.deepEqual(serverOrder, [])
+  assert.equal(panel2.actionError.value, '该成员正在处理中，请稍后重试。')
+  assert.equal(serverMembers.get('student')?.role, 'student')
+
+  // 4. 放行旧 POST，释放互斥锁并自动将新面板列表同步为助教。
+  grantSendGate.resolve()
+  await granting
+  await waitFor(() => !panel2.isMemberPending(student), '旧 POST 完成后应释放共享互斥锁')
+  await waitFor(
+    () => panel2.members.value.find((m) => m.userId === 'student')?.role === 'ta',
+    '旧 POST 完成后新面板应同步为助教',
+  )
+
+  // 5. 解锁后再执行撤销，严格按 POST -> DELETE 顺序到达服务端，且服务端与列表均保持已移除。
+  const promotedStudent = panel2.members.value.find((m) => m.userId === 'student')
+  await panel2.revokeMember(promotedStudent)
+  assert.equal(revokeCalls, 1)
+  assert.deepEqual(serverOrder, ['POST:student:ta', 'DELETE:student'])
+  assert.equal(serverMembers.has('student'), false)
+  assert.deepEqual(panel2.members.value, [teacher])
+  assert.equal(panel2.notice.value, '已撤销 student 的课程权限')
+})
+
+test('行内改角色与行内撤销在面板卸载重开后仍保持互斥并自动同步', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const alice = createMember('alice', 'student')
+  const bob = createMember('bob', 'student')
+  const serverMembers = new Map([
+    ['teacher', teacher],
+    ['alice', alice],
+    ['bob', bob],
+  ])
+  const revokeGate = Promise.withResolvers()
+  const roleGate = Promise.withResolvers()
+  let revokeEntered = false
+  let roleEntered = false
+  let grantCalls = 0
+  let revokeCalls = 0
+  const pendingStore = createCourseMemberPendingStore()
+
+  const deps = createManagerDeps({
+    pendingStore,
+    listMembers: async () => [...serverMembers.values()],
+    grantMember: async (_courseId, userId, role) => {
+      grantCalls += 1
+      if (userId === 'bob') {
+        roleEntered = true
+        await roleGate.promise
+      }
+      const existed = serverMembers.has(userId)
+      const next = createMember(userId, role)
+      serverMembers.set(userId, next)
+      return { member: next, created: !existed }
+    },
+    revokeMember: async (_courseId, userId) => {
+      revokeCalls += 1
+      if (userId === 'alice') {
+        revokeEntered = true
+        await revokeGate.promise
+      }
+      serverMembers.delete(userId)
+    },
+  })
+
+  const panel1 = useCourseMembersManager(deps)
+  await panel1.loadCourse('course-1')
+  const revokingAlice = panel1.revokeMember(alice)
+  await waitFor(() => revokeEntered, '行内撤销应进入在途状态')
+  panel1.reset()
+
+  const panel2 = useCourseMembersManager(deps)
+  await panel2.loadCourse('course-1')
+  assert.equal(panel2.isMemberPending(alice), true)
+  assert.equal(panel2.isMemberPending(bob), false)
+
+  // alice 撤销进行中时，重开面板内改角色与表单授予均被阻止；bob 不受影响且可在途改角色。
+  await panel2.changeRole(alice, 'ta')
+  await panel2.submitGrant('alice', 'ta')
+  assert.equal(grantCalls, 0)
+  assert.equal(panel2.actionError.value, '该成员正在处理中，请稍后重试。')
+
+  const changingBob = panel2.changeRole(bob, 'ta')
+  await waitFor(() => roleEntered, 'bob 的行内改角色应不受 alice 锁定影响')
+  panel2.reset()
+
+  const panel3 = useCourseMembersManager(deps)
+  await panel3.loadCourse('course-1')
+  assert.equal(panel3.isMemberPending(alice), true)
+  assert.equal(panel3.isMemberPending(bob), true)
+  await panel3.revokeMember(bob)
+  assert.equal(revokeCalls, 1)
+
+  revokeGate.resolve()
+  await revokingAlice
+  await waitFor(() => !panel3.isMemberPending(alice), 'alice 撤销完成后应释放锁')
+  await waitFor(
+    () => !panel3.members.value.some((m) => m.userId === 'alice'),
+    '重开面板应自动移除已撤销的 alice',
+  )
+
+  roleGate.resolve()
+  await changingBob
+  await waitFor(() => !panel3.isMemberPending(bob), 'bob 改角色完成后应释放锁')
+  await waitFor(
+    () => panel3.members.value.find((m) => m.userId === 'bob')?.role === 'ta',
+    '重开面板应自动将 bob 同步为助教',
+  )
+})
+
+test('跨课程隔离：课程 A 的在途写锁不阻塞课程 B 的同一账号，切回课程 A 仍保持互斥', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const student = createMember('student', 'student')
+  const courseMembers = {
+    'course-a': new Map([['teacher', teacher], ['student', student]]),
+    'course-b': new Map([['teacher', teacher], ['student', student]]),
+  }
+  const courseAGate = Promise.withResolvers()
+  let courseAEntered = false
+  let courseBGrantCalls = 0
+  let courseARevokeCalls = 0
+  const pendingStore = createCourseMemberPendingStore()
+
+  const deps = createManagerDeps({
+    pendingStore,
+    listMembers: async (courseId) => [...courseMembers[courseId].values()],
+    grantMember: async (courseId, userId, role) => {
+      if (courseId === 'course-a') {
+        courseAEntered = true
+        await courseAGate.promise
+      } else {
+        courseBGrantCalls += 1
+      }
+      const existed = courseMembers[courseId].has(userId)
+      const next = createMember(userId, role)
+      courseMembers[courseId].set(userId, next)
+      return { member: next, created: !existed }
+    },
+    revokeMember: async (courseId, userId) => {
+      if (courseId === 'course-a') courseARevokeCalls += 1
+      courseMembers[courseId].delete(userId)
+    },
+  })
+
+  const panelA1 = useCourseMembersManager(deps)
+  await panelA1.loadCourse('course-a')
+  const grantA = panelA1.submitGrant('student', 'ta')
+  await waitFor(() => courseAEntered, '课程 A 应已进入在途改角色')
+  panelA1.reset()
+
+  // 打开课程 B：同一 student 不应被课程 A 锁住。
+  const panelB = useCourseMembersManager(deps)
+  await panelB.loadCourse('course-b')
+  assert.equal(panelB.isMemberPending(student), false)
+  await panelB.changeRole(student, 'ta')
+  assert.equal(courseBGrantCalls, 1)
+  assert.equal(courseMembers['course-b'].get('student')?.role, 'ta')
+  panelB.reset()
+
+  // 切回课程 A：仍保持锁定，放行后自动同步并解锁。
+  const panelA2 = useCourseMembersManager(deps)
+  await panelA2.loadCourse('course-a')
+  assert.equal(panelA2.isMemberPending(student), true)
+  await panelA2.revokeMember(student)
+  assert.equal(courseARevokeCalls, 0)
+
+  courseAGate.resolve()
+  await grantA
+  await waitFor(() => !panelA2.isMemberPending(student), '课程 A 在途请求完成后应解锁')
+  await waitFor(
+    () => panelA2.members.value.find((m) => m.userId === 'student')?.role === 'ta',
+    '课程 A 重开面板应同步为助教',
+  )
+})
+
+test('多次卸载重开不丢锁，且已卸载的中间面板不会发出额外刷新', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const student = createMember('student', 'student')
+  const serverMembers = new Map([
+    ['teacher', teacher],
+    ['student', student],
+  ])
+  const grantGate = Promise.withResolvers()
+  let grantEntered = false
+  let listCalls = 0
+  const pendingStore = createCourseMemberPendingStore()
+
+  const deps = createManagerDeps({
+    pendingStore,
+    listMembers: async () => {
+      listCalls += 1
+      return [...serverMembers.values()]
+    },
+    grantMember: async (_courseId, userId, role) => {
+      grantEntered = true
+      await grantGate.promise
+      const next = createMember(userId, role)
+      serverMembers.set(userId, next)
+      return { member: next, created: false }
+    },
+  })
+
+  const panel1 = useCourseMembersManager(deps)
+  await panel1.loadCourse('course-1') // listCalls = 1
+  const granting = panel1.submitGrant('student', 'ta')
+  await waitFor(() => grantEntered, '应发出改角色请求')
+  panel1.reset()
+
+  const panel2 = useCourseMembersManager(deps)
+  await panel2.loadCourse('course-1') // listCalls = 2
+  assert.equal(panel2.isMemberPending(student), true)
+  panel2.reset()
+
+  const panel3 = useCourseMembersManager(deps)
+  await panel3.loadCourse('course-1') // listCalls = 3
+  assert.equal(panel3.isMemberPending(student), true)
+
+  grantGate.resolve()
+  await granting
+  await waitFor(() => listCalls === 4, '只有当前挂载的 panel3 应触发一次刷新')
+  assert.equal(panel3.isMemberPending(student), false)
+  assert.equal(panel3.members.value.find((m) => m.userId === 'student')?.role, 'ta')
+  assert.equal(panel2.members.value.length, 0)
+})
+
+test('重开面板初始 GET 仍在途中时旧 POST 完成，陈旧初始 GET 不能把角色刷回 student', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const staleStudent = createMember('student', 'student')
+  const updatedTa = createMember('student', 'ta')
+  const grantGate = Promise.withResolvers()
+  const staleInitialGet = Promise.withResolvers()
+  const freshReloadGet = Promise.withResolvers()
+  let grantEntered = false
+  let listCount = 0
+  const pendingStore = createCourseMemberPendingStore()
+
+  const listQueue = [
+    Promise.resolve([teacher, staleStudent]),
+    staleInitialGet.promise,
+    freshReloadGet.promise,
+  ]
+
+  const deps = createManagerDeps({
+    pendingStore,
+    listMembers: () => {
+      listCount += 1
+      return listQueue.shift()
+    },
+    grantMember: async () => {
+      grantEntered = true
+      await grantGate.promise
+      return { member: updatedTa, created: false }
+    },
+  })
+
+  const panel1 = useCourseMembersManager(deps)
+  await panel1.loadCourse('course-1')
+  const granting = panel1.submitGrant('student', 'ta')
+  await waitFor(() => grantEntered, '应发出改角色 POST')
+  panel1.reset()
+
+  // 重开面板，此时初始 GET (#2) 尚未返回（hasLoaded === false）。
+  const panel2 = useCourseMembersManager(deps)
+  const loading2 = panel2.loadCourse('course-1')
+  await waitFor(() => listCount === 2, '重开面板应发出初始 GET')
+  assert.equal(panel2.hasLoaded.value, false)
+
+  // 旧 POST 完成，应触发 panel2 重新执行 loadMembers (#3)，使 #2 失效。
+  grantGate.resolve()
+  await granting
+  await waitFor(() => listCount === 3, '旧 POST 完成后应发起新一轮 loadMembers')
+
+  freshReloadGet.resolve([teacher, updatedTa])
+  await waitFor(() => panel2.hasLoaded.value, '新 loadMembers 应完成加载')
+  assert.equal(panel2.members.value.find((m) => m.userId === 'student')?.role, 'ta')
+
+  // 陈旧的初始 GET #2 晚到（仍含 student），不得覆写 ta。
+  staleInitialGet.resolve([teacher, staleStudent])
+  assert.equal(await loading2, undefined)
+  assert.equal(panel2.members.value.find((m) => m.userId === 'student')?.role, 'ta')
+  assert.equal(panel2.isMemberPending(staleStudent), false)
+})
+
+test('卸载后旧 POST/DELETE 失败（503 或 MEMBER_NOT_FOUND）时释放共享锁且不卡死新面板', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const student = createMember('student', 'student')
+  const staleUser = createMember('stale-user', 'student')
+  const serverMembers = new Map([
+    ['teacher', teacher],
+    ['student', student],
+    ['stale-user', staleUser],
+  ])
+  const fail503Gate = Promise.withResolvers()
+  const notFoundGate = Promise.withResolvers()
+  let entered503 = false
+  let enteredNotFound = false
+  const pendingStore = createCourseMemberPendingStore()
+
+  const deps = createManagerDeps({
+    pendingStore,
+    listMembers: async () => [...serverMembers.values()],
+    grantMember: async (_courseId, userId, role) => {
+      if (userId === 'student') {
+        entered503 = true
+        await fail503Gate.promise
+        throw new Error('课程服务暂不可用')
+      }
+      const next = createMember(userId, role)
+      serverMembers.set(userId, next)
+      return { member: next, created: false }
+    },
+    revokeMember: async () => {
+      enteredNotFound = true
+      await notFoundGate.promise
+      throw createCodedError('MEMBER_NOT_FOUND', '该账号已不是本课程成员')
+    },
+    isMemberNotFound: (failure) => failure?.code === 'MEMBER_NOT_FOUND',
+    isMemberStaleError: (failure) => failure?.code === 'MEMBER_NOT_FOUND',
+  })
+
+  // 1. 延迟 POST 返回 503：重开面板应正常解锁且可继续改角色。
+  const panel1 = useCourseMembersManager(deps)
+  await panel1.loadCourse('course-1')
+  const failingGrant = panel1.submitGrant('student', 'ta')
+  await waitFor(() => entered503, '应发起将被拒绝为 503 的 POST')
+  panel1.reset()
+
+  const panel2 = useCourseMembersManager(deps)
+  await panel2.loadCourse('course-1')
+  assert.equal(panel2.isMemberPending(student), true)
+
+  fail503Gate.reject(new Error('课程服务暂不可用'))
+  await failingGrant
+  assert.equal(panel2.isMemberPending(student), false, '503 失败后必须释放共享锁')
+
+  // 2. 延迟 DELETE 返回 MEMBER_NOT_FOUND：释放共享锁并从重开面板移除陈旧行。
+  const failingRevoke = panel2.revokeMember(staleUser)
+  await waitFor(() => enteredNotFound, '应发起将返回 MEMBER_NOT_FOUND 的 DELETE')
+  panel2.reset()
+
+  const panel3 = useCourseMembersManager(deps)
+  await panel3.loadCourse('course-1')
+  assert.equal(panel3.isMemberPending(staleUser), true)
+
+  serverMembers.delete('stale-user')
+  notFoundGate.reject(createCodedError('MEMBER_NOT_FOUND', '该账号已不是本课程成员'))
+  await failingRevoke
+  await waitFor(() => !panel3.isMemberPending(staleUser), 'MEMBER_NOT_FOUND 后必须释放共享锁')
+  await waitFor(
+    () => !panel3.members.value.some((m) => m.userId === 'stale-user'),
+    'MEMBER_NOT_FOUND 后重开面板应同步移除陈旧成员行',
+  )
+})
+
+test('submitGrant 停留在 lookupAccount 阶段时卸载面板不死锁且不会继续发 POST', async () => {
+  const teacher = createMember('teacher', 'teacher')
+  const student = createMember('student', 'student')
+  const lookupGate = Promise.withResolvers()
+  let lookupCalls = 0
+  let grantCalls = 0
+  const pendingStore = createCourseMemberPendingStore()
+
+  const deps = createManagerDeps({
+    pendingStore,
+    listMembers: async () => [teacher, student],
+    lookupAccount: () => {
+      lookupCalls += 1
+      return lookupGate.promise
+    },
+    grantMember: async () => {
+      grantCalls += 1
+      return { member: createMember('student', 'ta'), created: false }
+    },
+  })
+
+  const panel1 = useCourseMembersManager(deps)
+  await panel1.loadCourse('course-1')
+  const granting = panel1.submitGrant('student', 'ta')
+  await waitFor(() => lookupCalls === 1, '应处于 lookup 阶段')
+  assert.equal(panel1.isMemberPending(student), true)
+
+  // 未发出 POST 即卸载：重开面板不应被永远卡死的 lookup 锁死。
+  panel1.reset()
+  const panel2 = useCourseMembersManager(deps)
+  await panel2.loadCourse('course-1')
+  assert.equal(panel2.isMemberPending(student), false)
+
+  lookupGate.resolve({ id: 'student', username: 'student' })
+  await granting
+  assert.equal(grantCalls, 0, '旧面板已卸载时不应再继续发出 POST')
+  assert.equal(panel2.isMemberPending(student), false)
+})
+
+test('退出登录清理共享 store 后，新会话不受旧会话在途锁或延迟 release 影响', async () => {
+  resetDefaultCourseMemberPendingStore()
+  const teacher = createMember('teacher', 'teacher')
+  const student = createMember('student', 'student')
+  const session1GrantGate = Promise.withResolvers()
+  const session2GrantGate = Promise.withResolvers()
+  let callIndex = 0
+  let entered1 = false
+  let entered2 = false
+
+  const deps = createManagerDeps({
+    pendingStore: defaultCourseMemberPendingStore,
+    listMembers: async () => [teacher, student],
+    grantMember: async (_courseId, userId, role) => {
+      callIndex += 1
+      if (callIndex === 1) {
+        entered1 = true
+        await session1GrantGate.promise
+      } else {
+        entered2 = true
+        await session2GrantGate.promise
+      }
+      return { member: createMember(userId, role), created: false }
+    },
+  })
+
+  try {
+    // 会话 1 发起在途请求后退出登录，清理默认共享 store。
+    const session1Panel = useCourseMembersManager(deps)
+    await session1Panel.loadCourse('course-1')
+    const grant1 = session1Panel.submitGrant('student', 'ta')
+    await waitFor(() => entered1, '会话 1 应发出在途请求')
+    session1Panel.reset()
+    resetDefaultCourseMemberPendingStore()
+
+    // 会话 2 立即重新登录并锁定同一成员。
+    const session2Panel = useCourseMembersManager(deps)
+    await session2Panel.loadCourse('course-1')
+    assert.equal(session2Panel.isMemberPending(student), false)
+    const grant2 = session2Panel.submitGrant('student', 'ta')
+    await waitFor(() => entered2, '会话 2 应能立即对同一成员发起操作')
+    assert.equal(session2Panel.isMemberPending(student), true)
+
+    // 会话 1 的旧请求结束并执行 finally，绝不能误减会话 2 的锁或污染会话 2 列表。
+    session1GrantGate.resolve()
+    await grant1
+    assert.equal(session2Panel.isMemberPending(student), true, '旧会话 finally 不能误释放新会话的锁')
+
+    session2GrantGate.resolve()
+    await grant2
+    assert.equal(session2Panel.isMemberPending(student), false)
+  } finally {
+    resetDefaultCourseMemberPendingStore()
+  }
 })

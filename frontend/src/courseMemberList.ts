@@ -146,6 +146,37 @@ export function useCourseMemberList(
 
 export type CourseMemberErrorContext = 'load' | 'lookup' | 'grant' | 'revoke'
 
+export type CourseMemberMutationEvent =
+  | { type: 'granted'; courseId: string; member: CourseMember; created: boolean }
+  | { type: 'revoked'; courseId: string; userId: string }
+  | { type: 'failed'; courseId: string; userId: string | null; stale: boolean; memberNotFound: boolean }
+
+export interface PendingWriteToken {
+  updateTarget: (userId: string | null, canonicalUsername?: string | null) => void
+  markDispatched: () => void
+  isDispatched: () => boolean
+  release: () => void
+}
+
+export interface CourseMemberPendingStore {
+  getEpoch: () => number
+  acquire: (courseId: string, userId: string | null, username: string | null) => PendingWriteToken
+  isPending: (courseId: string, userId: string | null, username: string | null) => boolean
+  isUserIdPending: (courseId: string, userId: string) => boolean
+  subscribe: (
+    courseId: string,
+    sessionKey: object,
+    listener: (event: CourseMemberMutationEvent) => void,
+  ) => () => void
+  notify: (
+    courseId: string,
+    event: CourseMemberMutationEvent,
+    sourceEpoch: number,
+    excludeSessionKey?: object,
+  ) => void
+  clear: () => void
+}
+
 export interface CourseMembersManagerDeps {
   listMembers: (courseId: string) => Promise<CourseMember[]>
   lookupAccount: (courseId: string, username: string) => Promise<UserIdentity>
@@ -160,18 +191,160 @@ export interface CourseMembersManagerDeps {
   isMemberNotFound: (failure: unknown) => boolean
   isMemberStaleError: (failure: unknown) => boolean
   roleLabel: (role: CourseRole) => string
+  pendingStore?: CourseMemberPendingStore
 }
 
 type PendingCounts = Map<string, number>
 
-function markPending(counts: PendingCounts, userId: string): void {
-  counts.set(userId, (counts.get(userId) ?? 0) + 1)
+interface CoursePendingBucket {
+  userIds: PendingCounts
+  usernames: PendingCounts
+  listeners: Map<object, (event: CourseMemberMutationEvent) => void>
 }
 
-function releasePending(counts: PendingCounts, userId: string): void {
-  const next = (counts.get(userId) ?? 1) - 1
-  if (next > 0) counts.set(userId, next)
-  else counts.delete(userId)
+function markPending(counts: PendingCounts, key: string): void {
+  counts.set(key, (counts.get(key) ?? 0) + 1)
+}
+
+function releasePending(counts: PendingCounts, key: string): void {
+  const next = (counts.get(key) ?? 1) - 1
+  if (next > 0) counts.set(key, next)
+  else counts.delete(key)
+}
+
+/**
+ * Creates a session-scoped registry of in-flight member write operations keyed
+ * by courseId + userId/username so mutual exclusion survives panel unmount/reopen.
+ */
+export function createCourseMemberPendingStore(): CourseMemberPendingStore {
+  let epoch = 0
+  const version = ref(0)
+  const courses = new Map<string, CoursePendingBucket>()
+
+  function getOrCreateBucket(courseId: string): CoursePendingBucket {
+    let bucket = courses.get(courseId)
+    if (!bucket) {
+      bucket = {
+        userIds: new Map(),
+        usernames: new Map(),
+        listeners: new Map(),
+      }
+      courses.set(courseId, bucket)
+    }
+    return bucket
+  }
+
+  function cleanupBucketIfEmpty(courseId: string, bucket: CoursePendingBucket): void {
+    if (bucket.userIds.size === 0 && bucket.usernames.size === 0 && bucket.listeners.size === 0) {
+      courses.delete(courseId)
+    }
+  }
+
+  return {
+    getEpoch(): number {
+      return epoch
+    },
+    acquire(courseId: string, userId: string | null, username: string | null): PendingWriteToken {
+      const tokenEpoch = epoch
+      let released = false
+      let dispatched = false
+      let trackedUserId = userId
+      const trackedUsernames = new Set<string>()
+
+      const bucket = getOrCreateBucket(courseId)
+      if (userId) markPending(bucket.userIds, userId)
+      if (username) {
+        markPending(bucket.usernames, username)
+        trackedUsernames.add(username)
+      }
+      version.value += 1
+
+      return {
+        updateTarget(nextUserId: string | null, canonicalUsername?: string | null): void {
+          if (released || tokenEpoch !== epoch) return
+          const currentBucket = getOrCreateBucket(courseId)
+          if (nextUserId !== trackedUserId) {
+            if (trackedUserId) releasePending(currentBucket.userIds, trackedUserId)
+            if (nextUserId) markPending(currentBucket.userIds, nextUserId)
+            trackedUserId = nextUserId
+          }
+          if (canonicalUsername && !trackedUsernames.has(canonicalUsername)) {
+            markPending(currentBucket.usernames, canonicalUsername)
+            trackedUsernames.add(canonicalUsername)
+          }
+          version.value += 1
+        },
+        markDispatched(): void {
+          dispatched = true
+        },
+        isDispatched(): boolean {
+          return dispatched
+        },
+        release(): void {
+          if (released) return
+          released = true
+          if (tokenEpoch !== epoch) return
+          const currentBucket = courses.get(courseId)
+          if (!currentBucket) return
+          if (trackedUserId) releasePending(currentBucket.userIds, trackedUserId)
+          for (const name of trackedUsernames) {
+            releasePending(currentBucket.usernames, name)
+          }
+          cleanupBucketIfEmpty(courseId, currentBucket)
+          version.value += 1
+        },
+      }
+    },
+    isPending(courseId: string, userId: string | null, username: string | null): boolean {
+      void version.value
+      const bucket = courses.get(courseId)
+      if (!bucket) return false
+      return (userId !== null && bucket.userIds.has(userId))
+        || (username !== null && bucket.usernames.has(username))
+    },
+    isUserIdPending(courseId: string, userId: string): boolean {
+      void version.value
+      return courses.get(courseId)?.userIds.has(userId) ?? false
+    },
+    subscribe(
+      courseId: string,
+      sessionKey: object,
+      listener: (event: CourseMemberMutationEvent) => void,
+    ): () => void {
+      const bucket = getOrCreateBucket(courseId)
+      bucket.listeners.set(sessionKey, listener)
+      return () => {
+        const currentBucket = courses.get(courseId)
+        if (!currentBucket) return
+        currentBucket.listeners.delete(sessionKey)
+        cleanupBucketIfEmpty(courseId, currentBucket)
+      }
+    },
+    notify(
+      courseId: string,
+      event: CourseMemberMutationEvent,
+      sourceEpoch: number,
+      excludeSessionKey?: object,
+    ): void {
+      if (sourceEpoch !== epoch) return
+      const bucket = courses.get(courseId)
+      if (!bucket) return
+      for (const [key, listener] of [...bucket.listeners.entries()]) {
+        if (key !== excludeSessionKey) listener(event)
+      }
+    },
+    clear(): void {
+      epoch += 1
+      courses.clear()
+      version.value += 1
+    },
+  }
+}
+
+export const defaultCourseMemberPendingStore = createCourseMemberPendingStore()
+
+export function resetDefaultCourseMemberPendingStore(): void {
+  defaultCourseMemberPendingStore.clear()
 }
 
 /**
@@ -184,6 +357,7 @@ function releasePending(counts: PendingCounts, userId: string): void {
  *   older stale response for the same user from overwriting a newer completion.
  */
 export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
+  const pendingStore = deps.pendingStore ?? createCourseMemberPendingStore()
   const list = useCourseMemberList(
     deps.listMembers,
     (failure) => deps.formatError(failure, 'load'),
@@ -221,27 +395,15 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
   let rowRequestId = 0
   let retryRequestId = 0
 
-  const pendingUserIds: PendingCounts = new Map()
-  const pendingUsernames: PendingCounts = new Map()
-  const pendingVersion = ref(0)
+  let currentSessionKey: object = {}
+  let unsubscribeCourse: (() => void) | null = null
+  const undispatchedTokens = new Set<PendingWriteToken>()
   const userCompletedSeq = new Map<string, number>()
 
-  function markPendingTarget(userId: string | null, username: string | null): void {
-    if (userId) markPending(pendingUserIds, userId)
-    if (username) markPending(pendingUsernames, username)
-    pendingVersion.value += 1
-  }
-
-  function releasePendingTarget(userId: string | null, username: string | null): void {
-    if (userId) releasePending(pendingUserIds, userId)
-    if (username) releasePending(pendingUsernames, username)
-    pendingVersion.value += 1
-  }
-
   function isTargetPending(userId: string | null, username: string | null): boolean {
-    void pendingVersion.value
-    return (userId !== null && pendingUserIds.has(userId))
-      || (username !== null && pendingUsernames.has(username))
+    const courseId = activeCourseId.value
+    if (!courseId) return false
+    return pendingStore.isPending(courseId, userId, username)
   }
 
   function isMemberPending(member: Pick<CourseMember, 'userId' | 'username'>): boolean {
@@ -265,6 +427,44 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     return refreshMembers(courseId)
   }
 
+  function handleExternalMutationEvent(event: CourseMemberMutationEvent): void {
+    if (activeCourseId.value !== event.courseId) return
+    if (event.type === 'granted') {
+      if (confirmingRevokeId.value === event.member.userId) confirmingRevokeId.value = null
+      if (hasLoaded.value) {
+        upsertMember(event.member)
+        void triggerRefresh(event.courseId)
+      } else {
+        void loadMembers(event.courseId)
+      }
+      return
+    }
+    if (event.type === 'revoked') {
+      if (confirmingRevokeId.value === event.userId) confirmingRevokeId.value = null
+      if (hasLoaded.value) {
+        removeMember(event.userId)
+        void triggerRefresh(event.courseId)
+      } else {
+        void loadMembers(event.courseId)
+      }
+      return
+    }
+    if (event.memberNotFound && event.userId) {
+      if (confirmingRevokeId.value === event.userId) confirmingRevokeId.value = null
+      if (hasLoaded.value) {
+        removeMember(event.userId)
+        void triggerRefresh(event.courseId)
+      } else {
+        void loadMembers(event.courseId)
+      }
+      return
+    }
+    if (event.stale) {
+      if (hasLoaded.value) void triggerRefresh(event.courseId)
+      else void loadMembers(event.courseId)
+    }
+  }
+
   function clearFeedback(): void {
     actionError.value = ''
     notice.value = ''
@@ -284,13 +484,15 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     memberBusyId.value = null
     confirmingRevokeId.value = null
     refreshError.value = ''
-    pendingUserIds.clear()
-    pendingUsernames.clear()
-    pendingVersion.value += 1
     userCompletedSeq.clear()
   }
 
   function beginSession(courseId: string): void {
+    for (const token of undispatchedTokens) token.release()
+    undispatchedTokens.clear()
+    unsubscribeCourse?.()
+    unsubscribeCourse = null
+    currentSessionKey = {}
     courseSessionVersion += 1
     mutationVersion += 1
     lookupRequestId += 1
@@ -300,6 +502,9 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     activeCourseId.value = courseId
     refreshing.value = false
     clearTransientState()
+    if (courseId) {
+      unsubscribeCourse = pendingStore.subscribe(courseId, currentSessionKey, handleExternalMutationEvent)
+    }
   }
 
   async function handleRowMutationFailure(
@@ -395,12 +600,14 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     const knownMember = members.value.find((item) => item.username === trimmed)
     const cachedLookup = lookupResult.value?.username === trimmed ? lookupResult.value : null
     const knownUserId = knownMember?.userId ?? cachedLookup?.id ?? null
-    if (isTargetPending(knownUserId, trimmed)) {
+    if (pendingStore.isPending(courseId, knownUserId, trimmed)) {
       actionError.value = '该成员正在处理中，请稍后重试。'
       return
     }
 
     const session = courseSessionVersion
+    const sessionKey = currentSessionKey
+    const storeEpoch = pendingStore.getEpoch()
     const opSeq = ++mutationVersion
     const requestId = ++grantRequestId
     grantLoading.value = true
@@ -411,21 +618,22 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
       confirmingRevokeId.value = null
     }
     let lockedUserId: string | null = knownUserId
-    const lockedUsername = trimmed
-    markPendingTarget(lockedUserId, lockedUsername)
+    const token = pendingStore.acquire(courseId, lockedUserId, trimmed)
+    undispatchedTokens.add(token)
 
     try {
       const found = cachedLookup ?? (await deps.lookupAccount(courseId, trimmed))
       if (session !== courseSessionVersion) return
 
       if (lockedUserId !== found.id) {
-        if (pendingUserIds.has(found.id)) {
+        if (pendingStore.isUserIdPending(courseId, found.id)) {
           actionError.value = '该成员正在处理中，请稍后重试。'
           return
         }
-        if (lockedUserId !== null) releasePendingTarget(lockedUserId, null)
         lockedUserId = found.id
-        markPendingTarget(lockedUserId, null)
+        token.updateTarget(found.id, found.username)
+      } else if (found.username !== trimmed) {
+        token.updateTarget(lockedUserId, found.username)
       }
 
       if (confirmingRevokeId.value === found.id) {
@@ -433,8 +641,20 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
       }
       lookupResult.value = found
 
+      undispatchedTokens.delete(token)
+      token.markDispatched()
+
       const mutation = await deps.grantMember(courseId, found.id, role)
-      if (session !== courseSessionVersion) return
+      if (session !== courseSessionVersion) {
+        token.release()
+        pendingStore.notify(
+          courseId,
+          { type: 'granted', courseId, member: mutation.member, created: mutation.created },
+          storeEpoch,
+          sessionKey,
+        )
+        return
+      }
       if (hasNewerUserCompletion(mutation.member.userId, opSeq)) return
 
       recordUserCompletion(mutation.member.userId, opSeq)
@@ -450,7 +670,24 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
       lookupResult.value = null
       await triggerRefresh(courseId)
     } catch (failure) {
-      if (session !== courseSessionVersion) return
+      if (session !== courseSessionVersion) {
+        token.release()
+        if (token.isDispatched()) {
+          pendingStore.notify(
+            courseId,
+            {
+              type: 'failed',
+              courseId,
+              userId: lockedUserId,
+              stale: deps.isMemberStaleError(failure) || deps.isUserNotFound(failure),
+              memberNotFound: deps.isMemberNotFound(failure),
+            },
+            storeEpoch,
+            sessionKey,
+          )
+        }
+        return
+      }
       if (lockedUserId !== null && hasNewerUserCompletion(lockedUserId, opSeq)) return
       if (deps.isUserNotFound(failure)) {
         lookupResult.value = null
@@ -459,9 +696,8 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
         actionError.value = deps.formatError(failure, 'grant')
       }
     } finally {
-      if (session === courseSessionVersion) {
-        releasePendingTarget(lockedUserId, lockedUsername)
-      }
+      undispatchedTokens.delete(token)
+      token.release()
       if (session === courseSessionVersion && requestId === grantRequestId) {
         grantLoading.value = false
       }
@@ -481,17 +717,29 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     }
 
     const session = courseSessionVersion
+    const sessionKey = currentSessionKey
+    const storeEpoch = pendingStore.getEpoch()
     const opSeq = ++mutationVersion
     const requestId = ++rowRequestId
     memberBusyId.value = member.userId
-    markPendingTarget(member.userId, member.username)
+    const token = pendingStore.acquire(courseId, member.userId, member.username)
+    token.markDispatched()
     actionError.value = ''
     notice.value = ''
     confirmingRevokeId.value = null
 
     try {
       const mutation = await deps.grantMember(courseId, member.userId, role)
-      if (session !== courseSessionVersion) return
+      if (session !== courseSessionVersion) {
+        token.release()
+        pendingStore.notify(
+          courseId,
+          { type: 'granted', courseId, member: mutation.member, created: mutation.created },
+          storeEpoch,
+          sessionKey,
+        )
+        return
+      }
       if (hasNewerUserCompletion(mutation.member.userId, opSeq)) return
 
       recordUserCompletion(mutation.member.userId, opSeq)
@@ -500,10 +748,25 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
       notice.value = `已将 ${mutation.member.username} 调整为${deps.roleLabel(role)}权限`
       await triggerRefresh(courseId)
     } catch (failure) {
-      if (session !== courseSessionVersion) return
+      if (session !== courseSessionVersion) {
+        token.release()
+        pendingStore.notify(
+          courseId,
+          {
+            type: 'failed',
+            courseId,
+            userId: member.userId,
+            stale: deps.isMemberStaleError(failure) || deps.isUserNotFound(failure),
+            memberNotFound: deps.isMemberNotFound(failure),
+          },
+          storeEpoch,
+          sessionKey,
+        )
+        return
+      }
       await handleRowMutationFailure(courseId, member.userId, opSeq, 'grant', failure)
     } finally {
-      if (session === courseSessionVersion) releasePendingTarget(member.userId, member.username)
+      token.release()
       if (session === courseSessionVersion && requestId === rowRequestId) {
         memberBusyId.value = null
       }
@@ -524,16 +787,28 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
     }
 
     const session = courseSessionVersion
+    const sessionKey = currentSessionKey
+    const storeEpoch = pendingStore.getEpoch()
     const opSeq = ++mutationVersion
     const requestId = ++rowRequestId
     memberBusyId.value = member.userId
-    markPendingTarget(member.userId, member.username)
+    const token = pendingStore.acquire(courseId, member.userId, member.username)
+    token.markDispatched()
     actionError.value = ''
     notice.value = ''
 
     try {
       await deps.revokeMember(courseId, member.userId)
-      if (session !== courseSessionVersion) return
+      if (session !== courseSessionVersion) {
+        token.release()
+        pendingStore.notify(
+          courseId,
+          { type: 'revoked', courseId, userId: member.userId },
+          storeEpoch,
+          sessionKey,
+        )
+        return
+      }
       if (hasNewerUserCompletion(member.userId, opSeq)) return
       recordUserCompletion(member.userId, opSeq)
       if (confirmingRevokeId.value === member.userId) confirmingRevokeId.value = null
@@ -544,10 +819,25 @@ export function useCourseMembersManager(deps: CourseMembersManagerDeps) {
       notice.value = `已撤销 ${member.username} 的课程权限`
       await triggerRefresh(courseId)
     } catch (failure) {
-      if (session !== courseSessionVersion) return
+      if (session !== courseSessionVersion) {
+        token.release()
+        pendingStore.notify(
+          courseId,
+          {
+            type: 'failed',
+            courseId,
+            userId: member.userId,
+            stale: deps.isMemberStaleError(failure),
+            memberNotFound: deps.isMemberNotFound(failure),
+          },
+          storeEpoch,
+          sessionKey,
+        )
+        return
+      }
       await handleRowMutationFailure(courseId, member.userId, opSeq, 'revoke', failure)
     } finally {
-      if (session === courseSessionVersion) releasePendingTarget(member.userId, member.username)
+      token.release()
       if (session === courseSessionVersion && requestId === rowRequestId) {
         memberBusyId.value = null
       }
