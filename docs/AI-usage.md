@@ -778,6 +778,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 复核初版实现后做了 4 处收口修订：将写操作 `Origin` 同源校验提前至会话与权限查询之前以与 `auth_routes.py` 及 `#48` 保持一致；将 `auth_routes.build_current_user_dependency` 恢复为单参数签名并将 `503 COURSE_UNAVAILABLE` 映射留在成员路由侧以降低与 PR `#52` 的合并冲突；将 `grant_course_member` 改为单事务内调用 `courses._grant_course_role` 并读取用户名以消除提交后再查的并发竞态；前端改为依据服务端 `201/200` 状态码区分授予与角色调整提示，并在账号输入框变更时自动清理旧查询结果。
 
+##### AI-D-007｜PR #53 评审缺陷修复与前端并发状态回归测试
+
+- **日期：** 2026-12-11
+- **项目阶段：** 编码与测试（PR 评审修订）
+- **AI 工具及模型：** Antigravity（Gemini 4 Neon / Gemini 4 Hydrogen） & DeepSeek Harness（DeepSeek-V4.1-Flash）
+- **使用目的：** 响应 PR `#53` 两轮人工代码评审意见及独立对抗性走查发现的前端并发状态缺陷，修复课程成员管理列表刷新竞态、撤销后刷新失败残留行与并发写提示覆盖问题，并补齐前端回归测试与后端空字节边界校验。
+- **输入内容摘要：** PR `#53` 评审评论、已同步 `dev` 的 `feature/course-members` 分支前后端成员管理代码、`frontend/src/courseList.ts` 与 `frontend/test/courseList.test.mjs` 测试写法及仓内工程规范（不含密钥、真实用户数据或课程媒体）。
+- **AI 产出：** 新增 `frontend/src/courseMemberList.ts`（`useCourseMemberList` 与 `useCourseMembersManager` 状态机）与 `frontend/test/courseMemberList.test.mjs`（22 项前端并发与状态恢复回归测试），重构 `frontend/src/components/CourseMembersPanel.vue`（接入状态机并在刷新失败时提供「重新刷新」重试入口），并在 `backend/app/course_members.py` 与 `backend/tests/test_course_members.py` 补齐账号精确查询的 `\x00` 非法字符拦截（`422 INVALID_REQUEST`）。
+- **AI 参与比例估计：** 约 75%；AI 负责抽离可测状态机、多轮缺陷修复、独立对抗性走查及编写 22 项前端回归测试，成员 D 负责协调评审口径、组织跨会话对抗核验、审阅变更并决定修复范围与提交节奏。
+- **人工审核：** 成员 D 结合 PR `#53` 两轮评审意见与独立对抗性核验报告逐项确认 6 项前端状态缺陷与 1 项后端空字节边界，审核三笔修复提交（`2124c54`、`18c1afc`、`64651aa`）的代码与回归用例。
+- **验证方式与结果：** 第一轮提交 `2124c54` 已通过 GitHub Actions 4 项 CI 及评审人浏览器复测（旧列表刷新不再覆写撤销结果）；最新提交 `64651aa` 在主工作区隔离环境实跑：`pnpm run test` 24 passed（含原有 `courseList` 2 项与新增 `courseMemberList` 22 项）、`pnpm run typecheck` 通过、`pnpm run build` 通过；`python ../docs/design/check_openapi.py` 输出 `openapi.yaml: OK`；`python -m pytest -q` 107 passed。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 过程共识别并纠正三类 AI 初版缺陷：① 第一轮抽离 `refreshMembers` 时漏写 `finally` 复位 `loading`，导致初始加载被刷新取代时加载态卡死，复核时补齐；② 第二轮引入全局 `operationVersion / latestFeedbackSeq` 解决同成员旧写覆写提示后，经独立对抗性走查暴露出跨成员并发写被静默吞掉、同成员撤销失败 `503` 压制先发改角色 `200` 及 `lookupAccount` 与写操作互吞等副作用，拒绝保留全局锁方案，重构为按 `userId` 维度仅记录成功写操作完成序号并将 `lookupAccount` 脱离写序号竞争；③ 同步补齐 `upsertMember` 本地即时更新、`changeRole` 遇过时/停用错误触发刷新、缓存命中 `USER_NOT_FOUND` 清 `lookupResult`、保留 `refreshError` 重试按钮及挂起 `retryRefresh` 防锁死等收口修改。
+
 ## 7. 迭代检查与违规处理
 
 每轮迭代回顾时， AI 使用负责人至少检查：
