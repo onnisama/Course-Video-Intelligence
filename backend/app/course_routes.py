@@ -1,4 +1,4 @@
-"""课程的创建、编辑和列表接口。"""
+"""课程的创建、编辑、列表和详情接口。"""
 
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app import auth, courses, permissions
 from app.auth_routes import NO_STORE, build_current_user_dependency, require_same_origin
-from app.courses import COURSE_TITLE_MAX_LENGTH, CourseError, CourseRecord
+from app.courses import COURSE_TITLE_MAX_LENGTH, CourseError, CourseListing, CourseRecord
 from app.engine import EngineUnavailable, get_engine
 from app.permissions import CourseAction
 
@@ -94,6 +94,14 @@ def _response(record: CourseRecord) -> CourseResponse:
     )
 
 
+def _member_course_response(listing: CourseListing) -> CourseListItem:
+    record = listing.course
+    return CourseListItem(
+        id=record.id, title=record.title, role=listing.role.value,
+        created_at=record.created_at, updated_at=record.updated_at,
+    )
+
+
 def create_course_router(cookie_name: str) -> APIRouter:
     require_current_user = build_current_user_dependency(cookie_name)
     CurrentUser = Annotated[auth.UserIdentity, Depends(require_current_user)]
@@ -111,15 +119,7 @@ def create_course_router(cookie_name: str) -> APIRouter:
     )
     def list_courses(identity: CurrentUser) -> CourseListResponse:
         listings = courses.list_courses_for_user(_course_engine(), identity.id)
-        return CourseListResponse(
-            items=[
-                CourseListItem(
-                    id=item.course.id, title=item.course.title, role=item.role.value,
-                    created_at=item.course.created_at, updated_at=item.course.updated_at,
-                )
-                for item in listings
-            ]
-        )
+        return CourseListResponse(items=[_member_course_response(item) for item in listings])
 
     @router.post(
         "", status_code=201, dependencies=[Depends(require_same_origin)],
@@ -137,6 +137,22 @@ def create_course_router(cookie_name: str) -> APIRouter:
         except CourseError as error:
             raise _course_error(error) from None
         return _response(record)
+
+    @router.get(
+        "/{course_id}", operation_id="readCourse",
+        responses={
+            200: {"model": CourseListItem, "description": "课程基本信息和课程内角色"},
+            401: {"model": CourseErrorResponse, "description": "需要有效的登录会话"},
+            403: {"model": CourseErrorResponse, "description": "无权读取课程或课程不存在"},
+            422: {"model": CourseErrorResponse, "description": "课程 ID 不合法"},
+        },
+    )
+    def read_course(course_id: UUID, identity: CurrentUser) -> CourseListItem:
+        try:
+            listing = courses.get_course_for_user(_course_engine(), identity.id, course_id)
+        except CourseError as error:
+            raise _course_error(error) from None
+        return _member_course_response(listing)
 
     @router.patch(
         "/{course_id}", dependencies=[Depends(require_same_origin)],
