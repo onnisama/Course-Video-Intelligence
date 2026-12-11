@@ -215,6 +215,62 @@ paths:
         '503':
           $ref: '#/components/responses/CourseUnavailable'
   /api/courses/{course_id}:
+    get:
+      tags: [courses]
+      operationId: readCourse
+      summary: 读取获授权的课程详情
+      description: 只向目标课程的教师、助教或学生成员返回课程基本信息及其课程内角色。
+      parameters:
+        - name: course_id
+          in: path
+          required: true
+          description: 课程 ID
+          schema:
+            type: string
+            format: uuid
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 课程基本信息和当前账号在该课程中的角色
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseListItem'
+        '401':
+          description: 会话缺失、无效、过期、已撤销，或关联账号已停用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseError'
+              example:
+                detail:
+                  code: AUTH_REQUIRED
+        '403':
+          description: 当前账号无权读取课程，或课程不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseError'
+              example:
+                detail:
+                  code: FORBIDDEN
+        '422':
+          description: 课程 ID 不合法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseError'
+              example:
+                detail:
+                  code: INVALID_REQUEST
+        '503':
+          $ref: '#/components/responses/CourseUnavailable'
     patch:
       tags: [courses]
       operationId: updateCourse
