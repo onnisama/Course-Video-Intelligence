@@ -338,14 +338,28 @@ def rename_course(engine: Engine, course_id: UUID, title: str) -> CourseRecord:
     return _to_record(row)
 
 
-def list_courses_for_user(engine: Engine, user_id: UUID) -> list[CourseListing]:
-    """列出账号以任一课程角色加入的课程，按名称和 ID 稳定排序。"""
-    query = (
+def _member_courses_query(user_id: UUID) -> sa.Select:
+    return (
         sa.select(*_COURSE_COLUMNS, models.course_members.c.role)
         .join(models.course_members, models.course_members.c.course_id == models.courses.c.id)
-        .where(models.course_members.c.user_id == user_id)
-        .order_by(models.courses.c.title, models.courses.c.id)
+        .join(models.users, models.users.c.id == models.course_members.c.user_id)
+        .where(models.course_members.c.user_id == user_id, models.users.c.is_active)
     )
+
+
+def get_course_for_user(engine: Engine, user_id: UUID, course_id: UUID) -> CourseListing:
+    """在同一个查询中校验成员关系并读取课程，统一拒绝无权访问及不存在的课程。"""
+    query = _member_courses_query(user_id).where(models.courses.c.id == course_id)
+    with engine.connect() as connection:
+        row = connection.execute(query).one_or_none()
+    if row is None:
+        raise PermissionDenied("当前账号没有该课程的访问权限。")
+    return CourseListing(course=_to_record(row), role=CourseRole(row.role))
+
+
+def list_courses_for_user(engine: Engine, user_id: UUID) -> list[CourseListing]:
+    """列出账号以任一课程角色加入的课程，按名称和 ID 稳定排序。"""
+    query = _member_courses_query(user_id).order_by(models.courses.c.title, models.courses.c.id)
     with engine.connect() as connection:
         rows = connection.execute(query).all()
     return [CourseListing(course=_to_record(row), role=CourseRole(row.role)) for row in rows]
