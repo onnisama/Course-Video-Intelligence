@@ -17,6 +17,7 @@ from app.courses import CourseRole, PermissionDenied, UserNotFound, resolve_cour
 class CourseAction(StrEnum):
     """课程级操作标识。"""
 
+    EDIT_COURSE = "course:edit"
     MANAGE_MEMBERS = "course:manage_members"
     VIDEO_UPLOAD = "video:upload"
     VIDEO_VIEW_UPLOADED = "video:view_uploaded"
@@ -25,6 +26,7 @@ class CourseAction(StrEnum):
 
 # 每个操作允许的课程角色。教师预览审核内容所需的播放权限单独约定，不与学生端混用。
 ACTION_ROLES: dict[CourseAction, frozenset[CourseRole]] = {
+    CourseAction.EDIT_COURSE: frozenset({CourseRole.TEACHER}),
     CourseAction.MANAGE_MEMBERS: frozenset({CourseRole.TEACHER}),
     CourseAction.VIDEO_UPLOAD: frozenset({CourseRole.TEACHER}),
     CourseAction.VIDEO_VIEW_UPLOADED: frozenset({CourseRole.TEACHER, CourseRole.TA}),

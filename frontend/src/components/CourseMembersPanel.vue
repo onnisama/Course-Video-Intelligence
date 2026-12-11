@@ -91,6 +91,8 @@ async function loadCourse(): Promise<void> {
 
   const version = ++requestVersion
   loading.value = true
+  lookupLoading.value = false
+  grantLoading.value = false
   loadError.value = ''
   actionError.value = ''
   notice.value = ''
@@ -137,18 +139,21 @@ async function lookupAccount(): Promise<void> {
     return
   }
 
+  const version = requestVersion
   lookupLoading.value = true
   lookupError.value = ''
   lookupResult.value = null
   actionError.value = ''
   notice.value = ''
   try {
-    lookupResult.value = await lookupCourseMemberAccount(activeCourseId.value, username)
+    const result = await lookupCourseMemberAccount(activeCourseId.value, username)
+    if (version !== requestVersion) return
+    lookupResult.value = result
     notice.value = `已找到账号 ${lookupResult.value.username}`
   } catch (failure) {
-    lookupError.value = errorMessage(failure, 'lookup')
+    if (version === requestVersion) lookupError.value = errorMessage(failure, 'lookup')
   } finally {
-    lookupLoading.value = false
+    if (version === requestVersion) lookupLoading.value = false
   }
 }
 
@@ -158,11 +163,14 @@ async function submitGrant(): Promise<void> {
     lookupError.value = '请输入目标账号名。'
     return
   }
-  if (!activeCourseId.value) {
+  const courseId = activeCourseId.value
+  if (!courseId) {
     actionError.value = '请先加载课程。'
     return
   }
 
+  const version = requestVersion
+  const role = selectedRole.value
   grantLoading.value = true
   lookupError.value = ''
   actionError.value = ''
@@ -170,23 +178,26 @@ async function submitGrant(): Promise<void> {
   try {
     const found = lookupResult.value?.username === username
       ? lookupResult.value
-      : await lookupCourseMemberAccount(activeCourseId.value, username)
+      : await lookupCourseMemberAccount(courseId, username)
+    if (version !== requestVersion) return
     lookupResult.value = found
-    const mutation = await grantCourseMember(activeCourseId.value, found.id, selectedRole.value)
+    const mutation = await grantCourseMember(courseId, found.id, role)
+    if (version !== requestVersion) return
     notice.value = mutation.created
-      ? `已为 ${mutation.member.username} 授予${ROLE_LABELS[selectedRole.value]}权限`
-      : `已将 ${mutation.member.username} 调整为${ROLE_LABELS[selectedRole.value]}权限`
+      ? `已为 ${mutation.member.username} 授予${ROLE_LABELS[role]}权限`
+      : `已将 ${mutation.member.username} 调整为${ROLE_LABELS[role]}权限`
     accountName.value = ''
     lookupResult.value = null
     await refreshMembers()
   } catch (failure) {
+    if (version !== requestVersion) return
     if (failure instanceof ApiError && failure.code === 'USER_NOT_FOUND') {
       lookupError.value = errorMessage(failure, 'lookup')
     } else {
       actionError.value = errorMessage(failure, 'grant')
     }
   } finally {
-    grantLoading.value = false
+    if (version === requestVersion) grantLoading.value = false
   }
 }
 
