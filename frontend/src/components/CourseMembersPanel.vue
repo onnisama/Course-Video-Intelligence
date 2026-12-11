@@ -12,6 +12,7 @@ import {
   lookupCourseMemberAccount,
   revokeCourseMember,
 } from '../api'
+import { useCourseMemberList } from '../courseMemberList'
 
 const props = defineProps<{ courseId?: string }>()
 
@@ -25,10 +26,16 @@ const dateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', ti
 const queryCourseId = new URLSearchParams(window.location.search).get('courseId')?.trim() ?? ''
 const courseIdInput = ref(props.courseId?.trim() || queryCourseId)
 const activeCourseId = ref('')
-const members = ref<CourseMember[]>([])
-const loading = ref(false)
-const hasLoaded = ref(false)
-const loadError = ref('')
+const {
+  members,
+  loading,
+  hasLoaded,
+  loadError,
+  refreshError,
+  loadMembers,
+  refreshMembers,
+  resetMembers,
+} = useCourseMemberList(listCourseMembers, (failure) => errorMessage(failure, 'load'))
 const actionError = ref('')
 const notice = ref('')
 const lookupLoading = ref(false)
@@ -39,7 +46,7 @@ const accountName = ref('')
 const selectedRole = ref<GrantableCourseRole>('student')
 const memberBusyId = ref<string | null>(null)
 const confirmingRevokeId = ref<string | null>(null)
-let requestVersion = 0
+let courseSessionVersion = 0
 
 const hasFixedCourse = computed(() => Boolean(props.courseId?.trim()))
 const nonTeacherMembers = computed(() => members.value.filter((member) => member.role !== 'teacher'))
@@ -89,47 +96,19 @@ async function loadCourse(): Promise<void> {
     return
   }
 
-  const version = ++requestVersion
-  loading.value = true
+  courseSessionVersion += 1
+  actionError.value = ''
+  refreshError.value = ''
+  notice.value = ''
   lookupLoading.value = false
   grantLoading.value = false
-  loadError.value = ''
-  actionError.value = ''
-  notice.value = ''
   lookupError.value = ''
   lookupResult.value = null
   confirmingRevokeId.value = null
+  memberBusyId.value = null
   activeCourseId.value = courseId
 
-  try {
-    const items = await listCourseMembers(courseId)
-    if (version !== requestVersion) return
-    members.value = items
-    hasLoaded.value = true
-  } catch (failure) {
-    if (version !== requestVersion) return
-    members.value = []
-    hasLoaded.value = false
-    loadError.value = errorMessage(failure, 'load')
-  } finally {
-    if (version === requestVersion) loading.value = false
-  }
-}
-
-async function refreshMembers(): Promise<boolean> {
-  const courseId = activeCourseId.value
-  if (!courseId) return false
-  const version = requestVersion
-  try {
-    const items = await listCourseMembers(courseId)
-    if (version !== requestVersion) return false
-    members.value = items
-    hasLoaded.value = true
-    return true
-  } catch (failure) {
-    if (version === requestVersion) actionError.value = errorMessage(failure, 'load')
-    return false
-  }
+  await loadMembers(courseId)
 }
 
 async function lookupAccount(): Promise<void> {
@@ -139,21 +118,24 @@ async function lookupAccount(): Promise<void> {
     return
   }
 
-  const version = requestVersion
+  const courseId = activeCourseId.value
+  const version = courseSessionVersion
   lookupLoading.value = true
   lookupError.value = ''
   lookupResult.value = null
   actionError.value = ''
+  refreshError.value = ''
   notice.value = ''
   try {
-    const result = await lookupCourseMemberAccount(activeCourseId.value, username)
-    if (version !== requestVersion) return
+    const result = await lookupCourseMemberAccount(courseId, username)
+    if (version !== courseSessionVersion) return
     lookupResult.value = result
-    notice.value = `已找到账号 ${lookupResult.value.username}`
+    notice.value = `已找到账号 ${result.username}`
   } catch (failure) {
-    if (version === requestVersion) lookupError.value = errorMessage(failure, 'lookup')
+    if (version !== courseSessionVersion) return
+    lookupError.value = errorMessage(failure, 'lookup')
   } finally {
-    if (version === requestVersion) lookupLoading.value = false
+    if (version === courseSessionVersion) lookupLoading.value = false
   }
 }
 
@@ -169,74 +151,85 @@ async function submitGrant(): Promise<void> {
     return
   }
 
-  const version = requestVersion
+  const version = courseSessionVersion
   const role = selectedRole.value
   grantLoading.value = true
   lookupError.value = ''
   actionError.value = ''
+  refreshError.value = ''
   notice.value = ''
   try {
     const found = lookupResult.value?.username === username
       ? lookupResult.value
       : await lookupCourseMemberAccount(courseId, username)
-    if (version !== requestVersion) return
+    if (version !== courseSessionVersion) return
     lookupResult.value = found
     const mutation = await grantCourseMember(courseId, found.id, role)
-    if (version !== requestVersion) return
+    if (version !== courseSessionVersion) return
     notice.value = mutation.created
       ? `已为 ${mutation.member.username} 授予${ROLE_LABELS[role]}权限`
       : `已将 ${mutation.member.username} 调整为${ROLE_LABELS[role]}权限`
     accountName.value = ''
     lookupResult.value = null
-    await refreshMembers()
+    await refreshMembers(courseId)
   } catch (failure) {
-    if (version !== requestVersion) return
+    if (version !== courseSessionVersion) return
     if (failure instanceof ApiError && failure.code === 'USER_NOT_FOUND') {
       lookupError.value = errorMessage(failure, 'lookup')
     } else {
       actionError.value = errorMessage(failure, 'grant')
     }
   } finally {
-    if (version === requestVersion) grantLoading.value = false
+    if (version === courseSessionVersion) grantLoading.value = false
   }
 }
 
 async function changeRole(member: CourseMember, role: GrantableCourseRole): Promise<void> {
   if (memberBusyId.value || member.role === role) return
+  const courseId = activeCourseId.value
+  const version = courseSessionVersion
   memberBusyId.value = member.userId
   actionError.value = ''
+  refreshError.value = ''
   notice.value = ''
   lookupError.value = ''
   confirmingRevokeId.value = null
   try {
-    await grantCourseMember(activeCourseId.value, member.userId, role)
+    await grantCourseMember(courseId, member.userId, role)
+    if (version !== courseSessionVersion) return
     notice.value = `已将 ${member.username} 调整为${ROLE_LABELS[role]}权限`
-    await refreshMembers()
+    await refreshMembers(courseId)
   } catch (failure) {
+    if (version !== courseSessionVersion) return
     actionError.value = errorMessage(failure, 'grant')
   } finally {
-    memberBusyId.value = null
+    if (version === courseSessionVersion) memberBusyId.value = null
   }
 }
 
 async function revokeMember(member: CourseMember): Promise<void> {
   if (memberBusyId.value) return
+  const courseId = activeCourseId.value
+  const version = courseSessionVersion
   memberBusyId.value = member.userId
   actionError.value = ''
+  refreshError.value = ''
   notice.value = ''
   lookupError.value = ''
   try {
-    await revokeCourseMember(activeCourseId.value, member.userId)
+    await revokeCourseMember(courseId, member.userId)
+    if (version !== courseSessionVersion) return
     confirmingRevokeId.value = null
     notice.value = `已撤销 ${member.username} 的课程权限`
-    await refreshMembers()
+    await refreshMembers(courseId)
   } catch (failure) {
+    if (version !== courseSessionVersion) return
     actionError.value = errorMessage(failure, 'revoke')
     if (failure instanceof ApiError && (failure.code === 'MEMBER_NOT_FOUND' || failure.code === 'CANNOT_MODIFY_TEACHER_ROLE')) {
-      await refreshMembers()
+      await refreshMembers(courseId)
     }
   } finally {
-    memberBusyId.value = null
+    if (version === courseSessionVersion) memberBusyId.value = null
   }
 }
 
@@ -250,13 +243,10 @@ watch(accountName, (value) => {
 watch(() => props.courseId, (value) => {
   const courseId = value?.trim()
   if (!courseId) {
-    requestVersion += 1
+    courseSessionVersion += 1
+    resetMembers()
     courseIdInput.value = ''
     activeCourseId.value = ''
-    members.value = []
-    loading.value = false
-    hasLoaded.value = false
-    loadError.value = ''
     actionError.value = ''
     notice.value = ''
     lookupLoading.value = false
@@ -276,8 +266,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  requestVersion += 1
-  members.value = []
+  courseSessionVersion += 1
+  resetMembers()
   lookupResult.value = null
   confirmingRevokeId.value = null
 })
@@ -394,7 +384,7 @@ onBeforeUnmount(() => {
           </div>
         </template>
 
-        <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
+        <p v-if="actionError || refreshError" class="error" role="alert">{{ actionError || refreshError }}</p>
         <p v-if="notice" class="notice" role="status">{{ notice }}</p>
 
         <section class="grant-panel" aria-labelledby="grant-title">
