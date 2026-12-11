@@ -16,15 +16,41 @@ export interface CourseListItem extends Course {
   role: CourseRole
 }
 
+export type VideoStatus = 'draft' | 'pending_review' | 'published'
+
+export interface CourseVideo {
+  id: string
+  courseId: string
+  title: string
+  originalFilename: string
+  uploadedAt: string
+  status: VideoStatus
+}
+
 export class ApiError extends Error {
-  constructor(public readonly status: number) {
+  readonly status: number
+  readonly detail: Readonly<Record<string, unknown>>
+
+  constructor(status: number, detail: Readonly<Record<string, unknown>> = {}) {
     super(`HTTP ${status}`)
+    this.status = status
+    this.detail = detail
   }
 }
 
 async function request(path: string, options?: RequestInit): Promise<Response> {
   const response = await fetch(`/api${path}`, options)
-  if (!response.ok) throw new ApiError(response.status)
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null)
+    let detail: Record<string, unknown> = {}
+    if (typeof payload === 'object' && payload !== null && 'detail' in payload) {
+      const value = payload.detail
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+        detail = value as Record<string, unknown>
+      }
+    }
+    throw new ApiError(response.status, detail)
+  }
   return response
 }
 
@@ -100,6 +126,50 @@ export async function renameCourse(id: string, title: string): Promise<Course> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ title }),
   })).json())
+}
+
+function readVideo(payload: unknown): CourseVideo {
+  if (typeof payload !== 'object' || payload === null) throw new Error('无法识别视频响应')
+  const record = payload as Record<string, unknown>
+  const status = record.video_status
+  if (
+    typeof record.video_id !== 'string' || typeof record.course_id !== 'string' ||
+    typeof record.title !== 'string' || typeof record.original_filename !== 'string' ||
+    typeof record.uploaded_at !== 'string' || Number.isNaN(Date.parse(record.uploaded_at)) ||
+    (status !== 'draft' && status !== 'pending_review' && status !== 'published')
+  ) {
+    throw new Error('无法识别视频响应')
+  }
+  return {
+    id: record.video_id,
+    courseId: record.course_id,
+    title: record.title,
+    originalFilename: record.original_filename,
+    uploadedAt: record.uploaded_at,
+    status,
+  }
+}
+
+export async function listUploadedVideos(courseId: string, signal?: AbortSignal): Promise<CourseVideo[]> {
+  const response = await request(`/courses/${encodeURIComponent(courseId)}/videos`, { signal })
+  const payload: unknown = await response.json()
+  if (typeof payload !== 'object' || payload === null || !('items' in payload) || !Array.isArray(payload.items)) {
+    throw new Error('无法识别视频列表响应')
+  }
+  return payload.items.map(readVideo)
+}
+
+export async function uploadCourseVideo(
+  courseId: string, file: File, title: string, signal?: AbortSignal,
+): Promise<CourseVideo> {
+  const body = new FormData()
+  body.append('file', file)
+  const normalizedTitle = title.trim()
+  if (normalizedTitle) body.append('title', normalizedTitle)
+  const response = await request(`/courses/${encodeURIComponent(courseId)}/videos`, {
+    method: 'POST', body, signal,
+  })
+  return readVideo(await response.json())
 }
 
 export async function checkHealth(): Promise<void> {
