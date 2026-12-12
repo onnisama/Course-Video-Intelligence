@@ -1,8 +1,11 @@
 """课程与权限测试的账号和课程构造辅助。"""
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from app import auth, courses, models
+
+_UPLOADED_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def add_user(engine, username, *, active=True, can_create_course=False):
@@ -27,6 +30,22 @@ def add_member(engine, course_id, role, granted_by):
     member = add_user(engine, f"member-{uuid4().hex[:8]}")
     courses.grant_course_role(engine, course_id, member.id, role, granted_by.id)
     return member
+
+
+def add_video(
+    engine, course_id, uploader_id, *, video_id=None, uploaded_at=_UPLOADED_AT, status="draft", size_bytes=1024,
+):
+    video_id = video_id or uuid4()
+    filename = f"lecture-{video_id.hex[-6:]}.mp4"
+    with engine.begin() as connection:
+        connection.execute(
+            models.videos.insert().values(
+                video_id=video_id, course_id=course_id, uploaded_by=uploader_id,
+                title=filename.removesuffix(".mp4"), original_filename=filename, uploaded_at=uploaded_at,
+                video_status=status, size_bytes=size_bytes, media_type="video/mp4", storage_key=f"{course_id}/{video_id}.mp4",
+            )
+        )
+    return video_id
 
 
 def mp4_probe_report(
