@@ -16,6 +16,16 @@ export interface CourseListItem extends Course {
   role: CourseRole
 }
 
+export type GrantableCourseRole = 'ta' | 'student'
+
+export interface CourseMember {
+  userId: string
+  username: string
+  role: CourseRole
+  createdAt: string
+  updatedAt: string
+}
+
 export type VideoStatus = 'draft' | 'pending_review' | 'published'
 
 export interface CourseVideo {
@@ -31,24 +41,27 @@ export class ApiError extends Error {
   readonly status: number
   readonly detail: Readonly<Record<string, unknown>>
 
-  constructor(status: number, detail: Readonly<Record<string, unknown>> = {}) {
+  constructor(status: number, detail: Readonly<Record<string, unknown>> | string = {}) {
     super(`HTTP ${status}`)
+    this.name = 'ApiError'
     this.status = status
-    this.detail = detail
+    this.detail = typeof detail === 'string' ? { code: detail } : detail
   }
+
+  get code(): string | undefined {
+    return typeof this.detail.code === 'string' ? this.detail.code : undefined
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 async function request(path: string, options?: RequestInit): Promise<Response> {
   const response = await fetch(`/api${path}`, options)
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null)
-    let detail: Record<string, unknown> = {}
-    if (typeof payload === 'object' && payload !== null && 'detail' in payload) {
-      const value = payload.detail
-      if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-        detail = value as Record<string, unknown>
-      }
-    }
+    const detail = isRecord(payload) && isRecord(payload.detail) ? payload.detail : {}
     throw new ApiError(response.status, detail)
   }
   return response
@@ -195,4 +208,68 @@ export async function checkHealth(): Promise<void> {
   if (typeof data !== 'object' || data === null || !('status' in data) || data.status !== 'ok') {
     throw new Error('服务状态响应不符合约定')
   }
+}
+
+function isCourseRole(value: unknown): value is CourseRole {
+  return value === 'teacher' || value === 'ta' || value === 'student'
+}
+
+function readCourseMember(payload: unknown): CourseMember {
+  if (
+    !isRecord(payload) ||
+    typeof payload.user_id !== 'string' ||
+    typeof payload.username !== 'string' ||
+    !isCourseRole(payload.role) ||
+    typeof payload.created_at !== 'string' ||
+    typeof payload.updated_at !== 'string'
+  ) throw new Error('无法识别课程成员响应')
+  return {
+    userId: payload.user_id,
+    username: payload.username,
+    role: payload.role,
+    createdAt: payload.created_at,
+    updatedAt: payload.updated_at,
+  }
+}
+
+function courseMembersPath(courseId: string): string {
+  return `/courses/${encodeURIComponent(courseId)}/members`
+}
+
+export async function listCourseMembers(courseId: string): Promise<CourseMember[]> {
+  const payload: unknown = await (await request(courseMembersPath(courseId))).json()
+  if (!isRecord(payload) || !Array.isArray(payload.items)) {
+    throw new Error('无法识别课程成员列表响应')
+  }
+  return payload.items.map(readCourseMember)
+}
+
+export async function lookupCourseMemberAccount(courseId: string, username: string): Promise<UserIdentity> {
+  const query = new URLSearchParams({ username })
+  return readIdentity(await request(`${courseMembersPath(courseId)}/lookup?${query.toString()}`))
+}
+
+export interface GrantCourseMemberResult {
+  member: CourseMember
+  created: boolean
+}
+
+export async function grantCourseMember(
+  courseId: string,
+  userId: string,
+  role: GrantableCourseRole,
+): Promise<GrantCourseMemberResult> {
+  const response = await request(courseMembersPath(courseId), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user_id: userId, role }),
+  })
+  return {
+    member: readCourseMember(await response.json()),
+    created: response.status === 201,
+  }
+}
+
+export async function revokeCourseMember(courseId: string, userId: string): Promise<void> {
+  await request(`${courseMembersPath(courseId)}/${encodeURIComponent(userId)}`, { method: 'DELETE' })
 }

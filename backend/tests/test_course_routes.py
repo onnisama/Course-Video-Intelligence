@@ -1,4 +1,4 @@
-"""课程创建、编辑和列表接口的测试。"""
+"""课程创建、编辑、列表和详情接口的测试。"""
 
 from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
@@ -12,7 +12,7 @@ from app import auth, auth_routes, course_routes, courses, models
 from app.courses import CourseRole
 from app.engine import EngineUnavailable
 from app.main import create_app
-from tests.support import add_course, add_user
+from tests.support import add_course, add_member, add_user
 
 ORIGIN = "http://127.0.0.1:5173"
 COOKIE = auth_routes.get_auth_cookie_name()
@@ -174,11 +174,112 @@ def test_list_courses_returns_empty_list_without_memberships(client, engine):
     assert response.json() == {"items": []}
 
 
+@pytest.mark.parametrize("role", [CourseRole.STUDENT, CourseRole.TA], ids=["student", "ta"])
+def test_list_courses_reflects_membership_revocation_without_relogin(client, engine, role):
+    teacher = add_user(engine, "teacher-revoke", can_create_course=True)
+    revoked_course = add_course(engine, teacher)
+    retained_course = add_course(engine, teacher)
+    member = add_member(engine, revoked_course, role, teacher)
+    courses.grant_course_role(engine, retained_course, member.id, role, teacher.id)
+    sign_in(client, engine, member)
+
+    before = client.get("/api/courses")
+    assert before.status_code == 200
+    before_items = {item["id"]: item for item in before.json()["items"]}
+    assert {course_id: item["role"] for course_id, item in before_items.items()} == {
+        str(revoked_course): role.value,
+        str(retained_course): role.value,
+    }
+    detail_before = client.get(f"/api/courses/{revoked_course}")
+    assert detail_before.status_code == 200
+    assert detail_before.json() == before_items[str(revoked_course)]
+
+    courses.revoke_course_role(engine, revoked_course, member.id)
+
+    after = client.get("/api/courses")
+    assert after.status_code == 200
+    assert after.json() == {"items": [before_items[str(retained_course)]]}
+    denied = client.get(f"/api/courses/{revoked_course}")
+    assert denied.status_code == 403
+    assert denied.json() == {"detail": {"code": "FORBIDDEN"}}
+    assert denied.headers["cache-control"] == "no-store"
+
+    retained = client.get(f"/api/courses/{retained_course}")
+    assert retained.status_code == 200
+    assert retained.json() == before_items[str(retained_course)]
+    identity = client.get("/api/auth/me")
+    assert identity.status_code == 200
+    assert identity.json() == member.model_dump(mode="json")
+
+
 def test_list_courses_requires_session(client):
     response = client.get("/api/courses")
 
     assert response.status_code == 401
     assert response.json() == {"detail": {"code": "AUTH_REQUIRED"}}
+
+
+@pytest.mark.parametrize("role", list(CourseRole))
+def test_read_course_returns_only_authorized_course_details(client, engine, role):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    other_teacher = add_user(engine, "teacher-b", can_create_course=True)
+    own_course = add_course(engine, teacher)
+    other_course = add_course(engine, other_teacher)
+    member = teacher if role == CourseRole.TEACHER else add_member(engine, own_course, role, teacher)
+    sign_in(client, engine, member)
+
+    response = client.get(f"/api/courses/{own_course}")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    record = courses.get_course(engine, own_course)
+    detail = response.json()
+    assert detail["id"] == str(own_course)
+    assert detail["title"] == record.title
+    assert detail["role"] == role.value
+    assert datetime.fromisoformat(detail["created_at"]) == record.created_at
+    assert datetime.fromisoformat(detail["updated_at"]) == record.updated_at
+    for unavailable_course in (other_course, uuid4()):
+        denied = client.get(f"/api/courses/{unavailable_course}")
+        assert denied.status_code == 403
+        assert denied.json() == {"detail": {"code": "FORBIDDEN"}}
+        assert denied.headers["cache-control"] == "no-store"
+
+
+def test_read_course_requires_session(client, engine):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    course_id = add_course(engine, teacher)
+
+    response = client.get(f"/api/courses/{course_id}")
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": {"code": "AUTH_REQUIRED"}}
+
+
+def test_read_course_rejects_invalid_course_id(client, engine):
+    account = add_user(engine, "member-a")
+    sign_in(client, engine, account)
+
+    response = client.get("/api/courses/not-a-uuid")
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "INVALID_REQUEST"}}
+
+
+def test_read_course_does_not_expose_database_errors(client, engine, monkeypatch):
+    teacher = add_user(engine, "teacher-a", can_create_course=True)
+    course_id = add_course(engine, teacher)
+    sign_in(client, engine, teacher)
+
+    def unavailable_course(*_args):
+        raise sa.exc.SQLAlchemyError("合成数据库故障")
+
+    monkeypatch.setattr(courses, "get_course_for_user", unavailable_course)
+    response = client.get(f"/api/courses/{course_id}")
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": "COURSE_UNAVAILABLE"}}
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_update_course_renames_for_teacher(client, engine):

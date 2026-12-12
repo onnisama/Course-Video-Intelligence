@@ -37,6 +37,7 @@ role = require_course_permission(engine, identity, course_id, CourseAction.VIDEO
 - `identity` 来自登录会话（`FR-CRS-01`），只包含账号 ID 和账号名；接口不接受客户端提交的角色或权限字段，因此不存在通过请求体提权的路径。
 - 返回值为解析出的课程角色，供需要区分教师和助教的后续逻辑使用。
 - 创建课程另有 `require_course_creation_permission`；`courses.create_course` 在事务内再校验一次授权，缺少授权时不会写入课程。
+- 课程列表与详情在读取课程信息的同一个查询中检查账号启用状态和课程成员关系。`GET /api/courses/{course_id}` 对无权访问和课程不存在统一返回 `403 FORBIDDEN`。撤销后，原会话的下一次请求按最新成员关系校验。 [Issue #27](https://github.com/onnisama/Course-Video-Intelligence/issues/27)
 
 ## 授权方式
 
@@ -79,3 +80,9 @@ role = require_course_permission(engine, identity, course_id, CourseAction.VIDEO
 
 - 发布状态（草稿、待审核、已发布）不属于角色权限。学生端播放、检索和章节跳转须在角色校验通过后再校验目标视频的发布状态，见 #18、#27。
 - 本模块只提供数据模型、成员关系读写和权限判定，课程创建与编辑接口见 #48，成员管理接口见 #24，学生课程入口见 #25。
+
+## #27 联调验收
+
+- 课程列表与详情已经有接口回归用例。覆盖非成员读取、未登录访问，以及撤销后同一会话立即失去目标课程权限。通过教师成员管理界面或 HTTP 撤销后的联调随 #24 接入。
+- 视频列表和播放接口接入后，逐项验证未登录、跨课程、未发布内容和撤销后直接请求播放链接的访问限制。 [#9 上传](https://github.com/onnisama/Course-Video-Intelligence/issues/9) · [#10 已上传视频](https://github.com/onnisama/Course-Video-Intelligence/issues/10) · [#25 学生课程入口](https://github.com/onnisama/Course-Video-Intelligence/issues/25)
+- 审核和检索接口接入后，验证跨课程写入被拒绝且数据无变化。检索结果与命中数只统计本课已发布且调用者有权读取的内容。 [#18 审核发布](https://github.com/onnisama/Course-Video-Intelligence/issues/18) · [#28 课内字幕检索](https://github.com/onnisama/Course-Video-Intelligence/issues/28)

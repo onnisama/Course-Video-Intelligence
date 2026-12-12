@@ -15,7 +15,9 @@ import {
   type UserIdentity,
 } from './api'
 import CourseVideos from './CourseVideos.vue'
+import CourseMembersPanel from './components/CourseMembersPanel.vue'
 import { useCourseList } from './courseList'
+import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
 
 const ROLE_LABELS: Record<CourseRole, string> = { teacher: '教师', ta: '助教', student: '学生' }
 
@@ -45,6 +47,7 @@ function roleLabel(role: CourseRole): string {
 
 function resetCourseSession(): void {
   courseSessionId++
+  resetDefaultCourseMemberPendingStore()
   resetCourses()
   newTitle.value = ''
   creating.value = false
@@ -239,11 +242,13 @@ onMounted(() => {
           </button>
         </form>
         <CourseVideos
-          :key="selectedCourse.id"
+          :key="`videos-${selectedCourse.id}`"
           :course-id="selectedCourse.id"
           :can-upload="selectedCourse.role === 'teacher'"
           @session-expired="returnToLogin('登录会话已失效，请重新登录。')"
         />
+        <CourseMembersPanel v-if="selectedCourse.role === 'teacher'"
+                            :key="`members-${selectedCourse.id}`" :course-id="selectedCourse.id" />
       </section>
       <template v-else>
         <p v-if="coursesLoading" role="status">正在加载课程…</p>

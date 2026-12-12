@@ -106,13 +106,14 @@ def require_authenticated_session(token: str | None) -> AuthenticatedSession:
 
 
 def require_same_origin(request: Request) -> None:
+    """拒绝缺少 Origin 或跨源的同源写操作。"""
     origin = f"{request.url.scheme}://{request.url.netloc}"
     if request.headers.getlist("origin") != [origin]:
         raise _error(403, "ORIGIN_FORBIDDEN")
 
 
-def build_current_user_dependency(cookie_name: str):
-    """构造读取会话并返回当前账号的依赖，供其他路由模块复用。"""
+def build_current_user_dependency(cookie_name: str) -> Callable[..., auth.UserIdentity]:
+    """构造从指定会话 Cookie 读取当前身份的 FastAPI 依赖。"""
     SessionToken = Annotated[str | None, Cookie(alias=cookie_name)]
 
     def require_current_user(token: SessionToken = None) -> auth.UserIdentity:

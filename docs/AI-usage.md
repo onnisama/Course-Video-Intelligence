@@ -522,7 +522,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 ##### AI-A-019｜课程管理 PR 评审修订
 
 - **日期：** 2026-12-11
-- **项目阶段：** v0.1 基础平台开发（编码、测试、文档）。
+- **项目阶段：** v0.1 基础平台开发
 - **AI 工具及模型：** Codex
 - **使用目的：** 修复 PR #52 评审指出的课程列表竞态、创建课程响应和 `503` 契约问题，并补齐 Issue #48 的课程管理入口。
 - **输入内容摘要：** PR #52 的评审意见、Issue #48 验收标准、仓库中的 Vue 页面、FastAPI 课程路由、课程数据访问代码、OpenAPI 契约及测试夹具。联调使用合成账号和课程数据。
@@ -532,6 +532,48 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **验证方式与结果：** 后端目录运行 `python -m pytest -q`，93 项通过。前端目录运行 `pnpm test`，2 项通过，`pnpm run build` 通过。根目录运行 `python docs/design/check_openapi.py` 和 `git diff --check`，均通过。Playwright 使用连接隔离内存 SQLite 的 FastAPI，验证建课、管理入口、改名后刷新、切换账号后旧课程响应失效，以及学生账号无管理入口。PostgreSQL 联调待验证。
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 用请求序号忽略迟到的课程列表响应，退出时清空课程状态。建课事务同时写入课程和教师关系，提交后直接返回记录。契约补充 `AUTH_UNAVAILABLE`，并说明它与 `COURSE_UNAVAILABLE` 的触发条件。教师可从课程列表打开管理界面并修改名称。
+
+##### AI-A-020｜课程成员管理合并与联调
+
+- **日期：** 2026-12-11
+- **项目阶段：** v0.1 基础平台开发
+- **AI 工具及模型：** Codex
+- **使用目的：** 同步 PR #53 与最新 dev，解决冲突并核验 Issue #24 的成员管理流程。
+- **输入内容摘要：** PR #53、Issue #24、已合入 dev 的 PR #52、成员管理与课程管理的代码和契约。联调使用合成账号和课程。
+- **AI 产出：** 合并冲突修订、教师课程成员入口、旧面板授权失效保护、浏览器验收和 PR 评审评论。
+- **AI 参与比例估计：** 90%
+- **人工审核：** 审核确定冲突解决。
+- **验证方式与结果：** 后端 pytest 107 项、前端 pnpm test 2 项、pnpm run build、OpenAPI 校验及差异检查通过。Playwright 使用 FastAPI 和隔离内存 SQLite，验证教师入口、授权、改角色、撤销、跨课隔离和换号后迟到的查找响应。PostgreSQL 浏览器联调待验证。
+- **处理结论：** 采纳。
+- **修改或拒绝说明：** 两组路由和契约同时保留。课程成员面板接入所选课程的教师管理入口。账号查询期间离开面板后，迟到的结果不继续触发授权。
+
+##### AI-A-021｜课程权限撤销的会话回归测试
+
+- **日期：** 2026-12-11
+- **项目阶段：** v0.1 基础平台开发
+- **AI 工具及模型：** Codex
+- **使用目的：** 为 #27 补充课程成员权限撤销后的同一会话接口回归。
+- **输入内容摘要：** Issue #27、当前 `dev` 的课程列表与会话接口、现有课程测试及隔离数据库夹具。 [Issue #27](https://github.com/onnisama/Course-Video-Intelligence/issues/27)
+- **AI 产出：** 学生和助教两组回归用例，覆盖撤销课程即时从列表消失、保留其他课程以及原会话仍可查询当前身份。
+- **AI 参与比例估计：** 90%
+- **人工审核：** 核对撤销前后的接口断言和测试范围。
+- **验证方式与结果：** 后端定向测试 2 项、全量 pytest 95 项、前端 `pnpm test` 2 项、`pnpm run build`、OpenAPI 校验和差异检查通过。临时将撤销服务替换为空操作，两组用例均在课程列表断言处按预期失败。本机 Docker 未运行，PostgreSQL 连通性和迁移检查待验证。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 沿用隔离 SQLite 和登录会话夹具。通过现有课程服务撤销授权，再用同一客户端请求 `GET /api/courses` 和 `GET /api/auth/me`。教师通过成员管理接口撤销后的联调随 #53 接入。
+
+##### AI-A-022｜课程详情访问控制
+
+- **日期：** 2026-12-11
+- **项目阶段：** v0.1 基础平台开发
+- **AI 工具及模型：** Codex
+- **使用目的：** 实现 #27 的课程详情读权限，补齐跨课程和撤销后的接口回归。
+- **输入内容摘要：** Issue #27、SRS `NFR-CRS-01`、课程角色权限设计、现有课程与会话接口以及隔离测试夹具。 [Issue #27](https://github.com/onnisama/Course-Video-Intelligence/issues/27)
+- **AI 产出：** 课程详情路由、受成员关系约束的课程查询、接口测试、OpenAPI 契约及后续联调验收清单。
+- **AI 参与比例估计：** 90%
+- **人工审核：** 核对课程详情的响应契约和权限断言。
+- **验证方式与结果：** 30 项课程接口测试、101 项后端测试、2 项前端测试、前端构建、OpenAPI 校验及差异检查通过。运行时接口的操作 ID 与错误状态码同契约一致。Alembic 离线生成至 `0003` 的 PostgreSQL 迁移 SQL 成功。Docker 引擎未就绪，真实 PostgreSQL 联调待验证。
+- **处理结论：** 修改并采纳。
+- **修改或拒绝说明：** 用同一查询读取课程资料并约束启用状态和成员关系。无权与不存在的课程统一返回 `403`。撤销后原会话仍能访问其他获授权课程。成员管理页面、视频、审核与检索接入后补做跨模块验收。
 
 #### 成员 B：
 
@@ -766,6 +808,48 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **验证方式与结果：** 使用 VS Code PlantUML 插件成功导出 `视频状态图.png` 与 `内容审核与发布-类图片段.png`；人工目视核验主链、分支、多重性与注释均无文字遮挡或飞线，对照 SRS §4.4 与 §6.2 核对状态及约束一致。待课上组间互查后定稿。
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 拒绝首版中引入关系表外键字段（`目标类型`/`目标编号`）等过低抽象细节，拒绝在正式类图注释中保留「合图/补充」等内部协作话术及重复的功能点编号；针对 Smetana 渲染出现的多重性挤压、平行边报错与连线跨跳问题，经多轮调整后定稿。
+
+##### AI-D-006｜课程成员管理前后端、契约与测试实现
+
+- **日期：** 2026-12-10
+- **项目阶段：** 编码与测试
+- **AI 工具及模型：** Antigravity（Gemini 4 Neon） & DeepSeek Harness（DeepSeek-V4.1-Flash）
+- **使用目的：** 按 Issue `#24`（`FR-CRS-04` / `UC-CRS-04`）和经团队评审的设计方案，在 `feature/course-members` 分支实现课程成员管理的后端接口、OpenAPI 契约、单元测试与前端成员管理面板。
+- **输入内容摘要：** Issue `#24`、`#48`、`#49`、已合入 `dev` 的 `courses.py` / `permissions.py` / `auth_routes.py` / `course-permissions.md` / `openapi.yaml`、`PR #52` 接口与前端风格参考及仓库工程规范（不含密钥、真实用户数据或课程媒体）。
+- **AI 产出：** 新增 `backend/app/engine.py`、`backend/app/course_members.py`、`backend/app/course_member_routes.py`、`backend/tests/test_course_members.py` 与 `frontend/src/components/CourseMembersPanel.vue`，更新 `backend/app/auth_routes.py`、`backend/app/main.py`、`docs/design/openapi.yaml`、`frontend/src/api.ts` 与 `frontend/src/App.vue`，实现成员列表、受限账号精确查 `user_id`、授予/调整学生或助教角色及撤销权限的完整前后端与 14 项接口边界测试。
+- **AI 参与比例估计：** 约 75%；AI 负责按已评审契约生成前后端代码、OpenAPI 更新与测试用例并完成一轮安全与并发收口，成员 D 负责前置接口方案设计、边界裁定、人工审查代码与本地端到端验收。
+- **人工审核：** 成员 D 审阅全部 11 个改动文件、OpenAPI 契约变更与前端组件交互，并在本地隔离环境（Docker `postgres:17.12-bookworm`）按验收清单逐项操作浏览器，核对成员列表排序、授予与角色调整提示、撤销二次确认、教师行保护、错误码映射及权限隔离。
+- **验证方式与结果：** 在主工作区隔离环境实跑：`python ../docs/design/check_openapi.py` 输出 `openapi.yaml: OK`；`python -m pytest -q` 81 passed（含新增 14 项课程成员接口与权限边界测试）；核对 FastAPI `/openapi.json` 注册路径与契约一致；`pnpm run typecheck` 与 `pnpm run build` 通过。本地 PostgreSQL 17.12 上 `python -m alembic current --check-heads` 为 `0003 (head)`，`seed_course_roles` 灌入 3 教师/3 助教/3 学生与一门课程后完成浏览器验收：成员列表按教师→助教→学生排序并显示授权时间；查询 `extra-user` 返回 200、授予学生 `201`、转助教与转回学生均 `200`、撤销 `204`，教师行无操作按钮；查询不存在账号 `404 USER_NOT_FOUND`、授予 `teacher1` `409 CANNOT_MODIFY_TEACHER_ROLE`、非法课程 ID `422 INVALID_REQUEST`、格式合法但不存在的 UUID `403 FORBIDDEN`；`assistant1` 与 `student1` 加载同一课程均返回 `403 FORBIDDEN`，退出登录后成员面板随会话卸载。其中最后一项由同源接口重放复核，与浏览器端其余用例结果一致。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 复核初版实现后做了 4 处收口修订：将写操作 `Origin` 同源校验提前至会话与权限查询之前以与 `auth_routes.py` 及 `#48` 保持一致；将 `auth_routes.build_current_user_dependency` 恢复为单参数签名并将 `503 COURSE_UNAVAILABLE` 映射留在成员路由侧以降低与 PR `#52` 的合并冲突；将 `grant_course_member` 改为单事务内调用 `courses._grant_course_role` 并读取用户名以消除提交后再查的并发竞态；前端改为依据服务端 `201/200` 状态码区分授予与角色调整提示，并在账号输入框变更时自动清理旧查询结果。
+
+##### AI-D-007｜PR #53 评审缺陷修复与前端并发状态回归测试
+
+- **日期：** 2026-12-11
+- **项目阶段：** 编码与测试（PR 评审修订）
+- **AI 工具及模型：** Antigravity（Gemini 4 Neon / Gemini 4 Hydrogen） & DeepSeek Harness（DeepSeek-V4.1-Flash）
+- **使用目的：** 响应 PR `#53` 两轮人工代码评审意见及独立对抗性走查发现的前端并发状态缺陷，修复课程成员管理列表刷新竞态、撤销后刷新失败残留行与并发写提示覆盖问题，并补齐前端回归测试与后端空字节边界校验。
+- **输入内容摘要：** PR `#53` 评审评论、已同步 `dev` 的 `feature/course-members` 分支前后端成员管理代码、`frontend/src/courseList.ts` 与 `frontend/test/courseList.test.mjs` 测试写法及仓内工程规范（不含密钥、真实用户数据或课程媒体）。
+- **AI 产出：** 新增 `frontend/src/courseMemberList.ts`（`useCourseMemberList` 与 `useCourseMembersManager` 状态机）与 `frontend/test/courseMemberList.test.mjs`（22 项前端并发与状态恢复回归测试），重构 `frontend/src/components/CourseMembersPanel.vue`（接入状态机并在刷新失败时提供「重新刷新」重试入口），并在 `backend/app/course_members.py` 与 `backend/tests/test_course_members.py` 补齐账号精确查询的 `\x00` 非法字符拦截（`422 INVALID_REQUEST`）。
+- **AI 参与比例估计：** 约 75%；AI 负责抽离可测状态机、多轮缺陷修复、独立对抗性走查及编写 22 项前端回归测试，成员 D 负责协调评审口径、组织跨会话对抗核验、审阅变更并决定修复范围与提交节奏。
+- **人工审核：** 成员 D 结合 PR `#53` 两轮评审意见与独立对抗性核验报告逐项确认 6 项前端状态缺陷与 1 项后端空字节边界，审核三笔修复提交（`2124c54`、`18c1afc`、`64651aa`）的代码与回归用例。
+- **验证方式与结果：** 第一轮提交 `2124c54` 已通过 GitHub Actions 4 项 CI 及评审人浏览器复测（旧列表刷新不再覆写撤销结果）；最新提交 `64651aa` 在主工作区隔离环境实跑：`pnpm run test` 24 passed（含原有 `courseList` 2 项与新增 `courseMemberList` 22 项）、`pnpm run typecheck` 通过、`pnpm run build` 通过；`python ../docs/design/check_openapi.py` 输出 `openapi.yaml: OK`；`python -m pytest -q` 107 passed。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 过程共识别并纠正三类 AI 初版缺陷：① 第一轮抽离 `refreshMembers` 时漏写 `finally` 复位 `loading`，导致初始加载被刷新取代时加载态卡死，复核时补齐；② 第二轮引入全局 `operationVersion / latestFeedbackSeq` 解决同成员旧写覆写提示后，经独立对抗性走查暴露出跨成员并发写被静默吞掉、同成员撤销失败 `503` 压制先发改角色 `200` 及 `lookupAccount` 与写操作互吞等副作用，拒绝保留全局锁方案，重构为按 `userId` 维度仅记录成功写操作完成序号并将 `lookupAccount` 脱离写序号竞争；③ 同步补齐 `upsertMember` 本地即时更新、`changeRole` 遇过时/停用错误触发刷新、缓存命中 `USER_NOT_FOUND` 清 `lookupResult`、保留 `refreshError` 重试按钮及挂起 `retryRefresh` 防锁死等收口修改。
+
+##### AI-D-008｜PR #53 跨面板重开写互斥修复与隔离浏览器对抗测试
+
+- **日期：** 2026-12-11
+- **项目阶段：** 编码与测试（PR 评审修订）
+- **AI 工具及模型：** Antigravity（Gemini 4 Neon）
+- **使用目的：** 响应 PR `#53` 第 3、4 轮评审意见（先完成同面板互斥 `e360ddd`，再修复「返回课程列表后重开同一门课导致在途改角色请求失去互斥保护」），并在本地隔离 SQLite 与真实浏览器环境下执行对抗性联调验证。
+- **输入内容摘要：** PR `#53` 评审记录与提交历史、`frontend/src/courseMemberList.ts`、`frontend/src/components/CourseMembersPanel.vue`、`frontend/src/App.vue`、`frontend/test/courseMemberList.test.mjs` 及后端隔离测试夹具结构（不含密钥、真实用户数据或课程媒体）。
+- **AI 产出：** 在 `frontend/src/courseMemberList.ts` 抽离会话级共享在途写操作追踪器（`createCourseMemberPendingStore` / `defaultCourseMemberPendingStore` / `resetDefaultCourseMemberPendingStore`），接入 `CourseMembersPanel.vue` 与 `App.vue` 退出登录清理边界，在 `frontend/test/courseMemberList.test.mjs` 新增 8 项跨面板与生命周期回归用例，并在本地临时 scratch 目录编写隔离 SQLite + Playwright Chromium 6 场景对抗测试脚本完成实测。
+- **AI 参与比例估计：** 约 75%；AI 负责根因分析、共享在途状态机实现、8 项前端单测与 6 场景隔离浏览器对抗测试编写及执行，成员 D 负责方案审核、确认隔离测试范围与代码验收。
+- **人工审核：** 成员 D 审核修复方案、4 个前端改动文件、回归用例覆盖面及 6 项本地隔离浏览器对抗测试结果，并授权提交推送与回复 PR。
+- **验证方式与结果：** 前端实跑 `node --test` 32 passed（含原 24 项与新增 8 项）、`vue-tsc --noEmit` 通过、`vite build` 构建通过；后端实跑 `pytest -q` 107 passed、`check_openapi.py` 输出 `openapi.yaml: OK`；本地隔离 SQLite + Playwright headless Chromium 实跑 6 项对抗场景全部通过（涵盖 A 第 4 轮延迟 `POST` 返回重开复现、延迟 `DELETE` 跨重开、跨课程隔离、同面板互斥及撤销 `204` + 刷新 `503` 重试、卸载后 `POST 503` 解锁、退出登录清理与旧会话 `401` 拦截）。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 实施前拒绝在 `upsertMember` 更新既有成员时改为重排数组，保留 `courseMemberList.test.mjs` 已验收的「就地替换既有成员」契约；另在本地隔离浏览器对抗测试脚本中纠正了 SQLite UUID 查询误用 `hex(cm.course_id)` 导致返回空映射的问题，并补加 `teacher1` 存在性断言与请求头捕获，确保数据库校验与退出登录 `401` 断言真实有效。
 
 ## 7. 迭代检查与违规处理
 
