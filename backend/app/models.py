@@ -71,3 +71,28 @@ course_members = sa.Table(
     sa.CheckConstraint("role IN ('teacher', 'ta', 'student')", name="ck_course_members_role"),
     sa.UniqueConstraint("course_id", "user_id", name="uq_course_members_course_user"),
 )
+
+videos = sa.Table(
+    "videos",
+    metadata,
+    sa.Column("video_id", sa.Uuid(), primary_key=True),
+    sa.Column(
+        "course_id", sa.Uuid(), sa.ForeignKey("courses.id", name="fk_videos_course_id"), nullable=False,
+    ),
+    sa.Column(
+        "uploaded_by", sa.Uuid(), sa.ForeignKey("users.id", name="fk_videos_uploaded_by"), nullable=False,
+    ),
+    sa.Column("title", sa.Text(), nullable=False),
+    sa.Column("original_filename", sa.Text(), nullable=False),
+    sa.Column("uploaded_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("video_status", sa.Text(), nullable=False, server_default="draft"),
+    sa.Column("size_bytes", sa.BigInteger(), nullable=False),
+    sa.Column("media_type", sa.Text(), nullable=False),
+    sa.Column("storage_key", sa.Text(), nullable=False),
+    sa.Column("idempotency_key", sa.String(64), nullable=True),
+    sa.CheckConstraint("video_status IN ('draft', 'pending_review', 'published')", name="ck_videos_video_status"),
+    sa.CheckConstraint("size_bytes > 0", name="ck_videos_size_bytes_positive"),
+    sa.UniqueConstraint("storage_key", name="uq_videos_storage_key"),
+    sa.UniqueConstraint("course_id", "uploaded_by", "idempotency_key", name="uq_videos_upload_key"),
+    sa.Index("ix_videos_course_uploaded_at", "course_id", "uploaded_at"),
+)

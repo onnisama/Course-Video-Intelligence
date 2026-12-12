@@ -14,6 +14,7 @@ import {
   type CourseRole,
   type UserIdentity,
 } from './api'
+import CourseVideos from './CourseVideos.vue'
 import CourseMembersPanel from './components/CourseMembersPanel.vue'
 import { useCourseList } from './courseList'
 import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
@@ -33,10 +34,12 @@ const { courses, coursesLoading, coursesError, loadCourses, resetCourses } = use
 let courseSessionId = 0
 const newTitle = ref('')
 const creating = ref(false)
-const editingId = ref<string | null>(null)
+const selectedCourseId = ref<string | null>(null)
 const editingTitle = ref('')
 const savingId = ref<string | null>(null)
-const managedCourse = computed(() => courses.value.find(course => course.id === editingId.value))
+const selectedCourse = computed(() => courses.value.find(
+  course => course.id === selectedCourseId.value && (course.role === 'teacher' || course.role === 'ta'),
+))
 
 function roleLabel(role: CourseRole): string {
   return ROLE_LABELS[role]
@@ -49,7 +52,7 @@ function resetCourseSession(): void {
   newTitle.value = ''
   creating.value = false
   savingId.value = null
-  cancelEdit()
+  closeCourse()
 }
 
 async function restoreSession(): Promise<void> {
@@ -90,16 +93,21 @@ async function submitLogin(): Promise<void> {
   }
 }
 
+async function returnToLogin(message = ''): Promise<void> {
+  user.value = null
+  resetCourseSession()
+  error.value = message
+  await nextTick()
+  usernameInput.value?.focus()
+}
+
 async function submitLogout(): Promise<void> {
   if (submitting.value) return
   submitting.value = true
   error.value = ''
   try {
     await logout()
-    user.value = null
-    resetCourseSession()
-    await nextTick()
-    usernameInput.value?.focus()
+    await returnToLogin()
   } catch {
     error.value = '退出失败，请重试。'
   } finally {
@@ -130,13 +138,13 @@ async function submitCreate(): Promise<void> {
   }
 }
 
-function startEdit(course: CourseListItem): void {
-  editingId.value = course.id
+function openCourse(course: CourseListItem): void {
+  selectedCourseId.value = course.id
   editingTitle.value = course.title
 }
 
-function cancelEdit(): void {
-  editingId.value = null
+function closeCourse(): void {
+  selectedCourseId.value = null
   editingTitle.value = ''
 }
 
@@ -147,9 +155,9 @@ async function submitRename(course: CourseListItem): Promise<void> {
   savingId.value = course.id
   coursesError.value = ''
   try {
-    await renameCourse(course.id, title)
+    const updated = await renameCourse(course.id, title)
     if (session !== courseSessionId) return
-    cancelEdit()
+    editingTitle.value = updated.title
     await loadCourses()
   } catch (failure) {
     if (session !== courseSessionId) return
@@ -219,18 +227,28 @@ onMounted(() => {
         <p class="hint">教师可以创建课程，并修改自己管理的课程名称。</p>
       </header>
 
-      <section v-if="managedCourse" class="course-settings" aria-labelledby="course-settings-title">
-        <h3 id="course-settings-title">管理课程 · {{ managedCourse.title }}</h3>
-        <form class="inline-form" @submit.prevent="submitRename(managedCourse)">
+      <section v-if="selectedCourse" class="course-settings" aria-labelledby="course-settings-title">
+        <header class="course-settings-head">
+          <h3 id="course-settings-title">
+            {{ selectedCourse.role === 'teacher' ? '管理课程' : '查看视频' }} · {{ selectedCourse.title }}
+          </h3>
+          <button class="link" type="button" :disabled="!!savingId" @click="closeCourse">返回课程列表</button>
+        </header>
+        <form v-if="selectedCourse.role === 'teacher'" class="inline-form" @submit.prevent="submitRename(selectedCourse)">
           <label for="course-name">课程名称</label>
           <input id="course-name" v-model="editingTitle" maxlength="200" required :disabled="!!savingId">
           <button class="primary compact" type="submit" :disabled="!!savingId || !editingTitle.trim()">
             {{ savingId ? '保存中…' : '保存' }}
           </button>
-          <button class="link" type="button" :disabled="!!savingId" @click="cancelEdit">返回课程列表</button>
         </form>
-        <CourseMembersPanel v-if="managedCourse.role === 'teacher'"
-                            :key="managedCourse.id" :course-id="managedCourse.id" />
+        <CourseVideos
+          :key="`videos-${selectedCourse.id}`"
+          :course-id="selectedCourse.id"
+          :can-upload="selectedCourse.role === 'teacher'"
+          @session-expired="returnToLogin('登录会话已失效，请重新登录。')"
+        />
+        <CourseMembersPanel v-if="selectedCourse.role === 'teacher'"
+                            :key="`members-${selectedCourse.id}`" :course-id="selectedCourse.id" />
       </section>
       <template v-else>
         <p v-if="coursesLoading" role="status">正在加载课程…</p>
@@ -240,8 +258,12 @@ onMounted(() => {
             <span class="course-title">{{ course.title }}</span>
             <span class="role" :data-role="course.role">{{ roleLabel(course.role) }}</span>
             <button v-if="course.role === 'teacher'" class="link" type="button"
-                    :aria-label="`管理课程 ${course.title}`" @click="startEdit(course)">
+                    :aria-label="`管理课程 ${course.title}`" @click="openCourse(course)">
               管理课程
+            </button>
+            <button v-else-if="course.role === 'ta'" class="link" type="button"
+                    :aria-label="`查看视频 ${course.title}`" @click="openCourse(course)">
+              查看视频
             </button>
           </li>
         </ul>
@@ -385,7 +407,8 @@ input {
 .role[data-role='teacher'] { border-color: var(--accent); color: var(--accent); }
 
 .course-settings { margin-top: 1.75rem; padding: 1rem; border: 1px solid var(--rule); }
-.course-settings h3 { margin: 0 0 1rem; overflow-wrap: anywhere; }
+.course-settings-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5rem 1rem; margin-bottom: 1rem; }
+.course-settings h3 { margin: 0; overflow-wrap: anywhere; }
 .inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; width: 100%; }
 .inline-form input { flex: 1 1 12rem; min-height: 2.5rem; }
 

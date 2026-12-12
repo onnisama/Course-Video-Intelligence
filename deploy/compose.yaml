@@ -30,6 +30,10 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-course_video_integration}
       POSTGRES_USER: ${POSTGRES_USER:-course_video_integration}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the deployment environment file}
+      VIDEO_STORAGE_DIR: /app/media
+      VIDEO_MAX_UPLOAD_BYTES: "${VIDEO_MAX_UPLOAD_BYTES:-1073741824}"
+    volumes:
+      - video_data:/app/media
     networks:
       - default
       - database
@@ -46,6 +50,8 @@ services:
 
   web:
     image: course-video-integration-web:${INTEGRATION_IMAGE_TAG:-local}
+    environment:
+      VIDEO_MAX_UPLOAD_BYTES: "${VIDEO_MAX_UPLOAD_BYTES:-1073741824}"
     build:
       context: ..
       dockerfile: frontend/Dockerfile
@@ -65,6 +71,7 @@ services:
 
 volumes:
   postgres_data:
+  video_data:
 
 networks:
   database:

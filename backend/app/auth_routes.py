@@ -1,6 +1,7 @@
 """同源浏览器的登录、身份查询和退出接口。"""
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from functools import lru_cache
 from http.cookies import CookieError, SimpleCookie
 import re
@@ -21,6 +22,19 @@ from app.engine import EngineUnavailable, get_engine
 DEFAULT_COOKIE_NAME = "coursemind_session"
 COOKIE_PATH = "/api"
 NO_STORE = {"Cache-Control": "no-store"}
+
+
+class AuthUnavailable(HTTPException):
+    """会话数据库引擎不可用时的认证错误。"""
+
+    def __init__(self) -> None:
+        super().__init__(503, detail={"code": "AUTH_UNAVAILABLE"}, headers=NO_STORE)
+
+
+@dataclass(frozen=True)
+class AuthenticatedSession:
+    identity: auth.UserIdentity
+    engine: Engine
 
 
 def get_auth_cookie_name() -> str:
@@ -78,7 +92,17 @@ def _auth_engine() -> Engine:
     try:
         return get_engine()
     except EngineUnavailable:
-        raise _error(503, "AUTH_UNAVAILABLE") from None
+        raise AuthUnavailable() from None
+
+
+def require_authenticated_session(token: str | None) -> AuthenticatedSession:
+    if token is None:
+        raise _error(401, "AUTH_REQUIRED")
+    engine = _auth_engine()
+    identity = auth.read_session(engine, token)
+    if identity is None:
+        raise _error(401, "AUTH_REQUIRED")
+    return AuthenticatedSession(identity, engine)
 
 
 def require_same_origin(request: Request) -> None:
@@ -93,9 +117,7 @@ def build_current_user_dependency(cookie_name: str) -> Callable[..., auth.UserId
     SessionToken = Annotated[str | None, Cookie(alias=cookie_name)]
 
     def require_current_user(token: SessionToken = None) -> auth.UserIdentity:
-        if token is None or (identity := auth.read_session(_auth_engine(), token)) is None:
-            raise _error(401, "AUTH_REQUIRED")
-        return identity
+        return require_authenticated_session(token).identity
 
     return require_current_user
 

@@ -107,7 +107,7 @@
 
 ## 本地运行
 
-每位组员可在自己的电脑上按下面顺序启动并验收登录功能。首次使用从仓库根目录开始；每段命令注明了执行目录。
+每位组员可在自己的电脑上按下面顺序启动并验收登录、课程和视频管理功能。首次使用从仓库根目录开始；每段命令注明了执行目录。
 
 ### 环境要求
 
@@ -117,6 +117,7 @@
 | Node.js | 24 | 前端构建与开发服务器 |
 | pnpm | 11.1.1 | 前端包管理器，版本由 `frontend/package.json` 的 `packageManager` 字段固定 |
 | Docker Compose | 支持 `up --wait` | 启动本地 PostgreSQL |
+| FFmpeg / ffprobe | 支持 MP4 | 本机运行后端时用 `ffprobe` 校验视频，Docker 后端镜像已内置 |
 
 ### 1. 启动本地 PostgreSQL
 
@@ -162,7 +163,7 @@ python -m alembic upgrade head
 python -m alembic current --check-heads
 ```
 
-连接检查应输出 `1`，迁移状态应显示 `0003 (head)`。迁移创建账号、登录会话、课程和课程成员表，测试账号通过下列命令另行创建。
+连接检查应输出 `1`，迁移状态应显示 `0005 (head)`。迁移创建账号、登录会话、课程、课程成员和视频表，测试账号通过下列命令另行创建。
 
 在同一个 `backend/` 终端创建本地测试账号。按提示自设测试密码，输入时终端不会显示字符。已有同名测试账号时，可用原密码登录，或换一个测试账号名。
 
@@ -235,6 +236,26 @@ pnpm run typecheck   # TypeScript 类型检查
 pnpm run build       # 类型检查 + 生产构建，产物在 frontend/dist/
 ```
 
+### 7. 验收视频上传与列表
+
+直接在本机运行 FastAPI 时，在仓库根目录的 `.env` 中将 `VIDEO_STORAGE_DIR` 设为仓库外的可写绝对路径。运行 `ffprobe -version` 确认后端能找到该程序，也可以用 `FFPROBE_PATH` 指定可执行文件路径。修改环境变量后重启后端。使用容器时，按[本地容器验收步骤](deploy/README.md#本地验收视频上传与列表)启动。
+
+在临时目录用 FFmpeg 生成一段合成样片，或选用已有的合规 MP4 样片。
+
+```bash
+ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=25" -f lavfi -i "sine=frequency=440:sample_rate=48000" -t 8 -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac sample-upload.mp4
+```
+
+1. 用 `teacher1` 登录，在合成课程点「管理课程」，上传样片。上传返回 `201`，列表自动刷新，显示视频名称、原文件名、上传时间和「草稿」状态。
+2. 用 `assistant1` 登录，在同一课程点「查看视频」，核对同一条上传记录。仅有学生权限的 `student1` 无法查询管理侧列表，直接请求该列表应返回 `403 FORBIDDEN`。
+3. 分别检查格式不支持、音视频数据缺失和带损坏媒体包的普通及分片 MP4 样片。预期返回 `415 UNSUPPORTED_VIDEO_FORMAT`，页面提示支持的格式，列表条数保持原值。
+4. 在隔离环境把 `VIDEO_MAX_UPLOAD_BYTES` 改成小于合规样片大小的值，重启后端，再上传同一份样片。预期返回 `413 VIDEO_TOO_LARGE`，页面提示单文件上限，列表条数保持原值。测试后恢复原配置。
+5. 验证首次上传已入库但页面未收到响应的场景。在保留文件和标题的情况下重试，接口返回同一个视频 ID，列表只出现一条上传记录。
+
+与 #24 的成员管理联调时，用同一个助教会话查询两门课程。课程 A 授权前返回 `403`，授权后返回 `200`，撤销后再次返回 `403`。该会话对另一个已获授权的课程仍能查询。
+
+单文件上限仍以 **1 GiB（1,073,741,824 字节）** 为候选值。由团队在目标联调环境用接近上限的合成文件验证上传和存储后定案。 [#9 上传](https://github.com/onnisama/Course-Video-Intelligence/issues/9) · [#10 视频列表](https://github.com/onnisama/Course-Video-Intelligence/issues/10)
+
 ### 持续集成
 
 `.github/workflows/ci.yml` 在 push 和 Pull Request 时运行 OpenAPI 契约校验、后端测试、数据库连接与迁移检查、前端类型检查与构建。后端任务使用专用的临时 PostgreSQL 服务，校验连接、执行迁移并检查所有最新版本均已应用。
@@ -243,7 +264,7 @@ pnpm run build       # 类型检查 + 生产构建，产物在 frontend/dist/
 
 ## Ubuntu 服务器生产部署
 
-使用 `docker-compose.prod.yml` 运行前端、FastAPI 和 PostgreSQL。Vue 构建产物由 Nginx 提供，浏览器通过同源的 `/api/` 访问 FastAPI。Nginx 保留请求的 `/api/` 路径，前端深链接则回退到 `index.html`。入口只发布 `80:80`，FastAPI 和 PostgreSQL 使用容器内网。PostgreSQL 的命名卷与本地和联调环境隔离。
+使用 `docker-compose.prod.yml` 运行前端、FastAPI 和 PostgreSQL。Vue 构建产物由 Nginx 提供，浏览器通过同源的 `/api/` 访问 FastAPI。Nginx 保留请求的 `/api/` 路径，前端深链接则回退到 `index.html`。入口只发布 `80:80`，FastAPI 和 PostgreSQL 使用容器内网。生产环境使用独立的 `postgres_data` 和 `video_data` 命名卷。视频存储、上传限制和样片检查见[容器验收步骤](deploy/README.md#本地验收视频上传与列表)。
 
 ### 1. 检出待部署的代码
 
