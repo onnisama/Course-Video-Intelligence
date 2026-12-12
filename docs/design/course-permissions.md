@@ -83,6 +83,6 @@ role = require_course_permission(engine, identity, course_id, CourseAction.VIDEO
 
 ## #27 联调验收
 
-- 课程列表与详情已经有接口回归用例。覆盖非成员读取、未登录访问，以及撤销后同一会话立即失去目标课程权限。通过教师成员管理界面或 HTTP 撤销后的联调随 #24 接入。
+- 课程列表与详情的接口回归覆盖非成员读取和未登录访问。教师通过 #24 的成员管理接口撤销学生或助教权限后，原会话读取本课详情返回 `403`，列表仅保留其他获授权课程，其他课程详情仍可读取。
 - 视频列表和播放接口接入后，逐项验证未登录、跨课程、未发布内容和撤销后直接请求播放链接的访问限制。 [#9 上传](https://github.com/onnisama/Course-Video-Intelligence/issues/9) · [#10 已上传视频](https://github.com/onnisama/Course-Video-Intelligence/issues/10) · [#25 学生课程入口](https://github.com/onnisama/Course-Video-Intelligence/issues/25)
 - 审核和检索接口接入后，验证跨课程写入被拒绝且数据无变化。检索结果与命中数只统计本课已发布且调用者有权读取的内容。 [#18 审核发布](https://github.com/onnisama/Course-Video-Intelligence/issues/18) · [#28 课内字幕检索](https://github.com/onnisama/Course-Video-Intelligence/issues/28)
