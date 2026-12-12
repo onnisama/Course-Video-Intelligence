@@ -4,13 +4,13 @@
 开发阶段暂用的 1 GiB 单文件上限。FFPROBE_PATH 可指定 ffprobe 可执行文件。
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-import json
 import logging
 from pathlib import Path, PureWindowsPath
 import subprocess
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryFile
 from typing import BinaryIO
 from uuid import UUID, uuid4
 
@@ -79,31 +79,48 @@ def _copy_with_size_limit(source: BinaryIO, destination: BinaryIO, max_bytes: in
     return size_bytes
 
 
-def _validate_mp4(path: Path, ffprobe: str) -> None:
-    # ffprobe 的 MOV 解封装器同时支持 MP4 等容器，需再核对容器标识和音视频编码。
-    probe = subprocess.run(
-        [
-            ffprobe, "-v", "error", "-f", "mov",
-            "-enable_drefs", "0", "-use_absolute_path", "0", "-protocol_whitelist", "file",
-            "-count_packets",
-            "-show_entries",
-            "format_tags=major_brand:stream=codec_type,codec_name,nb_read_packets,nb_frames:stream_disposition=attached_pic",
-            "-of", "json", "-i", str(path),
-        ],
-        capture_output=True, encoding="utf-8", timeout=60, check=False,
-    )
-    if probe.returncode != 0 or probe.stderr:
-        raise _unsupported_format()
-    try:
-        metadata = json.loads(probe.stdout)
-    except json.JSONDecodeError as exc:
-        raise VideoUploadError(503, "VIDEO_SERVICE_UNAVAILABLE") from exc
+def _read_mp4_report(report: Iterable[str]) -> tuple[str | None, list[dict[str, str]]]:
+    major_brand = None
+    streams = []
+    for line in report:
+        section, _, fields = line.rstrip("\r\n").partition("|")
+        if section == "packet":
+            # FFprobe 的 compact 格式把本次选中的 flags 字段放在包的附加数据之前。
+            flags_field = fields.split("|", 1)[0]
+            if not flags_field.startswith("flags="):
+                raise VideoUploadError(503, "VIDEO_SERVICE_UNAVAILABLE")
+            if "C" in flags_field.removeprefix("flags="):
+                raise _unsupported_format()
+        elif section in {"stream", "format"}:
+            values = dict(field.split("=", 1) for field in fields.split("|") if "=" in field)
+            if section == "stream":
+                streams.append(values)
+            else:
+                major_brand = values.get("tag:major_brand")
+    return major_brand, streams
 
-    major_brand = metadata.get("format", {}).get("tags", {}).get("major_brand")
-    streams = metadata.get("streams", [])
+
+def _validate_mp4(path: Path, ffprobe: str) -> None:
+    # 包标记和流信息在同一次扫描中生成，使用临时报告避免在内存中累积各包的输出。
+    with TemporaryFile(mode="w+t", encoding="utf-8") as report:
+        probe = subprocess.run(
+            [
+                ffprobe, "-v", "error", "-f", "mov",
+                "-enable_drefs", "0", "-use_absolute_path", "0", "-protocol_whitelist", "file",
+                "-count_packets", "-show_packets", "-show_entries",
+                "packet=flags:format_tags=major_brand:"
+                "stream=codec_type,codec_name,nb_read_packets,nb_frames:stream_disposition=attached_pic",
+                "-of", "compact", "-i", str(path),
+            ],
+            stdout=report, stderr=subprocess.PIPE, encoding="utf-8", timeout=60, check=False,
+        )
+        if probe.returncode != 0 or probe.stderr:
+            raise _unsupported_format()
+        report.seek(0)
+        major_brand, streams = _read_mp4_report(report)
     video_streams = [
         stream for stream in streams
-        if stream.get("codec_type") == "video" and not stream.get("disposition", {}).get("attached_pic")
+        if stream.get("codec_type") == "video" and stream.get("disposition:attached_pic") != "1"
     ]
     audio_streams = [stream for stream in streams if stream.get("codec_type") == "audio"]
     if (

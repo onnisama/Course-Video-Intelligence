@@ -2,7 +2,6 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
-import json
 from pathlib import Path
 from subprocess import CompletedProcess
 from threading import Barrier
@@ -13,7 +12,7 @@ import pytest
 import sqlalchemy as sa
 
 from app import models, video_upload
-from tests.support import add_course, add_user
+from tests.support import add_course, add_user, mp4_probe_report
 
 # 单元测试由 ffprobe 的替身提供合成媒体元数据。
 _SAMPLE = b"synthetic upload payload"
@@ -28,18 +27,14 @@ def storage_settings(tmp_path, monkeypatch):
 
 @pytest.fixture
 def mp4_probe(monkeypatch):
-    metadata = {
-        "format": {"tags": {"major_brand": "isom"}},
-        "streams": [
-            {
-                "codec_type": "video", "codec_name": "h264", "nb_frames": "20", "nb_read_packets": "20",
-                "disposition": {"attached_pic": 0},
-            },
-            {"codec_type": "audio", "codec_name": "aac", "nb_frames": "40", "nb_read_packets": "40"},
-        ],
-    }
-    probe = Mock(return_value=CompletedProcess([], 0, json.dumps(metadata)))
-    monkeypatch.setattr(video_upload.subprocess, "run", probe)
+    probe = Mock(return_value=CompletedProcess([], 0, mp4_probe_report()))
+
+    def write_probe_report(command, *, stdout, **kwargs):
+        result = probe(command, **kwargs)
+        stdout.write(result.stdout)
+        return result
+
+    monkeypatch.setattr(video_upload.subprocess, "run", write_probe_report)
     return probe
 
 
@@ -82,11 +77,8 @@ def test_415_for_small_non_video_named_mp4(storage_settings, mp4_probe):
 def test_415_for_unsupported_container_or_codecs(
     storage_settings, mp4_probe, major_brand, video_codec, audio_codec,
 ):
-    metadata = json.loads(mp4_probe.return_value.stdout)
-    metadata["format"]["tags"]["major_brand"] = major_brand
-    metadata["streams"][0]["codec_name"] = video_codec
-    metadata["streams"][1]["codec_name"] = audio_codec
-    mp4_probe.return_value = CompletedProcess([], 0, json.dumps(metadata))
+    report = mp4_probe_report(brand=major_brand, video_codec=video_codec, audio_codec=audio_codec)
+    mp4_probe.return_value = CompletedProcess([], 0, report)
 
     with pytest.raises(video_upload.VideoUploadError) as failure:
         video_upload.save_video_upload(uuid4(), "lecture.mp4", BytesIO(_SAMPLE))
@@ -96,13 +88,12 @@ def test_415_for_unsupported_container_or_codecs(
 
 
 @pytest.mark.parametrize(
-    ("declared", "readable", "stderr"),
-    [("40", "N/A", ""), ("40", "39", ""), ("40", "40", "partial file")],
+    ("readable", "stderr"),
+    [("N/A", ""), ("39", ""), ("40", "partial file")],
 )
-def test_incomplete_media_removes_staging_file(storage_settings, mp4_probe, declared, readable, stderr):
-    metadata = json.loads(mp4_probe.return_value.stdout)
-    metadata["streams"][1].update(nb_frames=declared, nb_read_packets=readable)
-    mp4_probe.return_value = CompletedProcess([], 0, json.dumps(metadata), stderr)
+def test_incomplete_media_removes_staging_file(storage_settings, mp4_probe, readable, stderr):
+    report = mp4_probe_report(audio_readable=readable)
+    mp4_probe.return_value = CompletedProcess([], 0, report, stderr)
 
     with pytest.raises(video_upload.VideoUploadError) as failure:
         video_upload.save_video_upload(uuid4(), "lecture.mp4", BytesIO(_SAMPLE))
@@ -113,10 +104,8 @@ def test_incomplete_media_removes_staging_file(storage_settings, mp4_probe, decl
 
 
 def test_fragmented_mp4_can_have_readable_packets_without_declared_total(storage_settings, mp4_probe):
-    metadata = json.loads(mp4_probe.return_value.stdout)
-    for stream in metadata["streams"]:
-        stream["nb_frames"] = "N/A"
-    mp4_probe.return_value = CompletedProcess([], 0, json.dumps(metadata))
+    report = mp4_probe_report(fragmented=True)
+    mp4_probe.return_value = CompletedProcess([], 0, report)
 
     video = video_upload.save_video_upload(uuid4(), "lecture.mp4", BytesIO(_SAMPLE))
 

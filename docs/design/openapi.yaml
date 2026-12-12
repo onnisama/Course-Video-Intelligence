@@ -580,7 +580,7 @@ paths:
                 file:
                   type: string
                   format: binary
-                  description: 每次提交一个非空视频文件。服务端检查实际文件字节数、容器、音视频编码及可读取的媒体数据。
+                  description: 每次提交一个非空视频文件。服务端检查实际文件字节数、容器、音视频编码和媒体数据，并拒绝有损坏数据包的文件。
                 title:
                   type: string
                   description: 视频显示名称。省略或去除首尾空白后为空时，使用原文件名。

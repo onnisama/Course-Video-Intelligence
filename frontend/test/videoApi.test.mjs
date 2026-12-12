@@ -90,6 +90,7 @@ for (const [status, detail] of [
     await assert.rejects(uploadCourseVideo(courseId, file, ''), (error) => {
       assert.ok(error instanceof ApiError)
       assert.equal(error.status, status)
+      assert.equal(error.code, detail.code)
       assert.deepEqual(error.detail, detail)
       return true
     })

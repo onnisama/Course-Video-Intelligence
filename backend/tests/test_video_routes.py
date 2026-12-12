@@ -2,7 +2,6 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-import json
 from pathlib import Path
 from secrets import token_urlsafe
 from subprocess import CompletedProcess
@@ -16,11 +15,21 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app import auth, auth_routes, courses, models, permissions, video_upload
 from app.main import create_app
-from tests.support import add_course, add_user
+from tests.support import add_course, add_user, mp4_probe_report
 
 _ORIGIN = "http://127.0.0.1:5173"
 _MEDIA = b"synthetic mp4 fixture"
+_FRAGMENTED_MEDIA = b"fragmented fixture"
 _TRUNCATED_MEDIA = _MEDIA[:-4]
+_CORRUPT_MEDIA = b"corrupt mp4 fixture"
+_CORRUPT_FRAGMENTED_MEDIA = b"corrupt fmp4 fixture"
+_MEDIA_REPORTS = {
+    _MEDIA: mp4_probe_report(),
+    _FRAGMENTED_MEDIA: mp4_probe_report(fragmented=True),
+    _TRUNCATED_MEDIA: mp4_probe_report(audio_readable="N/A"),
+    _CORRUPT_MEDIA: mp4_probe_report(packet_flags="_C"),
+    _CORRUPT_FRAGMENTED_MEDIA: mp4_probe_report(fragmented=True, packet_flags="_C"),
+}
 
 
 @dataclass(frozen=True)
@@ -44,21 +53,13 @@ def upload(engine, monkeypatch, tmp_path):
     monkeypatch.setenv("AUTH_COOKIE_NAME", "fixture_video_session")
     monkeypatch.setattr(auth_routes, "_auth_engine", lambda: engine)
 
-    def probe(command, **kwargs):
-        data = Path(command[-1]).read_bytes()
-        if data not in (_MEDIA, _TRUNCATED_MEDIA):
-            return CompletedProcess(command, 1, "")
-        metadata = {
-            "format": {"tags": {"major_brand": "isom"}},
-            "streams": [
-                {"codec_type": "video", "codec_name": "h264", "nb_frames": "20", "nb_read_packets": "20"},
-                {
-                    "codec_type": "audio", "codec_name": "aac", "nb_frames": "40",
-                    "nb_read_packets": "40" if data == _MEDIA else "N/A",
-                },
-            ],
-        }
-        return CompletedProcess(command, 0, json.dumps(metadata))
+    def probe(command, *, stdout, **kwargs):
+        report = _MEDIA_REPORTS.get(Path(command[-1]).read_bytes())
+        if report is None:
+            return CompletedProcess(command, 1)
+        assert "-show_packets" in command
+        stdout.write(report)
+        return CompletedProcess(command, 0)
 
     monkeypatch.setattr(video_upload.subprocess, "run", probe)
     password = token_urlsafe(24)
@@ -93,10 +94,11 @@ def _assert_no_upload(engine, upload):
     assert not any(path.is_file() for path in upload.media_dir.rglob("*"))
 
 
+@pytest.mark.parametrize("media", [_MEDIA, _FRAGMENTED_MEDIA], ids=["mp4", "fragmented-mp4"])
 @pytest.mark.parametrize(("title", "expected"), [(None, "lecture.mp4"), ("  ", "lecture.mp4"), ("  第一讲  ", "第一讲")])
-def test_teacher_upload_returns_saved_draft(engine, upload, title, expected):
+def test_teacher_upload_returns_saved_draft(engine, upload, title, expected, media):
     _sign_in(upload, upload.teacher.username)
-    response = _send_video(upload, title=title)
+    response = _send_video(upload, title=title, body=media)
 
     assert response.status_code == 201
     result = response.json()
@@ -112,10 +114,10 @@ def test_teacher_upload_returns_saved_draft(engine, upload, title, expected):
     assert row["uploaded_by"] == upload.teacher.id
     assert row["title"] == expected
     assert row["video_status"] == "draft"
-    assert row["size_bytes"] == len(_MEDIA)
+    assert row["size_bytes"] == len(media)
     assert row["media_type"] == "video/mp4"
     assert row["storage_key"] == f"{upload.course_id}/{result['video_id']}.mp4"
-    assert (upload.media_dir / row["storage_key"]).read_bytes() == _MEDIA
+    assert (upload.media_dir / row["storage_key"]).read_bytes() == media
     assert not list(upload.media_dir.rglob("*.part"))
 
 
@@ -178,10 +180,14 @@ def test_small_unsupported_media_returns_415(engine, upload):
     _assert_no_upload(engine, upload)
 
 
-def test_truncated_mp4_is_rejected_without_a_file_or_list_record(engine, upload):
+@pytest.mark.parametrize(
+    "media", [_TRUNCATED_MEDIA, _CORRUPT_MEDIA, _CORRUPT_FRAGMENTED_MEDIA],
+    ids=["missing-packets", "corrupt-mp4-packet", "corrupt-fragmented-mp4-packet"],
+)
+def test_damaged_mp4_is_rejected_without_a_file_or_list_record(engine, upload, media):
     _sign_in(upload, upload.teacher.username)
 
-    response = _send_video(upload, body=_TRUNCATED_MEDIA)
+    response = _send_video(upload, body=media)
 
     assert response.status_code == 415
     assert response.json()["detail"]["code"] == "UNSUPPORTED_VIDEO_FORMAT"
