@@ -24,6 +24,28 @@ def list_uploaded_videos(engine: Engine, course_id: UUID) -> list[RowMapping]:
         return list(connection.execute(statement).mappings())
 
 
+def _published_in_course(course_id: UUID) -> sa.ColumnElement[bool]:
+    return sa.and_(_COLUMNS.course_id == course_id, _COLUMNS.video_status == "published")
+
+
+def list_published_videos(engine: Engine, course_id: UUID) -> list[RowMapping]:
+    """返回本课已发布视频的学生端列表字段。"""
+    statement = sa.select(_COLUMNS.video_id, _COLUMNS.title, _COLUMNS.video_status).where(
+        _published_in_course(course_id),
+    ).order_by(_COLUMNS.uploaded_at.desc(), _COLUMNS.video_id.asc())
+    with engine.connect() as connection:
+        return list(connection.execute(statement).mappings())
+
+
+def published_video_storage_key(engine: Engine, course_id: UUID, video_id: UUID) -> str | None:
+    """返回目标课程下指定已发布视频的存储键。"""
+    statement = sa.select(_COLUMNS.storage_key).where(
+        _published_in_course(course_id), _COLUMNS.video_id == video_id,
+    )
+    with engine.connect() as connection:
+        return connection.execute(statement).scalar_one_or_none()
+
+
 def find_upload_receipt(
     engine: Engine, course_id: UUID, uploaded_by: UUID, idempotency_key: str | None,
 ) -> dict[str, str | UUID | datetime] | None:

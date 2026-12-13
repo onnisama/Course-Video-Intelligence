@@ -1,6 +1,6 @@
-"""课程视频上传与已上传记录查询接口。"""
+"""课程视频管理与学生观看接口。"""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.security import APIKeyCookie
 from pydantic import BaseModel, Field, field_validator
@@ -15,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import auth_routes, permissions, video_upload, videos
+from app import auth_routes, permissions, video_playback, video_upload, videos
 from app.courses import PermissionDenied
 
 _UPLOAD_BODY = {
@@ -34,6 +35,34 @@ _UPLOAD_BODY = {
         },
     },
 }
+
+
+_NO_STORE_OPENAPI = {"Cache-Control": {"schema": {"type": "string", "const": "no-store"}}}
+_STUDENT_VIDEO_ERRORS = {
+    status: {"model": auth_routes.ErrorResponse, "description": description, "headers": _NO_STORE_OPENAPI}
+    for status, description in (
+        (401, "需要有效的登录会话"),
+        (403, "缺少目标课程的视频观看权限"),
+        (422, "路径中的 UUID 格式不合法"),
+        (503, "视频服务暂不可用"),
+    )
+}
+
+
+_VIDEO_RANGE_HEADER = {
+    "description": "字节区间及完整文件大小。",
+    "required": True,
+    "schema": {"type": "string"},
+}
+_VIDEO_STREAM_HEADERS = {
+    **_NO_STORE_OPENAPI,
+    "Accept-Ranges": {"required": True, "schema": {"type": "string", "const": "bytes"}},
+    "Content-Length": {"required": True, "schema": {"type": "integer", "format": "int64", "minimum": 1}},
+}
+
+
+def _video_error(status: int, code: str) -> HTTPException:
+    return HTTPException(status, detail={"code": code}, headers=auth_routes.NO_STORE)
 
 
 class VideoSummary(BaseModel):
@@ -56,6 +85,17 @@ class VideoUploadResponse(VideoSummary):
 
 class VideoListResponse(BaseModel):
     items: list[VideoSummary]
+
+
+class PublishedCourseVideo(BaseModel):
+    video_id: UUID
+    title: str
+    video_status: Literal["published"]
+    duration_seconds: Annotated[float | None, Field(ge=0)]
+
+
+class PublishedCourseVideoList(BaseModel):
+    items: list[PublishedCourseVideo]
 
 
 class VideoTooLargeDetail(BaseModel):
@@ -84,13 +124,13 @@ class CourseVideoRoute(APIRoute):
             try:
                 return await handler(request)
             except RequestValidationError:
-                raise HTTPException(422, detail={"code": "INVALID_REQUEST"}) from None
+                raise _video_error(422, "INVALID_REQUEST") from None
             except PermissionDenied:
-                raise HTTPException(403, detail={"code": "FORBIDDEN"}) from None
+                raise _video_error(403, "FORBIDDEN") from None
             except video_upload.VideoUploadError as exc:
-                raise HTTPException(exc.status_code, detail=exc.detail) from exc
+                raise HTTPException(exc.status_code, detail=exc.detail, headers=auth_routes.NO_STORE) from exc
             except (auth_routes.AuthUnavailable, SQLAlchemyError):
-                raise HTTPException(503, detail={"code": "VIDEO_SERVICE_UNAVAILABLE"}) from None
+                raise _video_error(503, "VIDEO_SERVICE_UNAVAILABLE") from None
 
         return handle
 
@@ -109,6 +149,30 @@ def create_video_router(cookie_name: str) -> APIRouter:
             session.engine, session.identity, course_id, permissions.CourseAction.VIDEO_UPLOAD,
         )
         return session
+
+    def require_published_video_permission(course_id: UUID, session: Session) -> auth_routes.AuthenticatedSession:
+        permissions.require_course_permission(
+            session.engine, session.identity, course_id, permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
+        )
+        return session
+
+    PublishedVideoSession = Annotated[
+        auth_routes.AuthenticatedSession, Depends(require_published_video_permission),
+    ]
+
+    def open_published_video(
+        course_id: UUID, video_id: UUID, session: PublishedVideoSession,
+    ) -> Iterator[video_playback.VideoMedia]:
+        storage_key = videos.published_video_storage_key(session.engine, course_id, video_id)
+        if storage_key is None:
+            raise _video_error(404, "VIDEO_NOT_FOUND")
+        try:
+            with video_playback.open_media(storage_key) as media:
+                yield media
+        except video_playback.VideoMediaUnavailable:
+            raise _video_error(503, "VIDEO_SERVICE_UNAVAILABLE") from None
+
+    PlaybackMedia = Annotated[video_playback.VideoMedia, Depends(open_published_video, scope="request")]
 
     @router.post(
         "/{course_id}/videos",
@@ -183,5 +247,60 @@ def create_video_router(cookie_name: str) -> APIRouter:
         rows = videos.list_uploaded_videos(session.engine, course_id)
         response.headers.update(auth_routes.NO_STORE)
         return VideoListResponse(items=[VideoSummary.model_validate(row) for row in rows])
+
+    @router.get(
+        "/{course_id}/published-videos",
+        operation_id="listPublishedCourseVideos",
+        summary="学生查看本课已发布视频",
+        responses={
+            200: {"description": "返回本课已发布视频或空列表", "headers": _NO_STORE_OPENAPI},
+            **_STUDENT_VIDEO_ERRORS,
+        },
+    )
+    def list_published(course_id: UUID, response: Response, session: PublishedVideoSession) -> PublishedCourseVideoList:
+        rows = videos.list_published_videos(session.engine, course_id)
+        response.headers.update(auth_routes.NO_STORE)
+        return PublishedCourseVideoList(
+            items=[PublishedCourseVideo.model_validate({**row, "duration_seconds": None}) for row in rows],
+        )
+
+    @router.get(
+        "/{course_id}/videos/{video_id}/playback",
+        operation_id="playPublishedCourseVideo",
+        summary="学生播放本课已发布视频",
+        response_class=Response,
+        openapi_extra={
+            "parameters": [
+                {"name": "Range", "in": "header", "required": False, "schema": {"type": "string"}},
+            ],
+        },
+        responses={
+            200: {
+                "description": "返回完整 MP4",
+                "headers": _VIDEO_STREAM_HEADERS,
+                "content": {"video/mp4": {}},
+            },
+            206: {
+                "description": "返回请求的单段 MP4 字节",
+                "headers": {**_VIDEO_STREAM_HEADERS, "Content-Range": _VIDEO_RANGE_HEADER},
+                "content": {"video/mp4": {}},
+            },
+            404: {
+                "model": auth_routes.ErrorResponse,
+                "description": "指定的已发布视频不在目标课程中",
+                "headers": _NO_STORE_OPENAPI,
+            },
+            416: {
+                "model": auth_routes.ErrorResponse,
+                "description": "字节范围无法满足",
+                "headers": {**_NO_STORE_OPENAPI, "Content-Range": _VIDEO_RANGE_HEADER},
+            },
+            **_STUDENT_VIDEO_ERRORS,
+        },
+    )
+    def play_published(request: Request, media: PlaybackMedia) -> StreamingResponse:
+        # 播放响应没有缓存校验器，带 If-Range 时按完整文件处理。
+        range_header = ",".join(request.headers.getlist("range")) if "if-range" not in request.headers else ""
+        return video_playback.stream_media(media, range_header)
 
     return router

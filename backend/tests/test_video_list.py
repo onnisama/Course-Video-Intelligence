@@ -10,13 +10,12 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import auth, auth_routes, courses, models, permissions
+from app import auth, auth_routes, courses, permissions
 from app.main import create_app
-from tests.support import add_course
+from tests.support import add_course, add_video
 
 _ORIGIN = "http://127.0.0.1:5173"
 _COOKIE_NAME = "fixture_video_list_session"
-_UPLOADED_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 @dataclass(frozen=True)
@@ -53,30 +52,16 @@ def _sign_in(fixture, account):
     assert response.status_code == 200
 
 
-def _add_video(engine, course_id, uploader_id, *, video_id=None, uploaded_at=_UPLOADED_AT, status="draft"):
-    video_id = video_id or uuid4()
-    filename = f"lecture-{video_id.hex[-6:]}.mp4"
-    with engine.begin() as connection:
-        connection.execute(
-            models.videos.insert().values(
-                video_id=video_id, course_id=course_id, uploaded_by=uploader_id,
-                title=filename.removesuffix(".mp4"), original_filename=filename, uploaded_at=uploaded_at,
-                video_status=status, size_bytes=1024, media_type="video/mp4", storage_key=f"{course_id}/{video_id}.mp4",
-            )
-        )
-    return video_id
-
-
 def test_teacher_lists_only_target_course_in_stable_order(engine, course_list):
     teacher = course_list.teacher
     course_id = course_list.course_id
     newer = datetime(2026, 1, 2, tzinfo=UTC)
-    older_id = _add_video(engine, course_id, teacher.id, video_id=UUID(int=1), status="published")
-    later_id = _add_video(engine, course_id, teacher.id, video_id=UUID(int=3), uploaded_at=newer)
-    earlier_id = _add_video(
+    older_id = add_video(engine, course_id, teacher.id, video_id=UUID(int=1), status="published")
+    later_id = add_video(engine, course_id, teacher.id, video_id=UUID(int=3), uploaded_at=newer)
+    earlier_id = add_video(
         engine, course_id, teacher.id, video_id=UUID(int=2), uploaded_at=newer, status="pending_review",
     )
-    _add_video(engine, course_list.other_course_id, teacher.id, uploaded_at=newer)
+    add_video(engine, course_list.other_course_id, teacher.id, uploaded_at=newer)
     _sign_in(course_list, teacher)
 
     response = course_list.client.get(_url(course_id))
@@ -125,8 +110,8 @@ def test_ta_grant_and_revoke_take_effect_in_the_same_session(engine, course_list
     course_id = course_list.course_id
     other_course_id = course_list.other_course_id
     ta = auth.create_account(engine, "fixture-list-ta", course_list.password)
-    first_video = _add_video(engine, course_id, teacher.id)
-    other_video = _add_video(engine, other_course_id, teacher.id)
+    first_video = add_video(engine, course_id, teacher.id)
+    other_video = add_video(engine, other_course_id, teacher.id)
     courses.grant_course_role(engine, other_course_id, ta.id, courses.CourseRole.TA, teacher.id)
     _sign_in(course_list, ta)
     cookie = course_list.client.cookies.get(_COOKIE_NAME)
