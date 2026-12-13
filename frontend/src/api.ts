@@ -37,6 +37,12 @@ export interface CourseVideo {
   status: VideoStatus
 }
 
+export interface PublishedCourseVideo {
+  id: string
+  title: string
+  durationSeconds: number | null
+}
+
 export class ApiError extends Error {
   readonly status: number
   readonly detail: Readonly<Record<string, unknown>>
@@ -96,6 +102,20 @@ function readCourseRole(value: unknown): CourseRole {
   throw new Error('无法识别课程角色')
 }
 
+function readCourseListItem(payload: unknown): CourseListItem {
+  if (!isRecord(payload)) throw new Error('无法识别课程响应')
+  return { ...readCourse(payload), role: readCourseRole(payload.role) }
+}
+
+function isResourceId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)
+}
+
+function studentCoursePath(courseId: string): string {
+  if (!isResourceId(courseId)) throw new ApiError(422, 'INVALID_REQUEST')
+  return `/courses/${courseId}`
+}
+
 export async function login(username: string, password: string): Promise<UserIdentity> {
   return readIdentity(await request('/auth/login', {
     method: 'POST',
@@ -122,7 +142,37 @@ export async function listCourses(): Promise<CourseListItem[]> {
   if (typeof payload !== 'object' || payload === null || !('items' in payload) || !Array.isArray(payload.items)) {
     throw new Error('无法识别课程列表响应')
   }
-  return payload.items.map((item: unknown) => ({ ...readCourse(item), role: readCourseRole((item as { role?: unknown }).role) }))
+  return payload.items.map(readCourseListItem)
+}
+
+export async function getCourseDetail(courseId: string, signal?: AbortSignal): Promise<CourseListItem> {
+  const response = await request(studentCoursePath(courseId), { cache: 'no-store', signal })
+  return readCourseListItem(await response.json())
+}
+
+function readPublishedVideo(payload: unknown): PublishedCourseVideo {
+  if (!isRecord(payload)) throw new Error('无法识别已发布视频响应')
+  const { video_id, title, video_status, duration_seconds } = payload
+  if (
+    !isResourceId(video_id) || typeof title !== 'string' || video_status !== 'published' ||
+    !(duration_seconds === null ||
+      (typeof duration_seconds === 'number' && Number.isFinite(duration_seconds) && duration_seconds >= 0))
+  ) {
+    throw new Error('无法识别已发布视频响应')
+  }
+  return { id: video_id, title, durationSeconds: duration_seconds }
+}
+
+export async function listPublishedVideos(courseId: string, signal?: AbortSignal): Promise<PublishedCourseVideo[]> {
+  const response = await request(`${studentCoursePath(courseId)}/published-videos`, { cache: 'no-store', signal })
+  const payload: unknown = await response.json()
+  if (!isRecord(payload) || !Array.isArray(payload.items)) throw new Error('无法识别已发布视频列表响应')
+  return payload.items.map(readPublishedVideo)
+}
+
+export function publishedVideoPlaybackUrl(courseId: string, videoId: string): string {
+  if (!isResourceId(videoId)) throw new ApiError(422, 'INVALID_REQUEST')
+  return `/api${studentCoursePath(courseId)}/videos/${videoId}/playback`
 }
 
 export async function createCourse(title: string): Promise<Course> {
