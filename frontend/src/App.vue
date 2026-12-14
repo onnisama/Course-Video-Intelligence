@@ -72,8 +72,8 @@ async function restoreSession(): Promise<void> {
   if (user.value && studentCourseId === null) await loadCourses()
 }
 
-function refreshRestoredStudentPage(event: PageTransitionEvent): void {
-  if (!event.persisted || studentCourseId === null) return
+function refreshRestoredPage(event: PageTransitionEvent): void {
+  if (!event.persisted) return
   sessionLoading.value = true
   user.value = null
   error.value = ''
@@ -189,10 +189,10 @@ async function submitRename(course: CourseListItem): Promise<void> {
 onMounted(() => {
   void restoreSession()
   void refreshHealth()
-  window.addEventListener('pageshow', refreshRestoredStudentPage)
+  window.addEventListener('pageshow', refreshRestoredPage)
 })
 
-onBeforeUnmount(() => window.removeEventListener('pageshow', refreshRestoredStudentPage))
+onBeforeUnmount(() => window.removeEventListener('pageshow', refreshRestoredPage))
 </script>
 
 <template>
