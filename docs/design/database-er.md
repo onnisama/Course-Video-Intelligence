@@ -91,7 +91,7 @@ erDiagram
         bigint size_bytes "实际文件字节数"
         text media_type "服务端校验后的媒体类型"
         text storage_key UK "文件存储相对标识"
-        varchar idempotency_key "上传幂等键，可空"
+        varchar(64) idempotency_key "上传幂等键，可空"
     }
 ```
 
@@ -100,7 +100,8 @@ erDiagram
 - `(course_id, uploaded_by, idempotency_key)` 唯一。未携带幂等键的记录存为 NULL。
 - 按 `(course_id, uploaded_at)` 建立列表查询索引。上传时间相同时，查询按 `video_id` 固定顺序。
 - 原视频存放在 `VIDEO_STORAGE_DIR` 指定的文件目录。数据库记录元数据和唯一的 `storage_key`，由服务端按课程 ID 和视频 ID 生成。
-- **待确认的上传限制**。格式候选为 MP4（H.264 视频、AAC 音频），单文件上限候选为 1 GiB（1,073,741,824 字节），通过 `VIDEO_MAX_UPLOAD_BYTES` 配置。
+- v0.1 支持 MP4（H.264 视频、AAC 音频）。[PR #58 的本地联调](https://github.com/onnisama/Course-Video-Intelligence/pull/58#pullrequestreview-6320523870)已用合成样片验证正常播放、拖动进度条和分段读取（`206`）。
+- 单文件大小上限由 `VIDEO_MAX_UPLOAD_BYTES` 按字节配置，候选值为 1 GiB（1,073,741,824 字节）。待在目标部署环境用接近上限的样片验证上传和存储后确定。
 
 ## 更新方式
 

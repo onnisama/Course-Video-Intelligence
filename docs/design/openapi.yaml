@@ -544,8 +544,8 @@ paths:
       description: >-
         FR-VID-01 / UC-VID-01。服务端校验当前用户在目标课程中的 video:upload 权限。
         此权限由本课教师持有。
-        上传格式候选为 MP4（H.264 视频、AAC 音频），待确认播放器兼容性。
-        单文件上限由 VIDEO_MAX_UPLOAD_BYTES 按字节配置，候选值为 1 GiB（1,073,741,824 字节），待部署验证。
+        v0.1 支持 MP4（H.264 视频、AAC 音频）。
+        单文件大小上限由 VIDEO_MAX_UPLOAD_BYTES 按字节配置，候选值为 1 GiB（1,073,741,824 字节），待在目标部署环境验证上传和存储后确定。
       externalDocs:
         description: Issue #9
         url: https://github.com/onnisama/Course-Video-Intelligence/issues/9
@@ -647,8 +647,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/UnsupportedVideoFormatError'
               examples:
-                candidateFormat:
-                  summary: 上传格式候选值示例
+                supportedFormat:
+                  summary: v0.1 支持的上传格式
                   value:
                     detail:
                       code: UNSUPPORTED_VIDEO_FORMAT
@@ -783,13 +783,17 @@ paths:
                 $ref: '#/components/schemas/PublishedCourseVideoList'
               examples:
                 withVideos:
-                  summary: 已发布视频的时长可以已知或未知
+                  summary: v0.1 已发布视频列表（时长未知）
                   value:
                     items:
                       - video_id: 11111111-1111-4111-8111-111111111111
                         title: 第一讲
                         video_status: published
                         duration_seconds: null
+                withKnownDuration:
+                  summary: 时长已知时的响应示例（供后续联调参考）
+                  value:
+                    items:
                       - video_id: 33333333-3333-4333-8333-333333333333
                         title: 第二讲
                         video_status: published
@@ -816,6 +820,7 @@ paths:
         服务端对每次请求（含 Range）先校验登录会话和目标课程的 video:play_published 权限，
         再核对目标视频属于 course_id 且状态为 published。校验通过后返回 MP4 媒体字节。
         撤销该学生的课程权限后，同一会话的后续媒体请求返回 403。
+        [PR #58 的本地联调](https://github.com/onnisama/Course-Video-Intelligence/pull/58#pullrequestreview-6320523870)已用合成 MP4 样片验证正常播放、拖动进度条和分段读取（206）。
       externalDocs:
         description: 学生端播放约定（Issue #9）
         url: https://github.com/onnisama/Course-Video-Intelligence/issues/9#issuecomment-7626351370
@@ -1196,7 +1201,9 @@ components:
         duration_seconds:
           type: [number, 'null']
           minimum: 0
-          description: 视频时长，单位为秒。时长未知时保留字段并返回 null。
+          description: >-
+            视频时长以秒为单位。v0.1 始终返回 null，前端应隐藏时长。
+            接口模型允许返回非负数值，供后续版本实现视频时长提取后使用。
     PublishedCourseVideoList:
       type: object
       required: [items]
