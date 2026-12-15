@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import {
   ApiError,
@@ -15,11 +15,13 @@ import {
   type UserIdentity,
 } from './api'
 import CourseVideos from './CourseVideos.vue'
+import StudentCourses from './StudentCourses.vue'
 import CourseMembersPanel from './components/CourseMembersPanel.vue'
 import { useCourseList } from './courseList'
 import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
 
 const ROLE_LABELS: Record<CourseRole, string> = { teacher: '教师', ta: '助教', student: '学生' }
+const studentCourseId = new URLSearchParams(window.location.search).get('course')
 
 const user = ref<UserIdentity | null>(null)
 const username = ref('')
@@ -45,6 +47,10 @@ function roleLabel(role: CourseRole): string {
   return ROLE_LABELS[role]
 }
 
+function studentCourseLink(courseId: string): string {
+  return `?${new URLSearchParams({ course: courseId })}`
+}
+
 function resetCourseSession(): void {
   courseSessionId++
   resetDefaultCourseMemberPendingStore()
@@ -63,7 +69,16 @@ async function restoreSession(): Promise<void> {
   } finally {
     sessionLoading.value = false
   }
-  if (user.value) await loadCourses()
+  if (user.value && studentCourseId === null) await loadCourses()
+}
+
+function refreshRestoredPage(event: PageTransitionEvent): void {
+  if (!event.persisted) return
+  sessionLoading.value = true
+  user.value = null
+  error.value = ''
+  resetCourseSession()
+  void restoreSession()
 }
 
 async function refreshHealth(): Promise<void> {
@@ -82,7 +97,7 @@ async function submitLogin(): Promise<void> {
   error.value = ''
   try {
     user.value = await login(username.value.trim(), password.value)
-    void loadCourses()
+    if (studentCourseId === null) void loadCourses()
   } catch (failure) {
     error.value = failure instanceof ApiError && failure.status === 401
       ? '账号或密码有误，或账号当前不可用。'
@@ -174,7 +189,10 @@ async function submitRename(course: CourseListItem): Promise<void> {
 onMounted(() => {
   void restoreSession()
   void refreshHealth()
+  window.addEventListener('pageshow', refreshRestoredPage)
 })
+
+onBeforeUnmount(() => window.removeEventListener('pageshow', refreshRestoredPage))
 </script>
 
 <template>
@@ -183,11 +201,11 @@ onMounted(() => {
       <p>课程视频智能平台</p>
     </header>
 
-    <main class="layout">
+    <main class="layout" :class="{ 'student-detail': user && studentCourseId !== null }">
       <section class="intro" aria-labelledby="page-title">
-        <h1 id="page-title">{{ user ? '课程' : '登录' }}</h1>
+        <h1 id="page-title">{{ user ? (studentCourseId === null ? '课程' : '课程视频') : '登录' }}</h1>
         <p v-if="!user">使用你的项目账号访问课程平台。</p>
-        <p v-else>管理你负责的课程，或查看已加入的课程。</p>
+        <p v-else-if="studentCourseId === null">管理你负责的课程，或查看已加入的课程。</p>
       </section>
 
       <section class="panel" :aria-busy="sessionLoading || submitting">
@@ -221,7 +239,10 @@ onMounted(() => {
       </section>
     </main>
 
-    <section v-if="user" class="courses" aria-labelledby="courses-title" :aria-busy="coursesLoading">
+    <StudentCourses v-if="user && studentCourseId !== null"
+                    :key="user.id" :course-id="studentCourseId"
+                    @session-expired="returnToLogin('登录会话已失效，请重新登录。')" />
+    <section v-else-if="user" class="courses" aria-labelledby="courses-title" :aria-busy="coursesLoading">
       <header class="courses-head">
         <h2 id="courses-title">我的课程</h2>
         <p class="hint">教师可以创建课程，并修改自己管理的课程名称。</p>
@@ -265,6 +286,9 @@ onMounted(() => {
                     :aria-label="`查看视频 ${course.title}`" @click="openCourse(course)">
               查看视频
             </button>
+            <a v-else class="link" :href="studentCourseLink(course.id)" :aria-label="`进入课程 ${course.title}`">
+              进入课程
+            </a>
           </li>
         </ul>
 
@@ -341,6 +365,10 @@ button:disabled { cursor: not-allowed; }
   letter-spacing: -.04em;
 }
 .intro p { margin: 1rem 0 0; color: var(--muted); line-height: 1.65; }
+
+.layout.student-detail { align-items: center; padding-block: 1.5rem; }
+.student-detail .intro h1 { font-size: clamp(2rem, 6vw, 3.5rem); }
+.student-detail .panel { padding: 1.25rem; }
 
 .panel {
   border-block-start: 4px solid var(--accent);
