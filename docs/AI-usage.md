@@ -589,6 +589,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 采纳。
 - **修改或拒绝说明：** 沿用原有课程读取回归断言，把撤销动作替换为独立教师会话调用成员接口。学生和助教继续使用各自原会话验证本课详情、列表、其他课程和账号身份。
 
+##### AI-A-024｜v0.1 基础平台联调验收
+
+- **日期：** 2026-12-15
+- **项目阶段：** v0.1 基础平台联调与验收
+- **AI 工具及模型：** Codex
+- **使用目的：** 协助 A 核对验收基线，执行开发侧自测、交叉验收及配合验证，并整理共享验收材料。[Issue #64](https://github.com/onnisama/Course-Video-Intelligence/issues/64)
+- **输入内容摘要：** `dev@87916f9`、OpenAPI、Compose 配置、仓库测试及隔离环境中的合成账号和视频。[测试计划 PR #65](https://github.com/onnisama/Course-Video-Intelligence/pull/65) · [汇总 PR #66](https://github.com/onnisama/Course-Video-Intelligence/pull/66)
+- **AI 产出：** 临时验收脚本、自动化及容器实测记录，协助整理验收报告和共享索引。[成员 A 验收记录](testing/v0.1-acceptance/v0.1-acceptance-a.md) · [验收目录](testing/v0.1-acceptance/README.md)
+- **AI 参与比例估计：** 70%
+- **人工审核：** A 在 #64 提交了实测与交叉验收结论。D 在独立环境确认了 A 主责的 7 项用例，另外 2 项主责用例与 2 项配合用例待 B 交叉确认。[A 的执行记录](https://github.com/onnisama/Course-Video-Intelligence/issues/64#issuecomment-7728681857) · [D 的交叉验收记录](https://github.com/onnisama/Course-Video-Intelligence/issues/64#issuecomment-7733552143)
+- **验证方式与结果：** 后端 199 项、前端 46 项、前端生产构建和 OpenAPI 校验通过。A 的五个后端核心模块语句覆盖率为 445/455（约 98%）。独立 PostgreSQL、Nginx 与 Chrome 实测覆盖会话、权限、容器重建、上传上限和故障恢复。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** Docker Hub 拉取失败后使用缓存镜像层重建本地验收容器。归档时补录未覆盖语句、核对已确认与待确认的用例，并将报告与索引一并纳入共享分支的交付材料。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿
