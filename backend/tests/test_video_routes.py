@@ -23,12 +23,16 @@ _FRAGMENTED_MEDIA = b"fragmented fixture"
 _TRUNCATED_MEDIA = _MEDIA[:-4]
 _CORRUPT_MEDIA = b"corrupt mp4 fixture"
 _CORRUPT_FRAGMENTED_MEDIA = b"corrupt fmp4 fixture"
+_SHORT_MP4 = _MEDIA[:-1]
+_SHORT_FRAGMENT = _FRAGMENTED_MEDIA[:-1]
 _MEDIA_REPORTS = {
     _MEDIA: mp4_probe_report(),
     _FRAGMENTED_MEDIA: mp4_probe_report(fragmented=True),
     _TRUNCATED_MEDIA: mp4_probe_report(audio_readable="N/A"),
     _CORRUPT_MEDIA: mp4_probe_report(packet_flags="_C"),
     _CORRUPT_FRAGMENTED_MEDIA: mp4_probe_report(fragmented=True, packet_flags="_C"),
+    _SHORT_MP4: mp4_probe_report(),
+    _SHORT_FRAGMENT: mp4_probe_report(fragmented=True),
 }
 
 
@@ -53,12 +57,16 @@ def upload(engine, monkeypatch, tmp_path):
     monkeypatch.setenv("AUTH_COOKIE_NAME", "fixture_video_session")
     monkeypatch.setattr(auth_routes, "_auth_engine", lambda: engine)
 
-    def probe(command, *, stdout, **kwargs):
-        report = _MEDIA_REPORTS.get(Path(command[-1]).read_bytes())
+    def probe(command, *, stdout, stderr, **kwargs):
+        media = Path(command[-1]).read_bytes()
+        report = _MEDIA_REPORTS.get(media)
         if report is None:
             return CompletedProcess(command, 1)
         assert "-show_packets" in command
         stdout.write(report)
+        # Debian 5.1.9 仍然计入最后一个包，且 flags 不含 C。只有警告级别会输出损坏诊断。
+        if media in (_SHORT_MP4, _SHORT_FRAGMENT) and "warning" in command[command.index("-v") + 1]:
+            stderr.write("[mov,mp4,m4a,3gp,3g2,mj2 @ 0x123] [warning] Packet corrupt (stream = 1, dts = 431104).\n")
         return CompletedProcess(command, 0)
 
     monkeypatch.setattr(video_upload.subprocess, "run", probe)
@@ -181,8 +189,8 @@ def test_small_unsupported_media_returns_415(engine, upload):
 
 
 @pytest.mark.parametrize(
-    "media", [_TRUNCATED_MEDIA, _CORRUPT_MEDIA, _CORRUPT_FRAGMENTED_MEDIA],
-    ids=["missing-packets", "corrupt-mp4-packet", "corrupt-fragmented-mp4-packet"],
+    "media", [_TRUNCATED_MEDIA, _CORRUPT_MEDIA, _CORRUPT_FRAGMENTED_MEDIA, _SHORT_MP4, _SHORT_FRAGMENT],
+    ids=["missing-packets", "corrupt-mp4-packet", "corrupt-fragmented-mp4-packet", "short-mp4", "short-fragment"],
 )
 def test_damaged_mp4_is_rejected_without_a_file_or_list_record(engine, upload, media):
     _sign_in(upload, upload.teacher.username)
@@ -190,7 +198,9 @@ def test_damaged_mp4_is_rejected_without_a_file_or_list_record(engine, upload, m
     response = _send_video(upload, body=media)
 
     assert response.status_code == 415
-    assert response.json()["detail"]["code"] == "UNSUPPORTED_VIDEO_FORMAT"
+    assert response.json()["detail"] == {
+        "code": "UNSUPPORTED_VIDEO_FORMAT", "supported_formats": ["MP4（H.264 视频、AAC 音频）"],
+    }
     _assert_no_upload(engine, upload)
     assert upload.client.get(upload.url).json() == {"items": []}
 
