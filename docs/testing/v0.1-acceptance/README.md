@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|
 | A | `onnisama` | [v0.1-acceptance-a.md](v0.1-acceptance-a.md) | 已提交 | 基线第 1–4 项、9 项主责、3 项交叉验收、2 项配合验证 | 五个后端核心模块语句覆盖率 445/455（约 98%） |
 | B | `GuguViolet89` | `v0.1-acceptance-b.md` | 待提交 | `TC-01-03/06/08/17/19` 交叉验收 + 学生端自测 | 待补充 |
-| C | `SE-MAX-F` | `v0.1-acceptance-c.md` | 待提交 | `TC-01-16` 交叉验收 + 上传与播放模块自测 | 待补充 |
+| C | `SE-MAX-F` | [v0.1-acceptance-c.md](v0.1-acceptance-c.md) | 已提交，TC-01-10 末包场景待 D 交叉复验 | [TC-01-16 交叉验收通过](https://github.com/onnisama/Course-Video-Intelligence/issues/64#issuecomment-7773541109)，上传与播放模块已自测。[#68](https://github.com/onnisama/Course-Video-Intelligence/pull/68) 已合入 `dev`，合并后两条末包回归测试通过 | 视频后端语句覆盖率首轮 352/370（95.14%），修复分支 362/381（95.01%）。首轮前端相关测试 14 项通过 |
 | D | `Lrem1112` | [v0.1-acceptance-d.md](v0.1-acceptance-d.md) | 已提交 | 基线第 5 项 + 13 项交叉验收 + 成员管理自测 | 成员后端 `141/142（99.3%）`，前端成员单测 `30 passed` |
 
 ## 协作约定
