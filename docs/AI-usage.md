@@ -985,6 +985,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 实施前拒绝在 `upsertMember` 更新既有成员时改为重排数组，保留 `courseMemberList.test.mjs` 已验收的「就地替换既有成员」契约；另在本地隔离浏览器对抗测试脚本中纠正了 SQLite UUID 查询误用 `hex(cm.course_id)` 导致返回空映射的问题，并补加 `teacher1` 存在性断言与请求头捕获，确保数据库校验与退出登录 `401` 断言真实有效。
 
+##### AI-D-009｜v0.1 基础平台测试计划完善与联调验收清单编制
+
+- **日期：** 2026-12-15
+- **项目阶段：** 测试设计（v0.1 联调与验收筹备）
+- **AI 工具及模型：** Antigravity（Gemini 4 Hydrogen）
+- **使用目的：** 对照 `dev` 分支已合入的 v0.1 业务实现与 PR `#62` 评审口径，完善 v0.1 基础平台测试计划、拆分开发主责与交叉验收分工，并形成联调验收追踪清单（Issue `#64`）。
+- **输入内容摘要：** `dev` 分支路由与前端组件（`course_routes.py`、`course_member_routes.py`、`video_routes.py`、`video_playback.py`、`seed_course_roles.py`、`App.vue`、`CourseVideos.vue`、`StudentCourses.vue`）、`docs/srs/SRS.md`、`docs/project-implementation.md`、`docs/design/openapi.yaml`、`deploy/README.md` 及 PR `#52`–`#62` 验证记录（不含密钥、真实用户数据或课程媒体）。
+- **AI 产出：** 新增 `docs/testing/v0.1-test-plan.md`（覆盖三层门禁与覆盖率声明口径、环境与账号准备、22 项端到端/边界场景、开发主责与交叉验收分工及 Release 准出条件），并协助整理联调追踪 Issue `#64` 正文。
+- **AI 参与比例估计：** 约 65%；AI 负责对照代码整理边界用例与文档排版，成员 D 负责测试范围界定、交叉验收分工确认、逐项核对并决策采用「正式文档 PR + Task Issue 勾选框」发布方案。
+- **人工审核：** 成员 D 审阅初稿与完善版内容，确认补全每条用例的开发主责与非原作者交叉确认分工、核对接口错误码与引用路径后授权入库与发布。
+- **验证方式与结果：** 在 `docs/v0.1-test-plan` 分支核验 `docs/testing/v0.1-test-plan.md` 全部 5 处仓库相对路径引用均指向真实文件，对照 `origin/dev` 源码核对接口路径、错误码与前端文案一致，并执行 `git diff --check origin/dev...HEAD` 通过。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 拒绝初稿中沿用旧占位「待补建 Issue」、缺少 `bfcache` 会话清理、`ORIGIN_FORBIDDEN`、截断与损坏 MP4 `415`、双路 `413`、流级撤权、跨课 `404` 隔离及无负责人列的版本；移除指向个人工作区草稿的私有链接，统一改为公共仓库相对路径并补齐客户视角交叉确认栏。
+
 ## 7. 迭代检查与违规处理
 
 每轮迭代回顾时， AI 使用负责人至少检查：
