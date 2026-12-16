@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import logging
 from pathlib import Path, PureWindowsPath
+import re
 import subprocess
 from tempfile import NamedTemporaryFile, TemporaryFile
 from typing import BinaryIO
@@ -27,6 +28,7 @@ _MP4_BRANDS = {
     "iso7", "iso8", "iso9", "isoa", "isob", "isoc", "M4V ", "MSNV",
 }
 _COPY_CHUNK_BYTES = 1024**2
+_PROBE_LOG_LEVEL = re.compile(r"\[(warning|error|fatal|panic)\]")
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -100,22 +102,37 @@ def _read_mp4_report(report: Iterable[str]) -> tuple[str | None, list[dict[str, 
     return major_brand, streams
 
 
+def _check_probe_diagnostics(lines: Iterable[str]) -> None:
+    # FFprobe 5.1 会把残缺的末包计入总数，且不一定设置 C 标记，只输出 Packet corrupt 警告。
+    for line in lines:
+        if not line.strip():
+            continue
+        level = _PROBE_LOG_LEVEL.search(line)
+        if not level or level.group(1) != "warning" or "packet corrupt" in line.lower():
+            raise _unsupported_format()
+
+
 def _validate_mp4(path: Path, ffprobe: str) -> None:
-    # 包标记和流信息在同一次扫描中生成，使用临时报告避免在内存中累积各包的输出。
-    with TemporaryFile(mode="w+t", encoding="utf-8") as report:
+    # 同一次扫描的包报告和诊断分开写入临时文件，避免大量逐包输出占用内存。
+    with (
+        TemporaryFile(mode="w+t", encoding="utf-8") as report,
+        TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as diagnostics,
+    ):
         probe = subprocess.run(
             [
-                ffprobe, "-v", "error", "-f", "mov",
+                ffprobe, "-v", "repeat+level+warning", "-f", "mov",
                 "-enable_drefs", "0", "-use_absolute_path", "0", "-protocol_whitelist", "file",
                 "-count_packets", "-show_packets", "-show_entries",
                 "packet=flags:format_tags=major_brand:"
                 "stream=codec_type,codec_name,nb_read_packets,nb_frames:stream_disposition=attached_pic",
                 "-of", "compact", "-i", str(path),
             ],
-            stdout=report, stderr=subprocess.PIPE, encoding="utf-8", timeout=60, check=False,
+            stdout=report, stderr=diagnostics, timeout=60, check=False,
         )
-        if probe.returncode != 0 or probe.stderr:
+        if probe.returncode != 0:
             raise _unsupported_format()
+        diagnostics.seek(0)
+        _check_probe_diagnostics(diagnostics)
         report.seek(0)
         major_brand, streams = _read_mp4_report(report)
     video_streams = [

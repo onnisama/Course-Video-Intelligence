@@ -29,9 +29,11 @@ def storage_settings(tmp_path, monkeypatch):
 def mp4_probe(monkeypatch):
     probe = Mock(return_value=CompletedProcess([], 0, mp4_probe_report()))
 
-    def write_probe_report(command, *, stdout, **kwargs):
+    def write_probe_report(command, *, stdout, stderr, **kwargs):
         result = probe(command, **kwargs)
         stdout.write(result.stdout)
+        if result.stderr:
+            stderr.write(result.stderr)
         return result
 
     monkeypatch.setattr(video_upload.subprocess, "run", write_probe_report)
@@ -89,7 +91,11 @@ def test_415_for_unsupported_container_or_codecs(
 
 @pytest.mark.parametrize(
     ("readable", "stderr"),
-    [("N/A", ""), ("39", ""), ("40", "partial file")],
+    [
+        ("N/A", ""), ("39", ""), ("40", "partial file"),
+        ("40", "[warning] metadata ignored\n[error] partial file\n"),
+        ("40", "[warning] metadata ignored\n[warning] Packet corrupt (stream = 1, dts = 23).\n"),
+    ],
 )
 def test_incomplete_media_removes_staging_file(storage_settings, mp4_probe, readable, stderr):
     report = mp4_probe_report(audio_readable=readable)
@@ -101,6 +107,15 @@ def test_incomplete_media_removes_staging_file(storage_settings, mp4_probe, read
     assert failure.value.status_code == 415
     assert not list(Path(storage_settings["VIDEO_STORAGE_DIR"]).rglob("*.part"))
     assert not list(Path(storage_settings["VIDEO_STORAGE_DIR"]).rglob("*.mp4"))
+
+
+def test_unrelated_probe_warning_does_not_reject_valid_media(storage_settings, mp4_probe):
+    warning = "[mov,mp4,m4a,3gp,3g2,mj2 @ 0x123] [warning] Unknown cover type: 0x1.\n"
+    mp4_probe.return_value = CompletedProcess([], 0, mp4_probe_report(), warning)
+
+    video = video_upload.save_video_upload(uuid4(), "lecture.mp4", BytesIO(_SAMPLE))
+
+    assert video.storage_path.read_bytes() == _SAMPLE
 
 
 def test_fragmented_mp4_can_have_readable_packets_without_declared_total(storage_settings, mp4_probe):
