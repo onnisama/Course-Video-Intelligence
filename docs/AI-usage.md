@@ -589,6 +589,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 采纳。
 - **修改或拒绝说明：** 沿用原有课程读取回归断言，把撤销动作替换为独立教师会话调用成员接口。学生和助教继续使用各自原会话验证本课详情、列表、其他课程和账号身份。
 
+##### AI-A-024｜v0.1 基础平台联调验收
+
+- **日期：** 2026-12-15
+- **项目阶段：** v0.1 基础平台联调与验收
+- **AI 工具及模型：** Codex
+- **使用目的：** 协助 A 核对验收基线，执行开发侧自测、交叉验收及配合验证，并整理共享验收材料。[Issue #64](https://github.com/onnisama/Course-Video-Intelligence/issues/64)
+- **输入内容摘要：** `dev@87916f9`、OpenAPI、Compose 配置、仓库测试及隔离环境中的合成账号和视频。[测试计划 PR #65](https://github.com/onnisama/Course-Video-Intelligence/pull/65) · [汇总 PR #66](https://github.com/onnisama/Course-Video-Intelligence/pull/66)
+- **AI 产出：** 临时验收脚本、自动化及容器实测记录，协助整理验收报告和共享索引。[成员 A 验收记录](testing/v0.1-acceptance/v0.1-acceptance-a.md) · [验收目录](testing/v0.1-acceptance/README.md)
+- **AI 参与比例估计：** 70%
+- **人工审核：** A 在 #64 提交了实测与交叉验收结论。D 在独立环境确认了 A 主责的 7 项用例，另外 2 项主责用例与 2 项配合用例待 B 交叉确认。[A 的执行记录](https://github.com/onnisama/Course-Video-Intelligence/issues/64#issuecomment-7728681857) · [D 的交叉验收记录](https://github.com/onnisama/Course-Video-Intelligence/issues/64#issuecomment-7733552143)
+- **验证方式与结果：** 后端 199 项、前端 46 项、前端生产构建和 OpenAPI 校验通过。A 的五个后端核心模块语句覆盖率为 445/455（约 98%）。独立 PostgreSQL、Nginx 与 Chrome 实测覆盖会话、权限、容器重建、上传上限和故障恢复。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** Docker Hub 拉取失败后使用缓存镜像层重建本地验收容器。归档时补录未覆盖语句、核对已确认与待确认的用例，并将报告与索引一并纳入共享分支的交付材料。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿
@@ -736,6 +750,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 采纳评审建议并提交复审。
 - **修改或拒绝说明：** 沿用已有的状态清理和会话恢复函数，按 `pageshow.persisted` 区分缓存恢复与正常加载。
 
+##### AI-B-012｜v0.1 学生端自测与 5 项交叉验收
+
+- **日期：** 2026-12-16
+- **项目阶段：** v0.1 联调与验收
+- **AI 工具及模型：** Codex（GPT-6）
+- **使用目的：** 按 [#64](https://github.com/onnisama/Course-Video-Intelligence/issues/64) 的分工执行 B 的交叉验收与学生端自测，补齐 [#66](https://github.com/onnisama/Course-Video-Intelligence/pull/66) 的个人报告和索引。
+- **输入内容摘要：** 测试计划、`dev@dd76099` 对应的前后端代码与网关配置、其他成员的报告格式、本机合成数据和测试输出。
+- **AI 产出：** 编写并运行隔离验收脚本，生成 MP4 样片，核对 Chrome 页面、接口响应与数据库记录，整理[成员 B 验收报告](testing/v0.1-acceptance/v0.1-acceptance-b.md)、索引和验收评论。
+- **AI 参与比例估计：** 约 95%。本轮验收脚本、执行记录与文档初稿主要由 Codex 完成，分工和验收标准沿用团队测试计划。
+- **人工审核：** 成员 B 指定验收范围和报告格式，授权提交材料并在 #64 回复。实测记录和结论待成员复核。
+- **验证方式与结果：** Chrome 与接口实测 TC-01-03、06、08、17、19 及学生端 TC-01-14 至 16 均通过。后端 206 项、前端 46 项测试通过，前端构建与 OpenAPI 检查通过。学生端专项 6 项对共享 `src/api.ts` 的行覆盖率为 54.77%。
+- **处理结论：** 提交个人验收记录，供组内汇总和复核。
+- **修改或拒绝说明：** Docker 镜像拉取中断后改用本机独立进程，单列未验证的容器环境项。浏览器后退以原生 `pageshow.persisted` 为准，播放中撤权以原会话的新请求为准。覆盖率只统计共享接口文件。
+
 #### 成员 C：
 
 ##### AI-C-001｜视频上传与处理用户故事及验收标准
@@ -856,6 +884,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **验证方式与结果：** [CI 的 OpenAPI 契约检查](https://github.com/onnisama/Course-Video-Intelligence/actions/runs/49130292987/job/151131549126)通过。复核了 143 处内部引用。上传接口的 `413`、`415` 和已发布视频列表的 3 个 `200` 示例均符合响应模型，`git diff --check` 通过。正常播放、拖动进度条和分段读取（`206`）沿用 B 在 PR #58 中的联调结果。
 - **处理结论：** 采纳。
 - **修改或拒绝说明：** 将 `idempotency_key` 标为可空的 `varchar(64)`。v0.1 支持 MP4（H.264 视频、AAC 音频），已发布列表中的 `duration_seconds` 始终为 `null`。非负时长值留给后续版本使用，播放联调结果移至播放接口说明。单文件上限 1 GiB 仍待目标部署环境验证。
+
+##### AI-C-009｜v0.1 视频模块自测与学生播放页交叉验收
+
+- **日期：** 2026-12-16
+- **项目阶段：** v0.1 联调与回归验收
+- **AI 工具及模型：** Codex GPT-6.3 Astra
+- **使用目的：** 完成 [#64](https://github.com/onnisama/Course-Video-Intelligence/issues/64) 中 C 负责的 TC-01-16、视频模块自测及覆盖率声明，整理 [#66](https://github.com/onnisama/Course-Video-Intelligence/pull/66) 的个人验收材料。
+- **输入内容摘要：** 测试计划 `7fdcc98`、开发基线 `87916f9`、OpenAPI、视频实现与测试、A 和 D 的实测记录及隔离环境生成的测试数据。
+- **AI 产出：** 编写并运行本地验收脚本，构造合成 MP4 和异常样片，记录浏览器操作、接口响应及数据库和文件核对结果，起草[成员 C 验收报告](testing/v0.1-acceptance/v0.1-acceptance-c.md)、验收评论与缺陷说明。
+- **AI 参与比例估计：** 80%。按 AI 在验收脚本编写、样片制作、实测数据整理和个人报告起草中的贡献估计。
+- **人工审核：** 我确认了视频模块自测和 TC-01-16 交叉验收的范围，要求使用独立的 Docker Compose 环境和隔离数据库，并决定将 TC-01-10 发现的损坏视频误收问题单独登记为 Bug。
+- **验证方式与结果：** 后端 199 项、前端 46 项测试通过，前端构建与 OpenAPI 检查通过。84 项视频专项测试覆盖 352/370 条后端语句（95.14%）。Chrome 中 TC-01-16 实测通过。TC-01-10 发现两类末包缺字节的 MP4 均被接受，已用教师页面和接口复现。
+- **处理结论：** 修改后采纳。验收报告保留首次实测结果，缺陷说明补充复现步骤和预期结果后登记为 [#67](https://github.com/onnisama/Course-Video-Intelligence/issues/67)。
+- **修改或拒绝说明：** 将末包损坏的实测结果与既有单测结果分别列出。1 GiB 上限只做了本地字节边界验证，仍待部署环境确认。
 
 ##### AI-C-010｜TC-01-10 普通与分片 MP4 末包校验修复
 
@@ -998,6 +1040,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **验证方式与结果：** 在 `docs/v0.1-test-plan` 分支核验 `docs/testing/v0.1-test-plan.md` 全部 5 处仓库相对路径引用均指向真实文件，对照 `origin/dev` 源码核对接口路径、错误码与前端文案一致，并执行 `git diff --check origin/dev...HEAD` 通过。
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 拒绝初稿中沿用旧占位「待补建 Issue」、缺少 `bfcache` 会话清理、`ORIGIN_FORBIDDEN`、截断与损坏 MP4 `415`、双路 `413`、流级撤权、跨课 `404` 隔离及无负责人列的版本；移除指向个人工作区草稿的私有链接，统一改为公共仓库相对路径并补齐客户视角交叉确认栏。
+
+##### AI-D-010｜v0.1 基础平台联调验收组织、交叉复验与报告汇总
+
+- **日期：** 2026-12-15 至 2026-12-17
+- **项目阶段：** v0.1 联调测试、缺陷复验与文档归档
+- **AI 工具及模型：** Antigravity（Gemini 4 Neon / Gemini 4 Hydrogen / Gemini 4 Flash）
+- **使用目的：** 统筹推进 `#64` 全组联调与交叉验收，在本地隔离 Docker Compose 环境完成成员 D 负责的基线准备、13 项交叉验收、成员模块覆盖率统计、缺陷修复审查（PR `#68`）与 `TC-01-10` 末包损坏场景复验，并汇总四位成员验收材料至共享目录 `docs/testing/v0.1-acceptance/`（PR `#66`）。
+- **输入内容摘要：** `origin/dev@87916f9` 与 `origin/dev@dd76099` 前后端与部署配置、`docs/testing/v0.1-test-plan.md`、Issue `#64` / `#67`、PR `#68` 及成员 A/B/C 提交的验收记录（不含密钥、真实用户数据、共享联调库或真实课程媒体）。
+- **AI 产出：** 合成合规及异常/末包截断 MP4 样片；编排独立容器栈 `cvi64-d` 与 `cvi67-d`、浏览器交互与 `httpx` 协议脚本执行 13 项交叉验收及 `#67` 回归复验；编写 Python 3.14 `sys.monitoring` 语句覆盖率脚本；审查 PR `#68` 代码、CI 日志与 B/C 验收材料；起草并维护 `docs/testing/v0.1-acceptance/README.md`、`v0.1-acceptance-d.md` 及 Issue `#64` / PR `#66` 更新正文。
+- **AI 参与比例估计：** 约 70%；AI 负责隔离环境脚本编排、浏览器操作执行、覆盖率统计、代码与报告核对及文档起草，成员 D 负责测试环境与分工决策、本地依赖同步、逐项核验实测证据及 GitHub 审批提交。
+- **人工审核：** 成员 D 审核环境隔离边界（未触碰 `127.0.0.1:28081` 共享环境与真实数据）、两轮实测输出与数据库/媒体卷一致性、PR `#68` 与成员验收报告核对结论，以及 `AI-D-010`、Issue `#64` 与 PR `#66` 正文后授权提交。
+- **验证方式与结果：** ① 首轮 `cvi64-d`（`dev@87916f9`，PostgreSQL 17.12，`0005 (head)`）上 `TC-01-01/02/04/05/09/10/12/14/15/18/20/21/22` 共 13 项通过（DB 与 `/app/media` 9/9 一致），全量 `pytest` **199 passed**（成员后端 `141/142 = 99.3%`）、`pnpm test` **46 passed**（成员前端 `30 passed`）、`pnpm run build` 与 `check_openapi.py` 通过；② 复审 PR `#68`（`579436c`）在独立 worktree 实跑 `pytest` **206 passed**（0 skipped，含 2 项真实媒体测试）；③ 在 `cvi67-d`（`dev@dd76099`，Debian `ffprobe 5.1.9-0+deb12u1`）按 `#67` 步骤交叉复验 `TC-01-10`，`standard-complete.mp4` 与 `fragmented-complete.mp4` 均 `201 draft`，`standard-minus1.mp4` 与 `fragmented-minus1.mp4` 均 `415 UNSUPPORTED_VIDEO_FORMAT`，教师与助教列表及 DB/`/app/media` 仅保留 2 条完整记录且无临时文件残留，镜像内运行 `test_mp4_packets.py` 2 项通过；两轮隔离容器与卷均已 `down -v` 清理。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** ① 初版 `corrupt-packet.mp4` 仅覆写 `mdat` 负载仍被 `ffprobe` 放行，改为篡改 `stco` 末段偏移至 EOF 之外后稳定触发 `415`；② 初版用标准库 `trace` 遗漏 `TestClient` 工作线程与多行语句，改用 Python 3.14 `sys.monitoring` + `ast` 跨线程统计；③ 拒绝保留缺依赖备注，补装 `python-multipart==0.0.34` 重跑取得全量通过；④ 按成员 D 意见将目录定名为 `v0.1-acceptance/`，并将首轮验收、PR `#68` 复审与 `#67` 复验合并为单条 `AI-D-010` 登记。
 
 ## 7. 迭代检查与违规处理
 
