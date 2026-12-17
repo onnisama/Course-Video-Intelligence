@@ -58,7 +58,7 @@ digraph CourseVideoLogicalArchitecture {
     WebSep1 [pos="372.5,638.5!", shape=box, fixedsize=true, width=0.01389, height=0.68056, style="filled", label="", fillcolor="#D4E0E9", color="#D4E0E9", penwidth=0];
     WebSep2 [pos="700.5,638.5!", shape=box, fixedsize=true, width=0.01389, height=0.68056, style="filled", label="", fillcolor="#D4E0E9", color="#D4E0E9", penwidth=0];
     Teacher [pos="208,652!", label=<<FONT POINT-SIZE="16" COLOR="#172F49"><B>教师</B></FONT>>];
-    TeacherActions [pos="208,627!", label=<<FONT POINT-SIZE="14" COLOR="#195B97">课程与成员、视频上传</FONT><FONT POINT-SIZE="14" COLOR="#405973">  /  </FONT><FONT POINT-SIZE="14" COLOR="#006958">生成、审核与发布</FONT>>];
+    TeacherActions [pos="208,627!", label=<<FONT POINT-SIZE="14" COLOR="#195B97">课程与成员、上传</FONT><FONT POINT-SIZE="14" COLOR="#405973">  /  </FONT><FONT POINT-SIZE="14" COLOR="#006958">外发授权、生成、审核发布</FONT>>];
     Assistant [pos="536,652!", label=<<FONT POINT-SIZE="16" COLOR="#172F49"><B>助教</B></FONT>>];
     AssistantActions [pos="536,627!", label=<<FONT POINT-SIZE="14" COLOR="#195B97">核对上传记录</FONT><FONT POINT-SIZE="14" COLOR="#405973">  /  </FONT><FONT POINT-SIZE="14" COLOR="#006958">校对字幕和章节、提交审核</FONT>>];
     Student [pos="864,652!", label=<<FONT POINT-SIZE="16" COLOR="#172F49"><B>学生</B></FONT>>];
@@ -172,6 +172,10 @@ digraph CourseVideoLogicalArchitecture {
     Dispatch [pos="574,288!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>派发任务</B></FONT>>];
     Media -> Generation [color="#006958", dir=forward, pos="e,674,323 674,253 674,277 674,294 674,314.5"];
     Return [pos="775,288!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>回报结果批次或失败原因</B></FONT>>];
+    // 两条独立的数据流：完整内容写入 PostgreSQL，原视频从文件卷取得。
+    Media -> DB2 [color="#006958", dir=forward, pos="e,450,170 550,170 519.5,170 489,170 458.5,170"];
+    SaveBatch [pos="492,189!", label=<<FONT POINT-SIZE="13" COLOR="#006958"><B>写入完整结果</B></FONT>>];
+    BatchStore [pos="492,151!", label=<<FONT POINT-SIZE="12" COLOR="#006958"><B>PostgreSQL</B></FONT>>];
     Volume -> Extractor [color="#006958", dir=forward, pos="e,563,75 450,75 488,75 517,75 554.5,75"];
     OriginMedia [pos="492,94!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>读取原视频</B></FONT>>];
     ReadMedia [pos="492,56!", label=<<FONT POINT-SIZE="13" COLOR="#006958"><B>open_media</B></FONT>>];
