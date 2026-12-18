@@ -1,0 +1,195 @@
+@startdot
+digraph CourseVideoLogicalArchitecture {
+    // 第六课概要设计 · Task #63。依据 dev 87916f9、SRS §3.2 / §5 / §6、开发计划与分工（47afda0）。
+    // A 在 #63 确认 v0.2 设计。https://github.com/onnisama/Course-Video-Intelligence/issues/63#issuecomment-7722462346
+    // 学生端使用 video:play_published。教师和助教通过 video:preview 预览待审核或已发布视频。
+    // 进程内任务通过 video_playback.open_media(storage_key) 读取原视频。Provider Adapter 负责调用外部服务。
+    // 颜色按迭代范围分组，虚线框表示规划模块。边界内的 Nginx 对应组内服务器的 Web 入口。
+    // 导出 PNG：将 GRAPHVIZ_DOT 指向支持 nop2 的 Graphviz dot，再运行
+    // java "-Dfile.encoding=UTF-8" -jar plantuml.jar -charset UTF-8 -tpng 系统架构图.puml
+    // 坐标以点为单位，左下角为原点。各层标题与内容可直接改 label。
+    graph [layout=nop2, charset="UTF-8", bgcolor="white", dpi=152, pad=0, margin=0, outputorder=edgesfirst];
+    node [fontname="Microsoft YaHei", fontcolor="#172F49", shape=plain];
+    edge [fontname="Microsoft YaHei", fontsize=14, color="#47617B", penwidth=1.65, arrowsize=0.80];
+    SW [pos="0,0!", shape=point, width=0, height=0, style=invis];
+    NE [pos="1380,804!", shape=point, width=0, height=0, style=invis];
+
+    // 系统边界内涵盖浏览器中的客户端、Web 入口、业务模块、数据存储与媒体处理。
+    Title [pos="492,772!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="940" ALIGN="LEFT"><FONT POINT-SIZE="25" COLOR="#172F49"><B>课程视频智能平台</B></FONT><FONT POINT-SIZE="23" COLOR="#96ACBC">  /  </FONT><FONT POINT-SIZE="25" COLOR="#172F49"><B>系统逻辑架构图</B></FONT></TD></TR></TABLE>>];
+    Platform [pos="536,376!", shape=box, fixedsize=true, width=14.22222, height=9.80556, style="solid", label="", color="#587892", penwidth=1.55];
+    BoundaryLabelBG [pos="99,729!", shape=box, fixedsize=true, width=1.55556, height=0.27778, style="filled", label="", fillcolor="#FFFFFF", color="#FFFFFF", penwidth=0];
+    BoundaryLabel [pos="99,730!", label=<<FONT POINT-SIZE="15" COLOR="#465F78"><B>系统边界</B></FONT>>];
+
+    // 图例位于系统边界外。同一模块跨迭代时，按功能文字颜色区分版本。
+    BadgeTitle [pos="1216,715!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="268" ALIGN="LEFT"><FONT POINT-SIZE="18" COLOR="#172F49"><B>迭代范围</B></FONT></TD></TR></TABLE>>];
+    K1 [pos="1219,661!", shape=box, fixedsize=true, width=3.80556, height=0.77778, style="filled", label="", fillcolor="#EAF4FF", color="#EAF4FF", penwidth=0];
+    K1Label [pos="1186,661!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="180" ALIGN="LEFT"><FONT POINT-SIZE="16" COLOR="#195B97"><B>v0.1   基础平台</B></FONT></TD></TR></TABLE>>];
+    K1Status [pos="1302,661!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="80" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#195B97">当前迭代</FONT></TD></TR></TABLE>>];
+    K2 [pos="1219,586!", shape=box, fixedsize=true, width=3.80556, height=0.77778, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
+    K2Outline [pos="1219,586!", shape=box, fixedsize=true, width=3.80556, height=0.77778, style="dashed", label="", color="#81BCAC", penwidth=1];
+    K2Label [pos="1186,586!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="180" ALIGN="LEFT"><FONT POINT-SIZE="16" COLOR="#006958"><B>v0.2   生成与审核</B></FONT></TD></TR></TABLE>>];
+    K2Status [pos="1302,586!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="80" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#006958">规划</FONT></TD></TR></TABLE>>];
+    K3 [pos="1219,511!", shape=box, fixedsize=true, width=3.80556, height=0.77778, style="filled", label="", fillcolor="#F2ECFC", color="#F2ECFC", penwidth=0];
+    K3Outline [pos="1219,511!", shape=box, fixedsize=true, width=3.80556, height=0.77778, style="dashed", label="", color="#B9A3D4", penwidth=1];
+    K3Label [pos="1186,511!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="180" ALIGN="LEFT"><FONT POINT-SIZE="16" COLOR="#62419A"><B>v0.3   检索与反馈</B></FONT></TD></TR></TABLE>>];
+    K3Status [pos="1302,511!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="80" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#62419A">规划</FONT></TD></TR></TABLE>>];
+    KeyLine [pos="1219,455.5!", shape=box, fixedsize=true, width=3.80556, height=0.01389, style="filled", label="", fillcolor="#D4E0E9", color="#D4E0E9", penwidth=0];
+    RelationKey [pos="1214.5,426!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="265" ALIGN="LEFT"><FONT POINT-SIZE="17" COLOR="#172F49"><B>连线说明</B></FONT></TD></TR></TABLE>>];
+    InvokeKeyA [pos="1083,394!",shape=point,width=0,height=0,style=invis];
+    InvokeKeyB [pos="1134,394!",shape=point,width=0,height=0,style=invis];
+    InvokeKeyA -> InvokeKeyB [color="#195B97", dir=forward, pos="e,1134,394 1083,394 1101.4,394 1115.6,394 1125.5,394"];
+    InvokeKeyLabel [pos="1249,394!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="206" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#405973">页面与业务请求、响应</FONT></TD></TR></TABLE>>];
+    ExchangeKeyA [pos="1083,362!",shape=point,width=0,height=0,style=invis];
+    ExchangeKeyB [pos="1134,362!",shape=point,width=0,height=0,style=invis];
+    ExchangeKeyA -> ExchangeKeyB [color="#195B97", dir=both, pos="s,1083,362 e,1134,362 1091.5,362 1101.4,362 1115.6,362 1125.5,362"];
+    ExchangeKeyLabel [pos="1249,362!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="206" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#405973">双向读写</FONT></TD></TR></TABLE>>];
+    ProcessingKeyA [pos="1083,330!",shape=point,width=0,height=0,style=invis];
+    ProcessingKeyB [pos="1134,330!",shape=point,width=0,height=0,style=invis];
+    ProcessingKeyA -> ProcessingKeyB [color="#006958", dir=forward, pos="e,1134,330 1083,330 1101.4,330 1115.6,330 1125.5,330"];
+    ProcessingKeyLabel [pos="1249,330!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="206" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#405973">生成任务与媒体处理</FONT></TD></TR></TABLE>>];
+
+    // 浏览器中的前端按课程角色呈现。
+    Web [pos="536,656.5!", shape=box, fixedsize=true, width=13.66667, height=1.45833, style="filled", label="", fillcolor="#FFFFFF", color="#FFFFFF", penwidth=0];
+    WebHeader [pos="536,690.5!", shape=box, fixedsize=true, width=13.63889, height=0.48611, style="filled", label="", fillcolor="#F1F6FA", color="#F1F6FA", penwidth=0];
+    WebBar [pos="47,690.5!", shape=box, fixedsize=true, width=0.05556, height=0.48611, style="filled", label="", fillcolor="#195B97", color="#195B97", penwidth=0];
+    WebFrame [pos="536,656.5!", shape=box, fixedsize=true, width=13.66667, height=1.45833, style="solid", label="", color="#B8CAD8", penwidth=1.15];
+    WebTitle [pos="536,691!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="952" ALIGN="LEFT"><FONT POINT-SIZE="18" COLOR="#172F49"><B>前端层</B></FONT></TD></TR></TABLE>>];
+    WebRemark [pos="536,691!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="952" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#195B97"><B>Vue 3   /   TypeScript</B></FONT></TD></TR></TABLE>>];
+    WebSep1 [pos="372.5,638.5!", shape=box, fixedsize=true, width=0.01389, height=0.68056, style="filled", label="", fillcolor="#D4E0E9", color="#D4E0E9", penwidth=0];
+    WebSep2 [pos="700.5,638.5!", shape=box, fixedsize=true, width=0.01389, height=0.68056, style="filled", label="", fillcolor="#D4E0E9", color="#D4E0E9", penwidth=0];
+    Teacher [pos="208,652!", label=<<FONT POINT-SIZE="16" COLOR="#172F49"><B>教师</B></FONT>>];
+    TeacherActions [pos="208,627!", label=<<FONT POINT-SIZE="14" COLOR="#195B97">课程与成员、上传</FONT><FONT POINT-SIZE="14" COLOR="#405973">  /  </FONT><FONT POINT-SIZE="14" COLOR="#006958">外发授权、生成、审核发布</FONT>>];
+    Assistant [pos="536,652!", label=<<FONT POINT-SIZE="16" COLOR="#172F49"><B>助教</B></FONT>>];
+    AssistantActions [pos="536,627!", label=<<FONT POINT-SIZE="14" COLOR="#195B97">核对上传记录</FONT><FONT POINT-SIZE="14" COLOR="#405973">  /  </FONT><FONT POINT-SIZE="14" COLOR="#006958">校对字幕和章节、提交审核</FONT>>];
+    Student [pos="864,652!", label=<<FONT POINT-SIZE="16" COLOR="#172F49"><B>学生</B></FONT>>];
+    StudentActions [pos="864,627!", label=<<FONT POINT-SIZE="14" COLOR="#195B97">课程入口、视频播放</FONT><FONT POINT-SIZE="14" COLOR="#405973">  /  </FONT><FONT POINT-SIZE="14" COLOR="#62419A">检索、跳转、反馈</FONT>>];
+
+    // 组内部署配置见 deploy/nginx.conf 和 docker-compose.prod.yml。
+    Gateway [pos="536,541!", shape=box, fixedsize=true, width=13.66667, height=0.61111, style="filled", label="", fillcolor="#E7F0F8", color="#98B4CF", penwidth=1.15];
+    GatewayName [pos="204,541!", label=<<FONT POINT-SIZE="17" COLOR="#195B97"><B>Nginx 统一入口</B></FONT>>];
+    GatewayStatic [pos="536,541!", label=<<FONT POINT-SIZE="15" COLOR="#172F49"><B>托管前端静态资源</B></FONT>>];
+    GatewayProxy [pos="864,541!", label=<<FONT POINT-SIZE="15" COLOR="#172F49"><B>反向代理 /api/ 请求</B></FONT>>];
+
+    // 后端边界包含业务模块和进程内的媒体处理任务。左下角的数据层在后端进程之外。
+    API [pos="536,395!", shape=box, fixedsize=true, width=13.66667, height=2.30556, style="invis", label="", fillcolor="#FFFFFF", color="#FFFFFF", penwidth=0];
+    APIHeader [pos="536,459.5!", shape=box, fixedsize=true, width=13.63889, height=0.48611, style="filled", label="", fillcolor="#F1F6FA", color="#F1F6FA", penwidth=0];
+    APIBar [pos="47,459.5!", shape=box, fixedsize=true, width=0.05556, height=0.48611, style="filled", label="", fillcolor="#195B97", color="#195B97", penwidth=0];
+    BackendTop [pos="536,478!", shape=box, fixedsize=true, width=13.66667, height=0.01667, style="filled", label="", fillcolor="#9FB8CB", color="#9FB8CB", penwidth=0];
+    BackendLeft [pos="44,395!", shape=box, fixedsize=true, width=0.01667, height=2.30556, style="filled", label="", fillcolor="#9FB8CB", color="#9FB8CB", penwidth=0];
+    BackendShelf [pos="290,312!", shape=box, fixedsize=true, width=6.85000, height=0.01667, style="filled", label="", fillcolor="#9FB8CB", color="#9FB8CB", penwidth=0];
+    BackendInner [pos="536,172.5!", shape=box, fixedsize=true, width=0.01667, height=3.87500, style="filled", label="", fillcolor="#9FB8CB", color="#9FB8CB", penwidth=0];
+    BackendBottom [pos="782,33!", shape=box, fixedsize=true, width=6.85000, height=0.01667, style="filled", label="", fillcolor="#9FB8CB", color="#9FB8CB", penwidth=0];
+    BackendRight [pos="1028,255.5!", shape=box, fixedsize=true, width=0.01667, height=6.18056, style="filled", label="", fillcolor="#9FB8CB", color="#9FB8CB", penwidth=0];
+    APITitle [pos="536,460!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="952" ALIGN="LEFT"><FONT POINT-SIZE="18" COLOR="#172F49"><B>FastAPI 后端</B></FONT></TD></TR></TABLE>>];
+    APIRemark [pos="536,460!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="952" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#195B97"><B>会话认证   /   课程权限校验</B></FONT></TD></TR></TABLE>>];
+    Users [pos="214,406.5!", shape=box, fixedsize=true, width=4.33333, height=0.68056, style="filled", label="", fillcolor="#EAF4FF", color="#EAF4FF", penwidth=0];
+    UsersName [pos="214,417.5!", label=<<FONT POINT-SIZE="16" COLOR="#195B97"><B>用户与课程</B></FONT>>];
+    UsersNote [pos="214,396!", label=<<FONT POINT-SIZE="13.5" COLOR="#172F49">登录会话、课程与成员管理</FONT>>];
+    Video [pos="214,348.5!", shape=box, fixedsize=true, width=4.33333, height=0.68056, style="filled", label="", fillcolor="#EAF4FF", color="#EAF4FF", penwidth=0];
+    VideoName [pos="214,359.5!", label=<<FONT POINT-SIZE="16" COLOR="#195B97"><B>视频管理</B></FONT>>];
+    VideoNote [pos="214,338!", label=<<FONT POINT-SIZE="13" COLOR="#172F49">上传、列表、学生播放</FONT><FONT POINT-SIZE="13" COLOR="#405973"> / </FONT><FONT POINT-SIZE="13" COLOR="#006958">教师与助教审核预览</FONT>>];
+    Review [pos="536,406.5!", shape=box, fixedsize=true, width=4.33333, height=0.68056, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
+    ReviewPlanned [pos="536,406.5!", shape=box, fixedsize=true, width=4.33333, height=0.68056, style="dashed", label="", color="#81BCAC", penwidth=0.95];
+    ReviewName [pos="536,417.5!", label=<<FONT POINT-SIZE="16" COLOR="#006958"><B>审核与发布</B></FONT>>];
+    ReviewNote [pos="536,396!", label=<<FONT POINT-SIZE="13.5" COLOR="#172F49">字幕与章节校对、确认、发布与重审</FONT>>];
+    Generation [pos="536,348.5!", shape=box, fixedsize=true, width=4.33333, height=0.68056, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
+    GenerationPlanned [pos="536,348.5!", shape=box, fixedsize=true, width=4.33333, height=0.68056, style="dashed", label="", color="#81BCAC", penwidth=0.95];
+    GenerationName [pos="536,359.5!", label=<<FONT POINT-SIZE="16" COLOR="#006958"><B>生成任务</B></FONT>>];
+    GenerationNote [pos="536,338!", label=<<FONT POINT-SIZE="13.5" COLOR="#172F49">外发授权、进度与状态更新、失败重试</FONT>>];
+    Search [pos="858,406.5!", shape=box, fixedsize=true, width=4.33333, height=0.68056, style="filled", label="", fillcolor="#F2ECFC", color="#F2ECFC", penwidth=0];
+    SearchPlanned [pos="858,406.5!", shape=box, fixedsize=true, width=4.33333, height=0.68056, style="dashed", label="", color="#B9A3D4", penwidth=0.95];
+    SearchName [pos="858,417.5!", label=<<FONT POINT-SIZE="16" COLOR="#62419A"><B>检索与定位</B></FONT>>];
+    SearchNote [pos="858,396!", label=<<FONT POINT-SIZE="13.5" COLOR="#172F49">字幕检索、片段定位与章节导航</FONT>>];
+    Feedback [pos="858,348.5!", shape=box, fixedsize=true, width=4.33333, height=0.68056, style="filled", label="", fillcolor="#F2ECFC", color="#F2ECFC", penwidth=0];
+    FeedbackPlanned [pos="858,348.5!", shape=box, fixedsize=true, width=4.33333, height=0.68056, style="dashed", label="", color="#B9A3D4", penwidth=0.95];
+    FeedbackName [pos="858,359.5!", label=<<FONT POINT-SIZE="16" COLOR="#62419A"><B>错误反馈</B></FONT>>];
+    FeedbackNote [pos="858,338!", label=<<FONT POINT-SIZE="13.5" COLOR="#172F49">提交和处理字幕或章节反馈</FONT>>];
+
+    // 结构化数据和原文件分开持久化。各行列出相应版本新增的数据。
+    Data [pos="246.5,148!", shape=box, fixedsize=true, width=5.62500, height=2.88889, style="filled", label="", fillcolor="#FFFFFF", color="#FFFFFF", penwidth=0];
+    DataHeader [pos="246.5,233.5!", shape=box, fixedsize=true, width=5.59722, height=0.48611, style="filled", label="", fillcolor="#F1F6FA", color="#F1F6FA", penwidth=0];
+    DataBar [pos="47,233.5!", shape=box, fixedsize=true, width=0.05556, height=0.48611, style="filled", label="", fillcolor="#195B97", color="#195B97", penwidth=0];
+    DataFrame [pos="246.5,148!", shape=box, fixedsize=true, width=5.62500, height=2.88889, style="solid", label="", color="#B8CAD8", penwidth=1.15];
+    DataTitle [pos="246.5,234!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="373" ALIGN="LEFT"><FONT POINT-SIZE="18" COLOR="#172F49"><B>数据层</B></FONT></TD></TR></TABLE>>];
+    DataRemark [pos="246.5,234!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="373" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#195B97"><B>PostgreSQL 17  /  文件存储</B></FONT></TD></TR></TABLE>>];
+    DB1Stage [pos="88.5,196!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="55" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#195B97"><B>v0.1</B></FONT></TD></TR></TABLE>>];
+    DB1 [pos="280.5,196!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="317" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#172F49">账号、会话、课程、成员、视频元数据</FONT></TD></TR></TABLE>>];
+    DB2Stage [pos="88.5,170!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="55" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#006958"><B>v0.2</B></FONT></TD></TR></TABLE>>];
+    DB2 [pos="280.5,170!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="317" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#172F49">外发授权、生成任务、字幕、章节与摘要</FONT></TD></TR></TABLE>>];
+    DB3Stage [pos="88.5,121!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="55" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#62419A"><B>v0.3</B></FONT></TD></TR></TABLE>>];
+    DB3 [pos="280.5,121!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="317" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#172F49">错误反馈</FONT></TD></TR></TABLE>>];
+    ReviewLog [pos="281,147!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="318" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#172F49">审核记录与修改留痕</FONT></TD></TR></TABLE>>];
+    DataLine [pos="246.5,102.5!", shape=box, fixedsize=true, width=5.18056, height=0.01389, style="filled", label="", fillcolor="#D4E0E9", color="#D4E0E9", penwidth=0];
+    Volume [pos="123,75!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="124" ALIGN="LEFT"><FONT POINT-SIZE="15" COLOR="#195B97"><B>视频文件卷</B></FONT></TD></TR></TABLE>>];
+    StorageKey [pos="300,75!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="268" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#172F49">video_data 挂载到 /app/media</FONT></TD></TR></TABLE>>];
+
+    // 进程内后台任务。FFmpeg 提取音频，外发前复核授权，处理后保留原视频。
+    Media [pos="782,148!", shape=box, fixedsize=true, width=6.44444, height=2.88889, style="dashed", label="", color="#6EAB9D", penwidth=1.15];
+    MediaHeader [pos="782,233.5!", shape=box, fixedsize=true, width=6.41667, height=0.48611, style="filled", label="", fillcolor="#E7F7F1", color="#E7F7F1", penwidth=0];
+    MediaBar [pos="553,233.5!", shape=box, fixedsize=true, width=0.05556, height=0.48611, style="filled", label="", fillcolor="#006958", color="#006958", penwidth=0];
+    MediaTitle [pos="782,234!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="432" ALIGN="LEFT"><FONT POINT-SIZE="18" COLOR="#172F49"><B>媒体处理 · 进程内后台任务</B></FONT></TD></TR></TABLE>>];
+    MediaRemark [pos="782,234!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="432" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#006958"><B>每次外发前复核授权</B></FONT></TD></TR></TABLE>>];
+    Extractor [pos="656,130!", shape=box, fixedsize=true, width=2.55556, height=1.97222, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
+    Tool [pos="656,172!", label=<<FONT POINT-SIZE="17" COLOR="#006958"><B>本地处理</B></FONT>>];
+    JobInput [pos="656,140!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">FFmpeg 提取音频</FONT>>];
+    TempAudio [pos="656,114!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">记录时长，保留原视频</FONT>>];
+    KeepVideo [pos="656,88!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">任务结束清理临时音频</FONT>>];
+    AsrCall [pos="895,171.5!", shape=box, fixedsize=true, width=2.91667, height=0.81944, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
+    AsrStep [pos="895,184!", label=<<FONT POINT-SIZE="16" COLOR="#006958"><B>语音识别适配器</B></FONT>>];
+    AsrResult [pos="895,160!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">获取带时间戳的字幕</FONT>>];
+    LlmCall [pos="895,89.5!", shape=box, fixedsize=true, width=2.91667, height=0.81944, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
+    LlmStep [pos="895,102!", label=<<FONT POINT-SIZE="16" COLOR="#006958"><B>大语言模型适配器</B></FONT>>];
+    LlmResult [pos="895,78!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">获取章节与摘要</FONT>>];
+
+    // 系统边界以外的第三方服务。
+    Outside [pos="1260,148!", shape=box, fixedsize=true, width=2.66667, height=2.88889, style="filled", label="", fillcolor="#FFFFFF", color="#FFFFFF", penwidth=0];
+    OutsideHeader [pos="1260,233.5!", shape=box, fixedsize=true, width=2.63889, height=0.48611, style="filled", label="", fillcolor="#E7F7F1", color="#E7F7F1", penwidth=0];
+    OutsideBar [pos="1167,233.5!", shape=box, fixedsize=true, width=0.05556, height=0.48611, style="filled", label="", fillcolor="#006958", color="#006958", penwidth=0];
+    OutsideFrame [pos="1260,148!", shape=box, fixedsize=true, width=2.66667, height=2.88889, style="dashed", label="", color="#6EAB9D", penwidth=1.15];
+    OutsideTitle [pos="1260,234!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="160" ALIGN="LEFT"><FONT POINT-SIZE="18" COLOR="#172F49"><B>外部 AI 服务</B></FONT></TD></TR></TABLE>>];
+    ASR [pos="1260,184!", label=<<FONT POINT-SIZE="18" COLOR="#006958"><B>ASR</B></FONT>>];
+    ASRDesc [pos="1260,160!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">第三方语音识别</FONT>>];
+    ExternalLine [pos="1260,130.5!", shape=box, fixedsize=true, width=2.30556, height=0.01389, style="filled", label="", fillcolor="#D4E0E9", color="#D4E0E9", penwidth=0];
+    LLM [pos="1260,102!", label=<<FONT POINT-SIZE="18" COLOR="#006958"><B>LLM</B></FONT>>];
+    LLMDesc [pos="1260,78!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">第三方大语言模型</FONT>>];
+
+    // 浏览器、统一入口和应用之间的请求与响应。
+    Web -> Gateway [color="#195B97", dir=forward, pos="e,121,564 121,603 121,589 121,578 121,572.5"];
+    Http [pos="236,584!", label=<<FONT POINT-SIZE="14" COLOR="#195B97"><B>页面与 API 请求</B></FONT>>];
+    Gateway -> Web [color="#195B97", dir=forward, pos="e,704,603 704,564 704,578 704,589 704,594.5"];
+    HttpOut [pos="848,584!", label=<<FONT POINT-SIZE="14" COLOR="#195B97"><B>静态资源、数据与视频流</B></FONT>>];
+    Gateway -> API [color="#195B97", dir=forward, pos="e,121,479 121,518 121,504 121,493 121,487.5"];
+    Forward [pos="240,499!", label=<<FONT POINT-SIZE="14" COLOR="#195B97"><B>HTTP 业务请求</B></FONT>>];
+    API -> Gateway [color="#195B97", dir=forward, pos="e,704,518 704,479 704,493 704,504 704,509.5"];
+    ApiOut [pos="849,499!", label=<<FONT POINT-SIZE="14" COLOR="#195B97"><B>JSON 响应与分段视频流</B></FONT>>];
+
+    // 业务数据和原视频由后端读写。任务模块派发参数，媒体处理模块落库后回报，任务模块更新状态。
+    API -> Data [color="#195B97", dir=both, pos="s,94,311 e,94,253 94,302.5 94,290.1 94,273.9 94,261.5"];
+    SqlLabel [pos="168,282!", label=<<FONT POINT-SIZE="14" COLOR="#195B97"><B>读写业务数据</B></FONT>>];
+    API -> Data [color="#195B97", dir=both, pos="s,279,311 e,279,253 279,302.5 279,290.1 279,273.9 279,261.5"];
+    FileLabel [pos="363,282!", label=<<FONT POINT-SIZE="14" COLOR="#195B97"><B>保存与读取视频</B></FONT>>];
+    Generation -> Media [color="#006958", dir=forward, pos="e,628,253 628,323 628,299 628,284 628,261.5"];
+    Dispatch [pos="574,288!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>派发任务</B></FONT>>];
+    Media -> Generation [color="#006958", dir=forward, pos="e,674,323 674,253 674,277 674,294 674,314.5"];
+    Return [pos="775,288!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>回报结果批次或失败原因</B></FONT>>];
+    // 两条独立的数据流：完整内容写入 PostgreSQL，原视频从文件卷取得。
+    Media -> DB2 [color="#006958", dir=forward, pos="e,450,170 550,170 519.5,170 489,170 458.5,170"];
+    SaveBatch [pos="492,189!", label=<<FONT POINT-SIZE="13" COLOR="#006958"><B>写入完整结果</B></FONT>>];
+    BatchStore [pos="492,151!", label=<<FONT POINT-SIZE="12" COLOR="#006958"><B>PostgreSQL</B></FONT>>];
+    Volume -> Extractor [color="#006958", dir=forward, pos="e,563,75 450,75 488,75 517,75 554.5,75"];
+    OriginMedia [pos="492,94!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>读取原视频</B></FONT>>];
+    ReadMedia [pos="492,56!", label=<<FONT POINT-SIZE="13" COLOR="#006958"><B>open_media</B></FONT>>];
+
+    // 授权后仅外发必要的音频与字幕，不向第三方发送原始视频。
+    Extractor -> AsrCall [color="#006958", dir=forward, pos="e,789,172 749,172 762,172 773,172 780.5,172"];
+    AsrCall -> LlmCall [color="#006958", dir=forward, pos="e,895,120 895,141 895,136 895,131 895,128.5"];
+    AsrCall -> ASR [color="#006958", dir=forward, pos="e,1163,187 1001,187 1077.2,187 1114.8,187 1154.5,187"];
+    Audio [pos="1106,201!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>音频</B></FONT>>];
+    ASR -> AsrCall [color="#006958", dir=forward, pos="e,1001,158 1163,158 1114.8,158 1077.2,158 1009.5,158"];
+    Subtitles [pos="1106,144!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>字幕与时间戳</B></FONT>>];
+    LlmCall -> LLM [color="#006958", dir=forward, pos="e,1163,105 1001,105 1077.2,105 1114.8,105 1154.5,105"];
+    Text [pos="1106,119!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>字幕文本</B></FONT>>];
+    LLM -> LlmCall [color="#006958", dir=forward, pos="e,1001,75 1163,75 1114.8,75 1077.2,75 1009.5,75"];
+    Outline [pos="1106,61!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>章节与摘要</B></FONT>>];
+}
+@enddot
