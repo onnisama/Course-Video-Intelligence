@@ -25,7 +25,7 @@
 - 每个操作写清 HTTP 路径、方法、唯一的 `operationId` 和用途。输入按 `path`、`query`、`header`、`cookie` 或请求体标明位置、字段类型和必填约束。
 - 写清认证方式、服务端权限及对应错误状态。声明成功与失败的 HTTP 状态码、响应结构，以及有约定的响应头。涉及敏感字段时用合成示例。
 - 用 `components` 复用公共结构。破坏性变更在 Issue 或 PR 中说明原因、受影响的调用方和验证方式。
-- CI 在 push 和 PR 时校验 YAML、OpenAPI 3.1 结构及文档中的 `#/…` 引用。接口行为用测试验收，覆盖正常响应、参数错误、权限拒绝及异常路径。可用运行中的 FastAPI `/openapi.json` 辅助核对实现。
+- CI 在 push 和 PR 时校验 YAML、OpenAPI 3.1 结构及文档中的 `#/…` 引用。对声明了 `schema` 的 JSON 响应，脚本还会逐一校验 `example` 和 `examples` 中的示例值，覆盖文档内引用的公共响应和示例。接口行为用测试验收，覆盖正常响应、参数错误、权限拒绝及异常路径。可用运行中的 FastAPI `/openapi.json` 辅助核对实现。
 
 安装 `backend/requirements-dev.txt` 中的依赖后，可在仓库根目录运行与 CI 相同的校验。
 
