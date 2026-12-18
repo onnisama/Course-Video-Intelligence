@@ -271,6 +271,6 @@ dc exec -T backend python -m alembic current --check-heads
 
 - **项目与过程**：[项目实施与协作说明](docs/project-implementation.md)、[团队角色与分工](docs/roles-and-responsibilities.md)、[AI 使用规约与使用记录](docs/AI-usage.md)、[AGENTS.md](AGENTS.md)、[课程要求](docs/requirements/)、[阶段个人作业](docs/homework/)。
 - **需求与分析**：[软件需求规约（SRS）](docs/srs/SRS.md)（[PDF](docs/srs/SRS.pdf)）、[需求追溯矩阵](docs/srs/需求追溯矩阵.md)、[全组用例图](docs/srs/全组用例图.png)、[需求调研与竞品分析报告](docs/research/课程视频平台需求调研与竞品分析报告.md)、[分析模型源文件](models/)。
-- **概要设计**：[概要设计规约](docs/design/概要设计规约.md)、[概要设计评审记录](docs/design/概要设计评审记录.md)、[ADR-001 系统架构选型](docs/adr/ADR-001-系统架构选型.md)、[系统架构图](docs/design/系统架构图.png)、[数据库总体设计](docs/design/数据库总体设计.md)、[数据库 ER 图](docs/design/数据库ER图.png)、[接口设计说明](docs/design/接口设计说明.md)。
+- **概要设计**：[概要设计规约](docs/design/概要设计规约.md)、[ADR-001 系统架构选型](docs/adr/ADR-001-系统架构选型.md)、[系统架构图](docs/design/系统架构图.png)、[数据库总体设计](docs/design/数据库总体设计.md)、[数据库 ER 图](docs/design/数据库ER图.png)、[接口设计说明](docs/design/接口设计说明.md)。
 - **工程规范**：[工程实现规范](docs/engineering-guidelines.md)、[开发计划与分工](docs/development-plan-and-task-division.md)。
 - **测试与验收**：当前在 `dev` 分支的 [v0.1 测试计划](https://github.com/onnisama/Course-Video-Intelligence/blob/dev/docs/testing/v0.1-test-plan.md) 与 [v0.1 验收报告](https://github.com/onnisama/Course-Video-Intelligence/blob/dev/docs/testing/v0.1-acceptance/README.md)，随 v0.1 交付同步到 `main`。
