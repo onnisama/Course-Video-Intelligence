@@ -580,7 +580,7 @@ paths:
                 file:
                   type: string
                   format: binary
-                  description: 每次提交一个非空视频文件。服务端检查实际文件字节数、容器、音视频编码和媒体数据，并拒绝有损坏数据包的文件。
+                  description: 每次提交一个非空视频文件。服务端检查实际字节数、容器、音视频编码和数据包，再完整解码音视频轨道（不含封面）。检出数据包损坏或解码错误时拒绝保存。
                 title:
                   type: string
                   description: 视频显示名称。省略或去除首尾空白后为空时，使用原文件名。
@@ -641,7 +641,7 @@ paths:
                       code: VIDEO_TOO_LARGE
                       max_size_bytes: 1073741824
         '415':
-          description: 文件格式或实际媒体类型不受支持，返回当前允许的格式列表。
+          description: 文件格式或实际媒体类型不受支持，或检出损坏数据包、音视频解码错误。返回当前允许的格式列表。
           content:
             application/json:
               schema:
@@ -664,7 +664,7 @@ paths:
                 detail:
                   code: INVALID_REQUEST
         '503':
-          description: 视频检查、文件存储或数据库暂不可用。
+          description: 视频校验繁忙、超时或工具不可用，或文件存储、数据库暂不可用。
           content:
             application/json:
               schema:

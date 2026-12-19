@@ -1,7 +1,7 @@
 """课程视频文件的校验与保存。调用方须先校验课程和上传权限。
 
 通过 VIDEO_STORAGE_DIR 指定本地存储根目录。VIDEO_MAX_UPLOAD_BYTES 可覆盖
-开发阶段暂用的 1 GiB 单文件上限。FFPROBE_PATH 可指定 ffprobe 可执行文件。
+开发阶段暂用的 1 GiB 单文件上限。FFPROBE_PATH 和 FFMPEG_PATH 可指定媒体工具路径。
 """
 
 from collections.abc import Iterable
@@ -12,6 +12,7 @@ from pathlib import Path, PureWindowsPath
 import re
 import subprocess
 from tempfile import NamedTemporaryFile, TemporaryFile
+from threading import BoundedSemaphore
 from typing import BinaryIO
 from uuid import UUID, uuid4
 
@@ -28,6 +29,9 @@ _MP4_BRANDS = {
     "iso7", "iso8", "iso9", "isoa", "isob", "isoc", "M4V ", "MSNV",
 }
 _COPY_CHUNK_BYTES = 1024**2
+_DECODE_TIMEOUT_SECONDS = 300
+_MEDIA_CHECK_SLOTS = BoundedSemaphore(2)
+_MOV_INPUT = ("-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0", "-protocol_whitelist", "file")
 _PROBE_LOG_LEVEL = re.compile(r"\[(warning|error|fatal|panic)\]")
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,7 +59,7 @@ def _unsupported_format() -> VideoUploadError:
     return VideoUploadError(415, "UNSUPPORTED_VIDEO_FORMAT", supported_formats=[_CANDIDATE_FORMAT])
 
 
-def _upload_settings() -> tuple[Path, int, str]:
+def _upload_settings() -> tuple[Path, int, str, str]:
     settings = load_settings()
     storage_dir = settings.get("VIDEO_STORAGE_DIR")
     raw_limit = settings.get("VIDEO_MAX_UPLOAD_BYTES")
@@ -65,7 +69,9 @@ def _upload_settings() -> tuple[Path, int, str]:
             raise ValueError("需要配置视频存储目录和正整数的单文件上限。")
     except ValueError as exc:
         raise VideoUploadError(503, "VIDEO_SERVICE_UNAVAILABLE") from exc
-    return Path(storage_dir), max_bytes, settings.get("FFPROBE_PATH") or "ffprobe"
+    ffprobe = settings.get("FFPROBE_PATH") or "ffprobe"
+    ffmpeg = settings.get("FFMPEG_PATH") or "ffmpeg"
+    return Path(storage_dir), max_bytes, ffprobe, ffmpeg
 
 
 def _copy_with_size_limit(source: BinaryIO, destination: BinaryIO, max_bytes: int) -> int:
@@ -112,7 +118,7 @@ def _check_probe_diagnostics(lines: Iterable[str]) -> None:
             raise _unsupported_format()
 
 
-def _validate_mp4(path: Path, ffprobe: str) -> None:
+def _check_mp4_packets(path: Path, ffprobe: str) -> None:
     # 同一次扫描的包报告和诊断分开写入临时文件，避免大量逐包输出占用内存。
     with (
         TemporaryFile(mode="w+t", encoding="utf-8") as report,
@@ -120,8 +126,7 @@ def _validate_mp4(path: Path, ffprobe: str) -> None:
     ):
         probe = subprocess.run(
             [
-                ffprobe, "-v", "repeat+level+warning", "-f", "mov",
-                "-enable_drefs", "0", "-use_absolute_path", "0", "-protocol_whitelist", "file",
+                ffprobe, "-v", "repeat+level+warning", *_MOV_INPUT,
                 "-count_packets", "-show_packets", "-show_entries",
                 "packet=flags:format_tags=major_brand:"
                 "stream=codec_type,codec_name,nb_read_packets,nb_frames:stream_disposition=attached_pic",
@@ -155,6 +160,34 @@ def _validate_mp4(path: Path, ffprobe: str) -> None:
             raise _unsupported_format()
 
 
+def _check_mp4_payload(path: Path, ffmpeg: str) -> None:
+    # 包数和标记正常时，载荷仍可能无法解码。检查所有音视频轨道，排除封面，丢弃解码结果。
+    with TemporaryFile() as errors:
+        decoded = subprocess.run(
+            [
+                ffmpeg, "-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output_stream",
+                "-filter_threads", "1", *_MOV_INPUT, "-threads", "2", "-err_detect", "explode",
+                "-i", str(path), "-map", "0:V", "-map", "0:a", "-f", "null", "-",
+            ],
+            stdout=subprocess.DEVNULL, stderr=errors, timeout=_DECODE_TIMEOUT_SECONDS, check=False,
+        )
+        # 有些 H.264 解码错误只写入错误流，进程仍以 0 退出。
+        errors.seek(0)
+        if decoded.returncode != 0 or errors.read(1):
+            raise _unsupported_format()
+
+
+def _validate_mp4(path: Path, ffprobe: str, ffmpeg: str) -> None:
+    # 限制每个后端进程同时运行的媒体检查数，避免并发大文件耗尽工作线程。
+    if not _MEDIA_CHECK_SLOTS.acquire(blocking=False):
+        raise VideoUploadError(503, "VIDEO_SERVICE_UNAVAILABLE")
+    try:
+        _check_mp4_packets(path, ffprobe)
+        _check_mp4_payload(path, ffmpeg)
+    finally:
+        _MEDIA_CHECK_SLOTS.release()
+
+
 def save_video_upload(course_id: UUID, original_filename: str, source: BinaryIO) -> StoredVideoFile:
     """从文件流当前位置读取，返回已保存的原视频及入库所需的文件信息。"""
     if (
@@ -167,7 +200,7 @@ def save_video_upload(course_id: UUID, original_filename: str, source: BinaryIO)
     if Path(original_filename).suffix.lower() != ".mp4":
         raise _unsupported_format()
 
-    storage_dir, max_bytes, ffprobe = _upload_settings()
+    storage_dir, max_bytes, ffprobe, ffmpeg = _upload_settings()
     staging_path = None
     try:
         storage_dir = storage_dir.resolve()
@@ -176,7 +209,7 @@ def save_video_upload(course_id: UUID, original_filename: str, source: BinaryIO)
             staging_path = Path(staging_file.name)
             size_bytes = _copy_with_size_limit(source, staging_file, max_bytes)
 
-        _validate_mp4(staging_path, ffprobe)
+        _validate_mp4(staging_path, ffprobe, ffmpeg)
 
         video_id = uuid4()
         storage_key = f"{course_id}/{video_id}.mp4"
