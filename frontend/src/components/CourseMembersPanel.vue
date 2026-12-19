@@ -10,15 +10,10 @@ import {
   lookupCourseMemberAccount,
   revokeCourseMember,
 } from '../api'
+import { roleLabel } from '../courseList'
 import { defaultCourseMemberPendingStore, useCourseMembersManager } from '../courseMemberList'
 
 const props = defineProps<{ courseId?: string }>()
-
-const ROLE_LABELS: Record<CourseRole, string> = {
-  teacher: '教师',
-  ta: '助教',
-  student: '学生',
-}
 
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 const queryCourseId = new URLSearchParams(window.location.search).get('courseId')?.trim() ?? ''
@@ -43,10 +38,6 @@ function errorMessage(failure: unknown, context: ErrorContext): string {
   if (failure.status === 403) return '没有该课程的成员管理权限，或课程不存在。'
   if (failure.status === 404) return context === 'revoke' ? '目标账号不是本课程成员。' : '目标账号不存在或已停用。'
   return '操作失败，请稍后重试。'
-}
-
-function roleLabel(role: CourseRole): string {
-  return ROLE_LABELS[role]
 }
 
 const {
@@ -166,7 +157,7 @@ onBeforeUnmount(() => {
         >
         <p class="hint">也可在地址后添加 <code>?courseId=…</code> 直接进入课程。</p>
       </div>
-      <button class="button-secondary" type="submit" :disabled="loading || !courseIdInput.trim()">
+      <button class="secondary" type="submit" :disabled="loading || !courseIdInput.trim()">
         {{ loading ? '正在加载…' : '加载课程' }}
       </button>
     </form>
@@ -198,7 +189,7 @@ onBeforeUnmount(() => {
                 <tr v-for="member in members" :key="member.userId">
                   <td class="username">{{ member.username }}</td>
                   <td>
-                    <span class="role-badge" :class="`role-${member.role}`">{{ roleLabel(member.role) }}</span>
+                    <span class="badge" :data-role="member.role">{{ roleLabel(member.role) }}</span>
                   </td>
                   <td><time :datetime="member.createdAt">{{ formatDate(member.createdAt) }}</time></td>
                   <td class="actions">
@@ -206,7 +197,7 @@ onBeforeUnmount(() => {
                     <template v-else-if="confirmingRevokeId === member.userId">
                       <span class="confirm-copy">确认撤销？</span>
                       <button
-                        class="button-quiet danger"
+                        class="secondary danger"
                         type="button"
                         :disabled="memberBusyId !== null || isMemberPending(member)"
                         @click="revokeMember(member)"
@@ -214,7 +205,7 @@ onBeforeUnmount(() => {
                         {{ memberBusyId === member.userId ? '正在撤销…' : '确认撤销' }}
                       </button>
                       <button
-                        class="button-quiet"
+                        class="secondary"
                         type="button"
                         :disabled="memberBusyId !== null || isMemberPending(member)"
                         @click="confirmingRevokeId = null"
@@ -224,7 +215,7 @@ onBeforeUnmount(() => {
                     </template>
                     <template v-else>
                       <button
-                        class="button-quiet"
+                        class="secondary"
                         type="button"
                         :disabled="memberBusyId !== null || isMemberPending(member)"
                         @click="changeRole(member, alternateRole(member.role))"
@@ -232,7 +223,7 @@ onBeforeUnmount(() => {
                         {{ memberBusyId === member.userId || isMemberPending(member) ? '处理中…' : alternateRoleLabel(member.role) }}
                       </button>
                       <button
-                        class="button-quiet danger"
+                        class="secondary danger"
                         type="button"
                         :disabled="memberBusyId !== null || isMemberPending(member)"
                         @click="confirmingRevokeId = member.userId"
@@ -252,7 +243,7 @@ onBeforeUnmount(() => {
           <div v-if="refreshError" class="error error-refresh" role="alert">
             <p>{{ refreshError }}</p>
             <button
-              class="button-quiet"
+              class="secondary"
               type="button"
               :disabled="refreshing || loading"
               @click="retryRefresh"
@@ -297,7 +288,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="grant-actions">
               <button
-                class="button-secondary"
+                class="secondary"
                 type="button"
                 :disabled="lookupLoading || grantLoading || !accountName.trim()"
                 @click="lookupAccount()"
@@ -305,7 +296,7 @@ onBeforeUnmount(() => {
                 {{ lookupLoading ? '正在查询…' : '查询账号' }}
               </button>
               <button
-                class="button-primary"
+                class="primary"
                 type="submit"
                 :disabled="grantLoading || lookupLoading || !accountName.trim()"
               >
@@ -330,9 +321,9 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .members {
-  border-block-start: 4px solid var(--accent);
-  border-inline: 1px solid var(--rule);
-  border-block-end: 1px solid var(--rule);
+  border: var(--border);
+  margin-top: var(--s6);
+  border-radius: var(--radius);
   background: var(--surface);
   padding: clamp(1.35rem, 4vw, 2.5rem);
   margin-block-end: clamp(3rem, 7vw, 6rem);
@@ -348,7 +339,7 @@ onBeforeUnmount(() => {
 
 .members-head h2 {
   margin: 0;
-  font-size: clamp(1.5rem, 3vw, 2rem);
+  font-size: var(--text-xl);
   line-height: 1.1;
   letter-spacing: -.03em;
 }
@@ -358,7 +349,7 @@ onBeforeUnmount(() => {
   margin: .55rem 0 0;
   max-width: 62ch;
   color: var(--muted);
-  font-size: .9rem;
+  font-size: var(--text-sm);
   line-height: 1.6;
 }
 
@@ -367,14 +358,14 @@ onBeforeUnmount(() => {
   margin: 0;
   max-width: 24rem;
   color: var(--muted);
-  font-size: .78rem;
+  font-size: var(--text-xs);
   line-height: 1.5;
   overflow-wrap: anywhere;
   text-align: right;
 }
 
 code {
-  font-family: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
+  font-family: var(--mono);
   font-size: .92em;
 }
 
@@ -389,107 +380,23 @@ code {
   grid-template-columns: minmax(0, 1fr) auto;
   margin-block-end: 1.5rem;
   padding-block-end: 1.5rem;
-  border-block-end: 1px solid var(--rule);
+  border-block-end: var(--border);
 }
 
-.field {
-  display: grid;
-  gap: .45rem;
-}
-
-label {
-  font-size: .82rem;
-  font-weight: 700;
-}
-
-input,
-select {
-  width: 100%;
-  min-height: 2.875rem;
-  font: inherit;
-  border: 1px solid #848995;
-  border-radius: 0;
-  background: #fff;
-  color: inherit;
-  padding: .65rem .75rem;
-}
-
-select {
-  appearance: none;
-  background-image:
-    linear-gradient(45deg, transparent 50%, #191b22 50%),
-    linear-gradient(135deg, #191b22 50%, transparent 50%);
-  background-position:
-    calc(100% - 1rem) 1.2rem,
-    calc(100% - .7rem) 1.2rem;
-  background-repeat: no-repeat;
-  background-size: .3rem .3rem;
-  padding-inline-end: 2.2rem;
-}
-
-input:disabled,
-select:disabled {
-  background: #ececee;
-  color: var(--muted);
-}
-
-.hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: .78rem;
-  line-height: 1.5;
-}
-
-.button-primary,
-.button-secondary,
-.button-quiet {
-  min-height: 2.5rem;
-  border-radius: 0;
-  padding: .5rem .85rem;
-  font-size: .86rem;
-  font-weight: 700;
-}
-
-.button-primary {
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: #fff;
-}
-
-.button-secondary {
-  border: 1px solid var(--accent);
-  background: transparent;
-  color: var(--accent);
-}
-
-.button-quiet {
-  border: 1px solid var(--rule);
-  background: #fff;
-  color: var(--accent);
-}
-
-.button-quiet.danger {
-  color: #191b22;
-}
-
-.button-primary:disabled,
-.button-secondary:disabled,
-.button-quiet:disabled {
-  opacity: .55;
-}
+.danger { color: var(--error); }
 
 .state,
 .notice,
 .error {
   margin: 0 0 1rem;
-  font-size: .9rem;
+  font-size: var(--text-sm);
   line-height: 1.55;
 }
 
 .state {
   padding: 1rem;
-  border: 1px solid var(--rule);
-  background: #fff;
+  border: var(--border);
+  background: var(--paper);
   color: var(--muted);
 }
 
@@ -500,15 +407,9 @@ select:disabled {
 
 .notice {
   padding: .7rem .85rem;
-  border: 1px solid var(--rule);
+  border: var(--border);
   border-block-start: 3px solid var(--accent);
-  background: #fff;
-}
-
-.error {
-  padding: .7rem .85rem;
-  border: 1px solid #191b22;
-  background: #fff;
+  background: var(--paper);
 }
 
 .feedback-stack {
@@ -537,28 +438,28 @@ select:disabled {
 .table-wrap {
   overflow-x: auto;
   margin-block-end: 1.75rem;
-  border: 1px solid var(--rule);
-  background: #fff;
+  border: var(--border);
+  background: var(--paper);
 }
 
 table {
   width: 100%;
   min-width: 42rem;
   border-collapse: collapse;
-  font-size: .88rem;
+  font-size: var(--text-sm);
 }
 
 th,
 td {
   padding: .8rem .9rem;
-  border-block-end: 1px solid var(--rule);
+  border-block-end: var(--border);
   text-align: start;
   vertical-align: middle;
 }
 
 th {
-  background: #fff;
-  font-size: .72rem;
+  background: var(--paper);
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: .06em;
   text-transform: uppercase;
@@ -573,30 +474,6 @@ tbody tr:last-child td {
   overflow-wrap: anywhere;
 }
 
-.role-badge {
-  display: inline-block;
-  border: 1px solid var(--rule);
-  padding: .18rem .45rem;
-  font-size: .74rem;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.role-teacher {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
-}
-
-.role-ta {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.role-student {
-  color: var(--muted);
-}
-
 .actions {
   white-space: nowrap;
 }
@@ -609,7 +486,7 @@ tbody tr:last-child td {
 .protected,
 .confirm-copy {
   color: var(--muted);
-  font-size: .78rem;
+  font-size: var(--text-xs);
 }
 
 .confirm-copy {
@@ -618,12 +495,12 @@ tbody tr:last-child td {
 
 .grant-panel {
   padding-block-start: 1.5rem;
-  border-block-start: 1px solid var(--rule);
+  border-block-start: var(--border);
 }
 
 .grant-head h3 {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: var(--text-lg);
 }
 
 .grant-form {
@@ -643,9 +520,9 @@ tbody tr:last-child td {
   gap: .4rem .75rem;
   margin-block-start: 1rem;
   padding: .7rem .85rem;
-  border: 1px solid var(--rule);
-  background: #fff;
-  font-size: .84rem;
+  border: var(--border);
+  background: var(--paper);
+  font-size: var(--text-sm);
 }
 
 .lookup-result span {
