@@ -4,9 +4,9 @@
 
 高校课程录播和教学视频包含大量课堂知识，但视频通常以连续音视频形式呈现。学生复习时，可能需要反复拖动进度条寻找某个知识点；教师和助教也可能需要花费时间整理字幕、章节和课程内容。
 
-这是同济大学《软件工程课程设计》项目，拟建设一个面向高校课程场景的课程视频结构化管理与智能检索平台。系统通过视频管理、语音识别、自然语言处理和文本检索，将课程视频转化为可检索、可定位、可维护的学习资源。
+这是同济大学《软件工程课程设计》项目，建设一个面向高校课程场景的课程视频结构化管理与智能检索平台。系统通过视频管理、语音识别、自然语言处理和文本检索，将课程视频转化为可检索、可定位、可维护的学习资源。
 
-以上痛点和功能目前属于项目初始假设，最终需求以真实干系人访谈、调研证据和教师审核结果为准。
+需求基线已通过调研、SRS v1.0 和需求追溯矩阵确认，并据此完成概要设计；项目按 v0.1、v0.2、v0.3 三个增量推进。
 
 ### 项目目标
 
@@ -68,40 +68,40 @@
 - **立项状态** · 已提交[选题 Issue #1](https://github.com/onnisama/Course-Video-Intelligence/issues/1)，教师审核结论待记录。
 - **项目目标与范围** · 见上文的项目目标、核心业务流程和课程设计交付范围。
 - **团队与职责** · 四人团队，项目经理协调进度和检查点，需求分析师组织调研及需求文档编写。详细分工见[团队角色与分工](docs/roles-and-responsibilities.md)。
-- **过程模型与风险** · 当前实施计划按迭代增量组织。团队需在立项阶段补充过程模型的选型论证和技术风险清单，由组长组织确认并记录在此。
+- **过程模型与风险** · 采用迭代增量过程，按 v0.1、v0.2、v0.3 三个增量交付，每个增量通过 Milestone、验收和回顾闭环。交付计划见[计划交付增量](docs/project-implementation.md#计划交付增量)，技术风险与应对见[概要设计规约 §7](docs/design/概要设计规约.md#7-架构选型与设计取舍)和 [ADR-001](docs/adr/ADR-001-系统架构选型.md)。
 
 ## 技术方案
 
-以下为初始建议，具体选型以团队确认后的方案为准。
+技术选型与架构取舍见 [ADR-001 系统架构选型](docs/adr/ADR-001-系统架构选型.md)；系统组成见[概要设计规约](docs/design/概要设计规约.md)与[系统架构图](docs/design/系统架构图.png)。
 
-### 初始技术栈
+### 技术栈
 
-| 层次 | 建议技术 | 主要用途 |
+| 层次 | 技术 | 主要用途 |
 |---|---|---|
 | 前端 | Vue 3、Vite、TypeScript | Web 页面与交互 |
-| UI 组件 | Element Plus | 表单、表格、上传、弹窗等管理界面 |
-| 路由与状态 | Vue Router、Pinia | 页面路由和共享状态 |
-| 后端 | Python、FastAPI | 业务接口、权限控制、任务编排和 AI 服务接入 |
-| 数据校验 | Pydantic | API 请求与响应校验 |
-| 数据访问 | SQLAlchemy、Alembic | ORM 和数据库迁移 |
-| 关系数据库 | PostgreSQL | 用户、课程、视频元数据、字幕、章节、任务等结构化数据 |
+| Web 入口 | Nginx | 同源托管前端，反向代理 `/api/` 与视频分段请求 |
+| 后端 | Python 3.13、FastAPI | 业务接口、权限控制、任务编排和 AI 服务接入 |
+| 数据校验 | Pydantic（随 FastAPI） | API 请求与响应校验 |
+| 数据访问 | SQLAlchemy Core、Alembic | 数据库访问和迁移 |
+| 关系数据库 | PostgreSQL 17 | 用户、课程、视频元数据、字幕、章节、任务等结构化数据 |
 | 媒体处理 | FFmpeg | 视频信息读取和音频提取 |
-| AI 服务 | 第三方 ASR API、LLM API | 字幕识别、章节与摘要生成 |
-| 视频播放 | HTML5 Video | 视频播放与时间戳定位 |
-| 文件存储 | 开发阶段本地文件目录 | 保存视频、音频及处理产物 |
-| 容器与部署 | Docker、Docker Compose | 统一开发和部署环境 |
-| 测试 | Pytest、Vitest | 后端和前端测试 |
+| AI 服务 | 外部 ASR API、LLM API（服务端 Provider Adapter） | 字幕识别、章节与摘要生成 |
+| 视频播放 | HTML5 Video、HTTP Range | 视频播放与时间戳定位 |
+| 文件存储 | `video_data` 卷（挂载 `/app/media`） | 保存原视频；数据库只保存 `storage_key` |
+| 容器与部署 | Docker、Docker Compose、GitHub Actions | 统一开发、部署和持续集成 |
+| 测试 | Pytest、Node.js 内置测试运行器 | 后端和前端测试 |
 | 协作与 CI | GitHub Issues、Pull Requests、GitHub Actions | 任务跟踪、代码评审和自动化测试 |
 
 ### 系统架构
 
-系统拟采用前后端分离的 Web 架构。
+系统采用前后端分离的分层单体架构，详见[概要设计规约 §2](docs/design/概要设计规约.md#2-系统总体架构)和[系统架构图](docs/design/系统架构图.png)。
 
-- **前端层**负责课程管理、视频播放、字幕展示、内容检索和审核交互。
-- **后端业务层**负责身份与权限校验、课程和视频业务、处理任务管理、检索接口。
-- **媒体处理层**调用 FFmpeg 提取音频，协调 ASR 与 LLM 处理流程。
-- **数据层**保存用户、课程、视频元数据、字幕片段、章节、任务状态和审计信息。
-- **外部服务层**通过服务适配器调用第三方 ASR 和 LLM API。
+- **前端层**：Vue 3 单页应用，负责课程管理、视频播放、字幕展示、内容检索和审核交互。
+- **Web 入口**：Nginx 同源托管前端并反代 API，写操作校验 `Origin`。
+- **后端业务层**：FastAPI 按业务模块组织，统一校验会话与课程权限，处理课程、视频、生成任务、审核发布、检索定位及反馈。
+- **媒体处理**：在 FastAPI 进程内以后台任务运行，用 FFmpeg 提取音频，经适配器调用 ASR/LLM，校验并保存整批结果。
+- **数据层**：PostgreSQL 保存业务记录，`video_data` 卷保存原视频，数据库通过 `storage_key` 关联文件。
+- **外部服务**：仅通过服务端适配器调用 ASR/LLM，凭据不下发浏览器。
 
 视频文件与关系型数据库中的业务元数据分开管理。数据库保存文件标识、存储位置、大小、格式和处理状态等信息，不默认将大体积视频二进制内容直接存入关系数据库。
 
@@ -331,12 +331,11 @@ dc exec -T backend python -m alembic current --check-heads
 
 ## 仓库与文档
 
-仓库目前处于项目筹备阶段，已收录项目说明和过程文档。
+项目文档已按课程阶段归档，完整目录见[文档索引](docs/README.md)。
 
-- [项目实施与协作说明](docs/project-implementation.md)汇总课程要求、交付增量、目录约定、开发流程和数据合规要求。
-- [数据库 ER 图](docs/design/database-er.md)记录业务表、键和数据关系。
-- [OpenAPI 接口契约](docs/design/openapi.yaml)记录请求字段、会话要求、响应和错误码。
-- [团队角色与分工](docs/roles-and-responsibilities.md)记录成员职责和任务分配安排。
-- [AI 使用规约与使用记录](docs/AI-usage.md)说明 AI 使用边界、人工核验和记录要求。
-- [教师版课程要求](docs/requirements/软件工程课程设计要求-版本2.pdf)说明立项、过程、工程实践和交付要求。
-- [AGENTS.md](AGENTS.md)说明 AI 编程助手在本仓库中的工作约束。
+- **项目与过程**：[项目实施与协作说明](docs/project-implementation.md)、[团队角色与分工](docs/roles-and-responsibilities.md)、[AI 使用规约与使用记录](docs/AI-usage.md)、[AGENTS.md](AGENTS.md)、[课程要求](docs/requirements/)、[阶段个人作业](docs/homework/)。
+- **需求与分析**：[软件需求规约（SRS）](docs/srs/SRS.md)（[PDF](docs/srs/SRS.pdf)）、[需求追溯矩阵](docs/srs/需求追溯矩阵.md)、[全组用例图](docs/srs/全组用例图.png)、[需求调研与竞品分析报告](docs/research/课程视频平台需求调研与竞品分析报告.md)、[分析模型源文件](models/)。
+- **概要设计**：[概要设计规约](docs/design/概要设计规约.md)、[ADR-001 系统架构选型](docs/adr/ADR-001-系统架构选型.md)、[系统架构图](docs/design/系统架构图.png)、[数据库总体设计](docs/design/数据库总体设计.md)、[数据库 ER 图](docs/design/数据库ER图.png)、[接口设计说明](docs/design/接口设计说明.md)。
+- **v0.1 实现契约**：[数据库 ER 图](docs/design/database-er.md)、[OpenAPI 接口契约](docs/design/openapi.yaml)、[角色与权限](docs/design/course-permissions.md)。
+- **工程规范**：[工程实现规范](docs/engineering-guidelines.md)、[开发计划与分工](docs/development-plan-and-task-division.md)。
+- **测试与验收**：[v0.1 测试计划](docs/testing/v0.1-test-plan.md)、[v0.1 验收报告目录](docs/testing/v0.1-acceptance/README.md)。

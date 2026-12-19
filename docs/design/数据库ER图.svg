@@ -1,0 +1,937 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2720" height="1530" viewBox="0 0 2720 1530" style="font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif;">
+  <!-- 课程视频智能平台 数据库总体 ER 图（Task #63） -->
+  <defs>
+    <clipPath id="clip_login_sessions"><rect x="264" y="220" width="356" height="191" rx="8"/></clipPath>
+    <clipPath id="clip_users"><rect x="264" y="495" width="356" height="191" rx="8"/></clipPath>
+    <clipPath id="clip_courses"><rect x="264" y="770" width="356" height="191" rx="8"/></clipPath>
+    <clipPath id="clip_course_members"><rect x="264" y="1045" width="356" height="249" rx="8"/></clipPath>
+    <clipPath id="clip_review_submissions"><rect x="760" y="228" width="358" height="162" rx="8"/></clipPath>
+    <clipPath id="clip_videos"><rect x="760" y="478" width="358" height="452" rx="8"/></clipPath>
+    <clipPath id="clip_external_processing_authorizations"><rect x="1276" y="228" width="376" height="336" rx="8"/></clipPath>
+    <clipPath id="clip_generation_tasks"><rect x="1276" y="780" width="376" height="278" rx="8"/></clipPath>
+    <clipPath id="clip_subtitle_segments"><rect x="1804" y="248" width="358" height="336" rx="8"/></clipPath>
+    <clipPath id="clip_chapters"><rect x="1804" y="742" width="358" height="365" rx="8"/></clipPath>
+    <clipPath id="clip_revision_logs"><rect x="2316" y="248" width="356" height="307" rx="8"/></clipPath>
+    <clipPath id="clip_error_feedbacks"><rect x="2316" y="760" width="356" height="307" rx="8"/></clipPath>
+  </defs>
+  <rect width="2720" height="1530" fill="#FFFFFF"/>
+  <g id="diagram-header">
+    <text x="48" y="46" font-size="30" font-weight="700" fill="#172F49">课程视频智能平台 <tspan fill="#96ACBC" font-weight="400"> / </tspan> 数据库总体 ER 图</text>
+    <line x1="48" y1="62" x2="2672" y2="62" stroke="#DCE5EE" stroke-width="1.5"/>
+  </g>
+  <g id="er-relations">
+    <g>
+      <path d="M 442.0,495 L 442.0,411" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="436.0" y1="488.0" x2="448.0" y2="488.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="436.0" y1="483.0" x2="448.0" y2="483.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="442.0" y1="422.0" x2="448.5" y2="412.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="442.0" y1="422.0" x2="442.0" y2="412.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="442.0" y1="422.0" x2="435.5" y2="412.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="442.0" cy="428.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 442.0,686 L 442.0,770" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="448.0" y1="693.0" x2="436.0" y2="693.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="448.0" y1="698.0" x2="436.0" y2="698.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="442.0" y1="759.0" x2="435.5" y2="769.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="442.0" y1="759.0" x2="442.0" y2="769.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="442.0" y1="759.0" x2="448.5" y2="769.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="442.0" cy="753.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 442.0,961 L 442.0,1045" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="448.0" y1="968.0" x2="436.0" y2="968.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="448.0" y1="973.0" x2="436.0" y2="973.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="442.0" y1="1034.0" x2="435.5" y2="1044.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="442.0" y1="1034.0" x2="442.0" y2="1044.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="442.0" y1="1034.0" x2="448.5" y2="1044.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="442.0" cy="1028.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 264,594 L 218.0,594.0 Q 210,594 210.0,602.0 L 210.0,1126.0 Q 210,1134 218.0,1134.0 L 264,1134" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="257.0" y1="600.0" x2="257.0" y2="588.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="252.0" y1="600.0" x2="252.0" y2="588.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="253.0" y1="1134.0" x2="263.0" y2="1140.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="253.0" y1="1134.0" x2="263.0" y2="1134.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="253.0" y1="1134.0" x2="263.0" y2="1127.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="247.0" cy="1134.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 264,620 L 164.0,620.0 Q 156,620 156.0,628.0 L 156.0,1192.0 Q 156,1200 164.0,1200.0 L 264,1200" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="257.0" y1="626.0" x2="257.0" y2="614.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="252.0" y1="626.0" x2="252.0" y2="614.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="253.0" y1="1200.0" x2="263.0" y2="1206.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="253.0" y1="1200.0" x2="263.0" y2="1200.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="253.0" y1="1200.0" x2="263.0" y2="1193.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="247.0" cy="1200.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 620,578 L 760,578" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="627.0" y1="572.0" x2="627.0" y2="584.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="632.0" y1="572.0" x2="632.0" y2="584.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="749.0" y1="578.0" x2="759.0" y2="584.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="749.0" y1="578.0" x2="759.0" y2="578.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="749.0" y1="578.0" x2="759.0" y2="571.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="743.0" cy="578.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 620,840 L 760,840" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="627.0" y1="834.0" x2="627.0" y2="846.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="632.0" y1="834.0" x2="632.0" y2="846.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="749.0" y1="840.0" x2="759.0" y2="846.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="749.0" y1="840.0" x2="759.0" y2="840.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="749.0" y1="840.0" x2="759.0" y2="833.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="743.0" cy="840.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 620,520 L 682.0,520.0 Q 690,520 690.0,512.0 L 690.0,316.0 Q 690,308 698.0,308.0 L 760,308" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="627.0" y1="514.0" x2="627.0" y2="526.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="632.0" y1="514.0" x2="632.0" y2="526.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="749.0" y1="308.0" x2="759.0" y2="314.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="749.0" y1="308.0" x2="759.0" y2="308.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="749.0" y1="308.0" x2="759.0" y2="301.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="743.0" cy="308.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 939.0,478 L 939.0,390" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="933.0" y1="471.0" x2="945.0" y2="471.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="933.0" y1="466.0" x2="945.0" y2="466.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="939.0" y1="401.0" x2="945.5" y2="391.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="939.0" y1="401.0" x2="939.0" y2="391.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="939.0" y1="401.0" x2="932.5" y2="391.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="939.0" cy="407.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 1118,540 L 1214.0,540.0 Q 1222,540 1222.0,532.0 L 1222.0,420.0 Q 1222,412 1230.0,412.0 L 1276,412" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="1125.0" y1="534.0" x2="1125.0" y2="546.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1130.0" y1="534.0" x2="1130.0" y2="546.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1265.0" y1="412.0" x2="1275.0" y2="418.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1265.0" y1="412.0" x2="1275.0" y2="412.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1265.0" y1="412.0" x2="1275.0" y2="405.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="1259.0" cy="412.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 1118,854 L 1276,854" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="1125.0" y1="848.0" x2="1125.0" y2="860.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1130.0" y1="848.0" x2="1130.0" y2="860.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1265.0" y1="854.0" x2="1275.0" y2="860.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1265.0" y1="854.0" x2="1275.0" y2="854.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1265.0" y1="854.0" x2="1275.0" y2="847.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="1259.0" cy="854.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 1464.0,564 L 1464.0,780" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="1470.0" y1="571.0" x2="1458.0" y2="571.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1470.0" y1="576.0" x2="1458.0" y2="576.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1464.0" y1="769.0" x2="1457.5" y2="779.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1464.0" y1="769.0" x2="1464.0" y2="779.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1464.0" y1="769.0" x2="1470.5" y2="779.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="1464.0" cy="763.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 1118,672 L 1704.0,672.0 Q 1712,672 1712.0,664.0 L 1712.0,522.0 Q 1712,514 1720.0,514.0 L 1804,514" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="1125.0" y1="666.0" x2="1125.0" y2="678.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1130.0" y1="666.0" x2="1130.0" y2="678.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1793.0" y1="514.0" x2="1803.0" y2="520.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1793.0" y1="514.0" x2="1803.0" y2="514.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1793.0" y1="514.0" x2="1803.0" y2="507.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="1787.0" cy="514.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 1118,714 L 1674.0,714.0 Q 1682,714 1682.0,722.0 L 1682.0,834.0 Q 1682,842 1690.0,842.0 L 1804,842" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="1125.0" y1="708.0" x2="1125.0" y2="720.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1130.0" y1="708.0" x2="1130.0" y2="720.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1793.0" y1="842.0" x2="1803.0" y2="848.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1793.0" y1="842.0" x2="1803.0" y2="842.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1793.0" y1="842.0" x2="1803.0" y2="835.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="1787.0" cy="842.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 1652,882 L 1746.0,882.0 Q 1754,882 1754.0,874.0 L 1754.0,558.0 Q 1754,550 1762.0,550.0 L 1804,550" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="1659.0" y1="876.0" x2="1659.0" y2="888.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1664.0" y1="876.0" x2="1664.0" y2="888.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1793.0" y1="550.0" x2="1803.0" y2="556.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1793.0" y1="550.0" x2="1803.0" y2="550.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1793.0" y1="550.0" x2="1803.0" y2="543.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="1787.0" cy="550.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 1652,976 L 1804,976" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="1659.0" y1="970.0" x2="1659.0" y2="982.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1664.0" y1="970.0" x2="1664.0" y2="982.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1793.0" y1="976.0" x2="1803.0" y2="982.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1793.0" y1="976.0" x2="1803.0" y2="976.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1793.0" y1="976.0" x2="1803.0" y2="969.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="1787.0" cy="976.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 2162,396 L 2316,396" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="2169.0" y1="390.0" x2="2169.0" y2="402.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="2177.0" cy="396.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+      <line x1="2305.0" y1="396.0" x2="2315.0" y2="402.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2305.0" y1="396.0" x2="2315.0" y2="396.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2305.0" y1="396.0" x2="2315.0" y2="389.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="2299.0" cy="396.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 2162,842 L 2264.0,842.0 Q 2272,842 2272.0,834.0 L 2272.0,512.0 Q 2272,504 2280.0,504.0 L 2316,504" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="2169.0" y1="836.0" x2="2169.0" y2="848.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="2177.0" cy="842.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+      <line x1="2305.0" y1="504.0" x2="2315.0" y2="510.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2305.0" y1="504.0" x2="2315.0" y2="504.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2305.0" y1="504.0" x2="2315.0" y2="497.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="2299.0" cy="504.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 2162,542 L 2200.0,542.0 Q 2208,542 2208.0,550.0 L 2208.0,808.0 Q 2208,816 2216.0,816.0 L 2316,816" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="2169.0" y1="536.0" x2="2169.0" y2="548.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="2177.0" cy="542.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+      <line x1="2305.0" y1="816.0" x2="2315.0" y2="822.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2305.0" y1="816.0" x2="2315.0" y2="816.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2305.0" y1="816.0" x2="2315.0" y2="809.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="2299.0" cy="816.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 2162,948 L 2316,948" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="2169.0" y1="942.0" x2="2169.0" y2="954.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="2177.0" cy="948.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+      <line x1="2305.0" y1="948.0" x2="2315.0" y2="954.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2305.0" y1="948.0" x2="2315.0" y2="948.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2305.0" y1="948.0" x2="2315.0" y2="941.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="2299.0" cy="948.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 264,514 L 32.0,514.0 Q 24,514 24.0,506.0 L 24.0,96.0 Q 24,88 32.0,88.0 L 2544.0,88.0 Q 2552,88 2552.0,96.0 L 2552,248" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="257.0" y1="520.0" x2="257.0" y2="508.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="252.0" y1="520.0" x2="252.0" y2="508.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="2552.0" y1="237.0" x2="2545.5" y2="247.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2552.0" y1="237.0" x2="2552.0" y2="247.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2552.0" y1="237.0" x2="2558.5" y2="247.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="2552.0" cy="231.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 264,540 L 80.0,540.0 Q 72,540 72.0,532.0 L 72.0,160.0 Q 72,152 80.0,152.0 L 1392.0,152.0 Q 1400,152 1400.0,160.0 L 1400,228" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="257.0" y1="546.0" x2="257.0" y2="534.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="252.0" y1="546.0" x2="252.0" y2="534.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1400.0" y1="217.0" x2="1393.5" y2="227.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1400.0" y1="217.0" x2="1400.0" y2="227.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1400.0" y1="217.0" x2="1406.5" y2="227.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="1400.0" cy="211.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 264,566 L 128.0,566.0 Q 120,566 120.0,558.0 L 120.0,192.0 Q 120,184 128.0,184.0 L 1520.0,184.0 Q 1528,184 1528.0,192.0 L 1528,228" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="257.0" y1="572.0" x2="257.0" y2="560.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="249.0" cy="566.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+      <line x1="1528.0" y1="217.0" x2="1521.5" y2="227.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1528.0" y1="217.0" x2="1528.0" y2="227.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="1528.0" y1="217.0" x2="1534.5" y2="227.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="1528.0" cy="211.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 1118,494 L 1150.0,494.0 Q 1158,494 1158.0,486.0 L 1158.0,128.0 Q 1158,120 1166.0,120.0 L 2448.0,120.0 Q 2456,120 2456.0,128.0 L 2456,248" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="1125.0" y1="488.0" x2="1125.0" y2="500.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="1133.0" cy="494.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+      <line x1="2456.0" y1="237.0" x2="2449.5" y2="247.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2456.0" y1="237.0" x2="2456.0" y2="247.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2456.0" y1="237.0" x2="2462.5" y2="247.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="2456.0" cy="231.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 264,646 L 104.0,646.0 Q 96,646 96.0,654.0 L 96.0,1324.0 Q 96,1332 104.0,1332.0 L 2448.0,1332.0 Q 2456,1332 2456.0,1324.0 L 2456,1067" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="257.0" y1="652.0" x2="257.0" y2="640.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="252.0" y1="652.0" x2="252.0" y2="640.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="2456.0" y1="1078.0" x2="2462.5" y2="1068.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2456.0" y1="1078.0" x2="2456.0" y2="1068.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2456.0" y1="1078.0" x2="2449.5" y2="1068.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="2456.0" cy="1084.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+    <g>
+      <path d="M 264,668 L 56.0,668.0 Q 48,668 48.0,676.0 L 48.0,1360.0 Q 48,1368 56.0,1368.0 L 2544.0,1368.0 Q 2552,1368 2552.0,1360.0 L 2552,1067" fill="none" stroke="#3E5D7A" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="257.0" y1="674.0" x2="257.0" y2="662.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="249.0" cy="668.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+      <line x1="2552.0" y1="1078.0" x2="2558.5" y2="1068.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2552.0" y1="1078.0" x2="2552.0" y2="1068.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2552.0" y1="1078.0" x2="2545.5" y2="1068.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="2552.0" cy="1084.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    </g>
+  </g>
+  <g id="er-tables">
+    <g id="table_login_sessions">
+      <g clip-path="url(#clip_login_sessions)">
+        <rect x="264" y="220" width="356" height="191" fill="#FFFFFF"/>
+        <rect x="264" y="220" width="356" height="40" fill="#EAF4FF"/>
+        <rect x="264" y="227" width="4" height="26" rx="2" fill="#195B97"/>
+        <line x1="264" y1="260" x2="620" y2="260" stroke="#8EB0D1" stroke-width="1"/>
+        <text x="278" y="246" font-size="16.5" font-weight="700" fill="#195B97" style="font-family: 'Consolas', 'Microsoft YaHei', monospace;">login_sessions</text>
+        <rect x="264" y="260" width="356" height="29" fill="#FFFFFF"/>
+        <text x="276" y="279.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="378" y="279.5" font-size="14.5" font-weight="700" fill="#172F49" style="font-family: 'Consolas', monospace;">id</text>
+        <rect x="584" y="265" width="26" height="19" rx="3" fill="#FEF3C7"/>
+        <text x="597.0" y="278.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">PK</text>
+        <rect x="264" y="289" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="272" y1="289" x2="612" y2="289" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="308.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="378" y="308.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">user_id</text>
+        <rect x="584" y="294" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="597.0" y="307.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="264" y="318" width="356" height="29" fill="#FFFFFF"/>
+        <line x1="272" y1="318" x2="612" y2="318" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="337.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">varchar(64)</text>
+        <text x="378" y="337.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">token_digest</text>
+        <rect x="584" y="323" width="26" height="19" rx="3" fill="#EDE9FE"/>
+        <text x="597.0" y="336.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#6D28D9">UK</text>
+        <rect x="264" y="347" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="272" y1="347" x2="612" y2="347" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="366.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="378" y="366.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">expires_at</text>
+        <rect x="264" y="376" width="356" height="35" fill="#FFFFFF"/>
+        <line x1="272" y1="376" x2="612" y2="376" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="395.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="378" y="395.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">revoked_at</text>
+        <rect x="570" y="381" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="590.0" y="394.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+      </g>
+      <rect x="264" y="220" width="356" height="191" rx="8" fill="none" stroke="#8EB0D1" stroke-width="1.5"/>
+    </g>
+    <g id="table_users">
+      <g clip-path="url(#clip_users)">
+        <rect x="264" y="495" width="356" height="191" fill="#FFFFFF"/>
+        <rect x="264" y="495" width="356" height="40" fill="#EAF4FF"/>
+        <rect x="264" y="502" width="4" height="26" rx="2" fill="#195B97"/>
+        <line x1="264" y1="535" x2="620" y2="535" stroke="#8EB0D1" stroke-width="1"/>
+        <text x="278" y="521" font-size="16.5" font-weight="700" fill="#195B97" style="font-family: 'Consolas', 'Microsoft YaHei', monospace;">users</text>
+        <rect x="264" y="535" width="356" height="29" fill="#FFFFFF"/>
+        <text x="276" y="554.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="378" y="554.5" font-size="14.5" font-weight="700" fill="#172F49" style="font-family: 'Consolas', monospace;">id</text>
+        <rect x="584" y="540" width="26" height="19" rx="3" fill="#FEF3C7"/>
+        <text x="597.0" y="553.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">PK</text>
+        <rect x="264" y="564" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="272" y1="564" x2="612" y2="564" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="583.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">varchar(128)</text>
+        <text x="378" y="583.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">username</text>
+        <rect x="584" y="569" width="26" height="19" rx="3" fill="#EDE9FE"/>
+        <text x="597.0" y="582.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#6D28D9">UK</text>
+        <rect x="264" y="593" width="356" height="29" fill="#FFFFFF"/>
+        <line x1="272" y1="593" x2="612" y2="593" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="612.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="378" y="612.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">password_hash</text>
+        <rect x="264" y="622" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="272" y1="622" x2="612" y2="622" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="641.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">boolean</text>
+        <text x="378" y="641.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">is_active</text>
+        <rect x="264" y="651" width="356" height="35" fill="#FFFFFF"/>
+        <line x1="272" y1="651" x2="612" y2="651" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="670.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">boolean</text>
+        <text x="378" y="670.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">can_create_course</text>
+      </g>
+      <rect x="264" y="495" width="356" height="191" rx="8" fill="none" stroke="#8EB0D1" stroke-width="1.5"/>
+    </g>
+    <g id="table_courses">
+      <g clip-path="url(#clip_courses)">
+        <rect x="264" y="770" width="356" height="191" fill="#FFFFFF"/>
+        <rect x="264" y="770" width="356" height="40" fill="#EAF4FF"/>
+        <rect x="264" y="777" width="4" height="26" rx="2" fill="#195B97"/>
+        <line x1="264" y1="810" x2="620" y2="810" stroke="#8EB0D1" stroke-width="1"/>
+        <text x="278" y="796" font-size="16.5" font-weight="700" fill="#195B97" style="font-family: 'Consolas', 'Microsoft YaHei', monospace;">courses</text>
+        <rect x="264" y="810" width="356" height="29" fill="#FFFFFF"/>
+        <text x="276" y="829.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="378" y="829.5" font-size="14.5" font-weight="700" fill="#172F49" style="font-family: 'Consolas', monospace;">id</text>
+        <rect x="584" y="815" width="26" height="19" rx="3" fill="#FEF3C7"/>
+        <text x="597.0" y="828.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">PK</text>
+        <rect x="264" y="839" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="272" y1="839" x2="612" y2="839" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="858.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">varchar(200)</text>
+        <text x="378" y="858.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">title</text>
+        <rect x="264" y="868" width="356" height="29" fill="#FFFFFF"/>
+        <line x1="272" y1="868" x2="612" y2="868" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="887.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="378" y="887.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">created_by</text>
+        <rect x="584" y="873" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="597.0" y="886.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="264" y="897" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="272" y1="897" x2="612" y2="897" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="916.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="378" y="916.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">created_at</text>
+        <rect x="264" y="926" width="356" height="35" fill="#FFFFFF"/>
+        <line x1="272" y1="926" x2="612" y2="926" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="945.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="378" y="945.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">updated_at</text>
+      </g>
+      <rect x="264" y="770" width="356" height="191" rx="8" fill="none" stroke="#8EB0D1" stroke-width="1.5"/>
+    </g>
+    <g id="table_course_members">
+      <g clip-path="url(#clip_course_members)">
+        <rect x="264" y="1045" width="356" height="249" fill="#FFFFFF"/>
+        <rect x="264" y="1045" width="356" height="40" fill="#EAF4FF"/>
+        <rect x="264" y="1052" width="4" height="26" rx="2" fill="#195B97"/>
+        <line x1="264" y1="1085" x2="620" y2="1085" stroke="#8EB0D1" stroke-width="1"/>
+        <text x="278" y="1071" font-size="16.5" font-weight="700" fill="#195B97" style="font-family: 'Consolas', 'Microsoft YaHei', monospace;">course_members</text>
+        <rect x="264" y="1085" width="356" height="29" fill="#FFFFFF"/>
+        <text x="276" y="1104.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="378" y="1104.5" font-size="14.5" font-weight="700" fill="#172F49" style="font-family: 'Consolas', monospace;">id</text>
+        <rect x="584" y="1090" width="26" height="19" rx="3" fill="#FEF3C7"/>
+        <text x="597.0" y="1103.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">PK</text>
+        <rect x="264" y="1114" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="272" y1="1114" x2="612" y2="1114" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="1133.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="378" y="1133.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">course_id</text>
+        <rect x="584" y="1119" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="597.0" y="1132.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="264" y="1143" width="356" height="29" fill="#FFFFFF"/>
+        <line x1="272" y1="1143" x2="612" y2="1143" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="1162.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="378" y="1162.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">user_id</text>
+        <rect x="584" y="1148" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="597.0" y="1161.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="264" y="1172" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="272" y1="1172" x2="612" y2="1172" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="1191.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">varchar(32)</text>
+        <text x="378" y="1191.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">role</text>
+        <rect x="264" y="1201" width="356" height="29" fill="#FFFFFF"/>
+        <line x1="272" y1="1201" x2="612" y2="1201" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="1220.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="378" y="1220.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">granted_by</text>
+        <rect x="584" y="1206" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="597.0" y="1219.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="264" y="1230" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="272" y1="1230" x2="612" y2="1230" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="1249.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="378" y="1249.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">created_at</text>
+        <rect x="264" y="1259" width="356" height="35" fill="#FFFFFF"/>
+        <line x1="272" y1="1259" x2="612" y2="1259" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="276" y="1278.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="378" y="1278.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">updated_at</text>
+      </g>
+      <rect x="264" y="1045" width="356" height="249" rx="8" fill="none" stroke="#8EB0D1" stroke-width="1.5"/>
+    </g>
+    <g id="table_review_submissions">
+      <g clip-path="url(#clip_review_submissions)">
+        <rect x="760" y="228" width="358" height="162" fill="#FFFFFF"/>
+        <rect x="760" y="228" width="358" height="40" fill="#E7F7F1"/>
+        <rect x="760" y="235" width="4" height="26" rx="2" fill="#006958"/>
+        <line x1="760" y1="268" x2="1118" y2="268" stroke="#6EAB9D" stroke-width="1"/>
+        <text x="774" y="254" font-size="16.5" font-weight="700" fill="#006958" style="font-family: 'Consolas', 'Microsoft YaHei', monospace;">review_submissions</text>
+        <rect x="760" y="268" width="358" height="29" fill="#FFFFFF"/>
+        <text x="772" y="287.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="874" y="287.5" font-size="14.5" font-weight="700" fill="#172F49" style="font-family: 'Consolas', monospace;">submission_id</text>
+        <rect x="1082" y="273" width="26" height="19" rx="3" fill="#FEF3C7"/>
+        <text x="1095.0" y="286.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">PK</text>
+        <rect x="760" y="297" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="768" y1="297" x2="1110" y2="297" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="316.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="874" y="316.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">video_id</text>
+        <rect x="1082" y="302" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="1095.0" y="315.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="760" y="326" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="768" y1="326" x2="1110" y2="326" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="345.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="874" y="345.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">submitted_by</text>
+        <rect x="1082" y="331" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="1095.0" y="344.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="760" y="355" width="358" height="35" fill="#F8FAFC"/>
+        <line x1="768" y1="355" x2="1110" y2="355" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="374.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="874" y="374.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">submitted_at</text>
+      </g>
+      <rect x="760" y="228" width="358" height="162" rx="8" fill="none" stroke="#6EAB9D" stroke-width="1.5" stroke-dasharray="6,4"/>
+    </g>
+    <g id="table_videos">
+      <g clip-path="url(#clip_videos)">
+        <rect x="760" y="478" width="358" height="452" fill="#FFFFFF"/>
+        <rect x="760" y="478" width="358" height="40" fill="#EAF4FF"/>
+        <rect x="760" y="485" width="4" height="26" rx="2" fill="#195B97"/>
+        <line x1="760" y1="518" x2="1118" y2="518" stroke="#8EB0D1" stroke-width="1"/>
+        <text x="774" y="504" font-size="16.5" font-weight="700" fill="#195B97" style="font-family: 'Consolas', 'Microsoft YaHei', monospace;">videos</text>
+        <rect x="760" y="518" width="358" height="29" fill="#FFFFFF"/>
+        <text x="772" y="537.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="874" y="537.5" font-size="14.5" font-weight="700" fill="#172F49" style="font-family: 'Consolas', monospace;">video_id</text>
+        <rect x="1082" y="523" width="26" height="19" rx="3" fill="#FEF3C7"/>
+        <text x="1095.0" y="536.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">PK</text>
+        <rect x="760" y="547" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="768" y1="547" x2="1110" y2="547" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="566.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="874" y="566.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">course_id</text>
+        <rect x="1082" y="552" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="1095.0" y="565.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="760" y="576" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="768" y1="576" x2="1110" y2="576" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="595.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="874" y="595.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">uploaded_by</text>
+        <rect x="1082" y="581" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="1095.0" y="594.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="760" y="605" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="768" y1="605" x2="1110" y2="605" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="624.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="874" y="624.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">title</text>
+        <rect x="760" y="634" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="768" y1="634" x2="1110" y2="634" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="653.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="874" y="653.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">original_filename</text>
+        <rect x="760" y="663" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="768" y1="663" x2="1110" y2="663" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="682.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="874" y="682.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">uploaded_at</text>
+        <rect x="760" y="692" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="768" y1="692" x2="1110" y2="692" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="711.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="874" y="711.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">video_status</text>
+        <rect x="760" y="721" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="768" y1="721" x2="1110" y2="721" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="740.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">bigint</text>
+        <text x="874" y="740.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">size_bytes</text>
+        <rect x="760" y="750" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="768" y1="750" x2="1110" y2="750" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="769.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="874" y="769.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">media_type</text>
+        <rect x="760" y="779" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="768" y1="779" x2="1110" y2="779" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="798.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="874" y="798.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">storage_key</text>
+        <rect x="1082" y="784" width="26" height="19" rx="3" fill="#EDE9FE"/>
+        <text x="1095.0" y="797.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#6D28D9">UK</text>
+        <rect x="760" y="808" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="768" y1="808" x2="1110" y2="808" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="827.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">varchar(64)</text>
+        <text x="874" y="827.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">idempotency_key</text>
+        <rect x="1068" y="813" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="1088.0" y="826.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+        <rect x="760" y="837" width="358" height="29" fill="#E7F7F1"/>
+        <line x1="768" y1="837" x2="1110" y2="837" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="856.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">numeric</text>
+        <text x="874" y="856.5" font-size="14.5" font-weight="500" fill="#006958" style="font-family: 'Consolas', monospace;">duration_seconds</text>
+        <rect x="1068" y="842" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="1088.0" y="855.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+        <rect x="760" y="866" width="358" height="29" fill="#E7F7F1"/>
+        <line x1="768" y1="866" x2="1110" y2="866" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="885.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="874" y="885.5" font-size="14.5" font-weight="500" fill="#006958" style="font-family: 'Consolas', monospace;">published_at</text>
+        <rect x="1068" y="871" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="1088.0" y="884.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+        <rect x="760" y="895" width="358" height="35" fill="#E7F7F1"/>
+        <line x1="768" y1="895" x2="1110" y2="895" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="772" y="914.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">integer</text>
+        <text x="874" y="914.5" font-size="14.5" font-weight="500" fill="#006958" style="font-family: 'Consolas', monospace;">content_version</text>
+      </g>
+      <rect x="760" y="478" width="358" height="452" rx="8" fill="none" stroke="#8EB0D1" stroke-width="1.5"/>
+    </g>
+    <g id="table_external_processing_authorizations">
+      <g clip-path="url(#clip_external_processing_authorizations)">
+        <rect x="1276" y="228" width="376" height="336" fill="#FFFFFF"/>
+        <rect x="1276" y="228" width="376" height="40" fill="#E7F7F1"/>
+        <rect x="1276" y="235" width="4" height="26" rx="2" fill="#006958"/>
+        <line x1="1276" y1="268" x2="1652" y2="268" stroke="#6EAB9D" stroke-width="1"/>
+        <text x="1290" y="254" font-size="16.5" font-weight="700" fill="#006958" style="font-family: 'Consolas', 'Microsoft YaHei', monospace;">external_processing_authorizations</text>
+        <rect x="1276" y="268" width="376" height="29" fill="#FFFFFF"/>
+        <text x="1288" y="287.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="1390" y="287.5" font-size="14.5" font-weight="700" fill="#172F49" style="font-family: 'Consolas', monospace;">authorization_id</text>
+        <rect x="1616" y="273" width="26" height="19" rx="3" fill="#FEF3C7"/>
+        <text x="1629.0" y="286.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">PK</text>
+        <rect x="1276" y="297" width="376" height="29" fill="#F8FAFC"/>
+        <line x1="1284" y1="297" x2="1644" y2="297" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="316.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="1390" y="316.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">video_id</text>
+        <rect x="1616" y="302" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="1629.0" y="315.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="1276" y="326" width="376" height="29" fill="#FFFFFF"/>
+        <line x1="1284" y1="326" x2="1644" y2="326" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="345.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="1390" y="345.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">confirmed_by</text>
+        <rect x="1616" y="331" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="1629.0" y="344.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="1276" y="355" width="376" height="29" fill="#F8FAFC"/>
+        <line x1="1284" y1="355" x2="1644" y2="355" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="374.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="1390" y="374.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">confirmed_at</text>
+        <rect x="1276" y="384" width="376" height="29" fill="#FFFFFF"/>
+        <line x1="1284" y1="384" x2="1644" y2="384" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="403.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text[]</text>
+        <text x="1390" y="403.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">services</text>
+        <rect x="1276" y="413" width="376" height="29" fill="#F8FAFC"/>
+        <line x1="1284" y1="413" x2="1644" y2="413" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="432.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text[]</text>
+        <text x="1390" y="432.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">data_categories</text>
+        <rect x="1276" y="442" width="376" height="29" fill="#FFFFFF"/>
+        <line x1="1284" y1="442" x2="1644" y2="442" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="461.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="1390" y="461.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">purpose</text>
+        <rect x="1276" y="471" width="376" height="29" fill="#F8FAFC"/>
+        <line x1="1284" y1="471" x2="1644" y2="471" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="490.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="1390" y="490.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">valid_until</text>
+        <rect x="1602" y="476" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="1622.0" y="489.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+        <rect x="1276" y="500" width="376" height="29" fill="#FFFFFF"/>
+        <line x1="1284" y1="500" x2="1644" y2="500" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="519.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="1390" y="519.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">revoked_at</text>
+        <rect x="1602" y="505" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="1622.0" y="518.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+        <rect x="1276" y="529" width="376" height="35" fill="#F8FAFC"/>
+        <line x1="1284" y1="529" x2="1644" y2="529" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="548.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="1390" y="548.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">revoked_by</text>
+        <rect x="1602" y="534" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="1622.0" y="547.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+        <rect x="1571" y="534" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="1584.0" y="547.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+      </g>
+      <rect x="1276" y="228" width="376" height="336" rx="8" fill="none" stroke="#6EAB9D" stroke-width="1.5" stroke-dasharray="6,4"/>
+    </g>
+    <g id="table_generation_tasks">
+      <g clip-path="url(#clip_generation_tasks)">
+        <rect x="1276" y="780" width="376" height="278" fill="#FFFFFF"/>
+        <rect x="1276" y="780" width="376" height="40" fill="#E7F7F1"/>
+        <rect x="1276" y="787" width="4" height="26" rx="2" fill="#006958"/>
+        <line x1="1276" y1="820" x2="1652" y2="820" stroke="#6EAB9D" stroke-width="1"/>
+        <text x="1290" y="806" font-size="16.5" font-weight="700" fill="#006958" style="font-family: 'Consolas', 'Microsoft YaHei', monospace;">generation_tasks</text>
+        <rect x="1276" y="820" width="376" height="29" fill="#FFFFFF"/>
+        <text x="1288" y="839.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="1390" y="839.5" font-size="14.5" font-weight="700" fill="#172F49" style="font-family: 'Consolas', monospace;">task_id</text>
+        <rect x="1616" y="825" width="26" height="19" rx="3" fill="#FEF3C7"/>
+        <text x="1629.0" y="838.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">PK</text>
+        <rect x="1276" y="849" width="376" height="29" fill="#F8FAFC"/>
+        <line x1="1284" y1="849" x2="1644" y2="849" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="868.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="1390" y="868.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">video_id</text>
+        <rect x="1616" y="854" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="1629.0" y="867.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="1276" y="878" width="376" height="29" fill="#FFFFFF"/>
+        <line x1="1284" y1="878" x2="1644" y2="878" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="897.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">integer</text>
+        <text x="1390" y="897.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">attempt_no</text>
+        <rect x="1276" y="907" width="376" height="29" fill="#F8FAFC"/>
+        <line x1="1284" y1="907" x2="1644" y2="907" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="926.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="1390" y="926.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">progress</text>
+        <rect x="1276" y="936" width="376" height="29" fill="#FFFFFF"/>
+        <line x1="1284" y1="936" x2="1644" y2="936" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="955.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="1390" y="955.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">failure_reason</text>
+        <rect x="1602" y="941" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="1622.0" y="954.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+        <rect x="1276" y="965" width="376" height="29" fill="#F8FAFC"/>
+        <line x1="1284" y1="965" x2="1644" y2="965" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="984.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="1390" y="984.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">authorization_id</text>
+        <rect x="1616" y="970" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="1629.0" y="983.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="1276" y="994" width="376" height="29" fill="#FFFFFF"/>
+        <line x1="1284" y1="994" x2="1644" y2="994" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="1013.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="1390" y="1013.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">started_at</text>
+        <rect x="1276" y="1023" width="376" height="35" fill="#F8FAFC"/>
+        <line x1="1284" y1="1023" x2="1644" y2="1023" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1288" y="1042.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="1390" y="1042.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">finished_at</text>
+        <rect x="1602" y="1028" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="1622.0" y="1041.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+      </g>
+      <rect x="1276" y="780" width="376" height="278" rx="8" fill="none" stroke="#6EAB9D" stroke-width="1.5" stroke-dasharray="6,4"/>
+    </g>
+    <g id="table_subtitle_segments">
+      <g clip-path="url(#clip_subtitle_segments)">
+        <rect x="1804" y="248" width="358" height="336" fill="#FFFFFF"/>
+        <rect x="1804" y="248" width="358" height="40" fill="#E7F7F1"/>
+        <rect x="1804" y="255" width="4" height="26" rx="2" fill="#006958"/>
+        <line x1="1804" y1="288" x2="2162" y2="288" stroke="#6EAB9D" stroke-width="1"/>
+        <text x="1818" y="274" font-size="16.5" font-weight="700" fill="#006958" style="font-family: 'Consolas', 'Microsoft YaHei', monospace;">subtitle_segments</text>
+        <rect x="1804" y="288" width="358" height="29" fill="#FFFFFF"/>
+        <text x="1816" y="307.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="1918" y="307.5" font-size="14.5" font-weight="700" fill="#172F49" style="font-family: 'Consolas', monospace;">segment_id</text>
+        <rect x="2126" y="293" width="26" height="19" rx="3" fill="#FEF3C7"/>
+        <text x="2139.0" y="306.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">PK</text>
+        <rect x="1804" y="317" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="1812" y1="317" x2="2154" y2="317" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="336.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="1918" y="336.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">video_id</text>
+        <rect x="2126" y="322" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="2139.0" y="335.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="1804" y="346" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="1812" y1="346" x2="2154" y2="346" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="365.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="1918" y="365.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">generation_task_id</text>
+        <rect x="2126" y="351" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="2139.0" y="364.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="1804" y="375" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="1812" y1="375" x2="2154" y2="375" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="394.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">integer</text>
+        <text x="1918" y="394.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">sequence_no</text>
+        <rect x="1804" y="404" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="1812" y1="404" x2="2154" y2="404" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="423.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="1918" y="423.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">text</text>
+        <rect x="1804" y="433" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="1812" y1="433" x2="2154" y2="433" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="452.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">numeric</text>
+        <text x="1918" y="452.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">start_seconds</text>
+        <rect x="1804" y="462" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="1812" y1="462" x2="2154" y2="462" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="481.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">numeric</text>
+        <text x="1918" y="481.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">end_seconds</text>
+        <rect x="1804" y="491" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="1812" y1="491" x2="2154" y2="491" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="510.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="1918" y="510.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">confirmation</text>
+        <rect x="1804" y="520" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="1812" y1="520" x2="2154" y2="520" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="539.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">integer</text>
+        <text x="1918" y="539.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">version</text>
+        <rect x="1804" y="549" width="358" height="35" fill="#F8FAFC"/>
+        <line x1="1812" y1="549" x2="2154" y2="549" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="568.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="1918" y="568.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">updated_at</text>
+      </g>
+      <rect x="1804" y="248" width="358" height="336" rx="8" fill="none" stroke="#6EAB9D" stroke-width="1.5" stroke-dasharray="6,4"/>
+    </g>
+    <g id="table_chapters">
+      <g clip-path="url(#clip_chapters)">
+        <rect x="1804" y="742" width="358" height="365" fill="#FFFFFF"/>
+        <rect x="1804" y="742" width="358" height="40" fill="#E7F7F1"/>
+        <rect x="1804" y="749" width="4" height="26" rx="2" fill="#006958"/>
+        <line x1="1804" y1="782" x2="2162" y2="782" stroke="#6EAB9D" stroke-width="1"/>
+        <text x="1818" y="768" font-size="16.5" font-weight="700" fill="#006958" style="font-family: 'Consolas', 'Microsoft YaHei', monospace;">chapters</text>
+        <rect x="1804" y="782" width="358" height="29" fill="#FFFFFF"/>
+        <text x="1816" y="801.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="1918" y="801.5" font-size="14.5" font-weight="700" fill="#172F49" style="font-family: 'Consolas', monospace;">chapter_id</text>
+        <rect x="2126" y="787" width="26" height="19" rx="3" fill="#FEF3C7"/>
+        <text x="2139.0" y="800.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">PK</text>
+        <rect x="1804" y="811" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="1812" y1="811" x2="2154" y2="811" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="830.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="1918" y="830.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">video_id</text>
+        <rect x="2126" y="816" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="2139.0" y="829.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="1804" y="840" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="1812" y1="840" x2="2154" y2="840" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="859.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="1918" y="859.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">generation_task_id</text>
+        <rect x="2126" y="845" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="2139.0" y="858.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="1804" y="869" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="1812" y1="869" x2="2154" y2="869" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="888.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">integer</text>
+        <text x="1918" y="888.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">sequence_no</text>
+        <rect x="1804" y="898" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="1812" y1="898" x2="2154" y2="898" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="917.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="1918" y="917.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">title</text>
+        <rect x="1804" y="927" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="1812" y1="927" x2="2154" y2="927" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="946.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">numeric</text>
+        <text x="1918" y="946.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">start_seconds</text>
+        <rect x="1804" y="956" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="1812" y1="956" x2="2154" y2="956" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="975.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">numeric</text>
+        <text x="1918" y="975.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">end_seconds</text>
+        <rect x="1804" y="985" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="1812" y1="985" x2="2154" y2="985" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="1004.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="1918" y="1004.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">summary</text>
+        <rect x="1804" y="1014" width="358" height="29" fill="#FFFFFF"/>
+        <line x1="1812" y1="1014" x2="2154" y2="1014" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="1033.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="1918" y="1033.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">confirmation</text>
+        <rect x="1804" y="1043" width="358" height="29" fill="#F8FAFC"/>
+        <line x1="1812" y1="1043" x2="2154" y2="1043" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="1062.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">integer</text>
+        <text x="1918" y="1062.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">version</text>
+        <rect x="1804" y="1072" width="358" height="35" fill="#FFFFFF"/>
+        <line x1="1812" y1="1072" x2="2154" y2="1072" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="1816" y="1091.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="1918" y="1091.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">updated_at</text>
+      </g>
+      <rect x="1804" y="742" width="358" height="365" rx="8" fill="none" stroke="#6EAB9D" stroke-width="1.5" stroke-dasharray="6,4"/>
+    </g>
+    <g id="table_revision_logs">
+      <g clip-path="url(#clip_revision_logs)">
+        <rect x="2316" y="248" width="356" height="307" fill="#FFFFFF"/>
+        <rect x="2316" y="248" width="356" height="40" fill="#E7F7F1"/>
+        <rect x="2316" y="255" width="4" height="26" rx="2" fill="#006958"/>
+        <line x1="2316" y1="288" x2="2672" y2="288" stroke="#6EAB9D" stroke-width="1"/>
+        <text x="2330" y="274" font-size="16.5" font-weight="700" fill="#006958" style="font-family: 'Consolas', 'Microsoft YaHei', monospace;">revision_logs</text>
+        <rect x="2316" y="288" width="356" height="29" fill="#FFFFFF"/>
+        <text x="2328" y="307.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="2430" y="307.5" font-size="14.5" font-weight="700" fill="#172F49" style="font-family: 'Consolas', monospace;">revision_id</text>
+        <rect x="2636" y="293" width="26" height="19" rx="3" fill="#FEF3C7"/>
+        <text x="2649.0" y="306.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">PK</text>
+        <rect x="2316" y="317" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="2324" y1="317" x2="2664" y2="317" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="336.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="2430" y="336.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">video_id</text>
+        <rect x="2622" y="322" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="2642.0" y="335.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+        <rect x="2591" y="322" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="2604.0" y="335.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="2316" y="346" width="356" height="29" fill="#FFFFFF"/>
+        <line x1="2324" y1="346" x2="2664" y2="346" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="365.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="2430" y="365.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">segment_id</text>
+        <rect x="2622" y="351" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="2642.0" y="364.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+        <rect x="2591" y="351" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="2604.0" y="364.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="2316" y="375" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="2324" y1="375" x2="2664" y2="375" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="394.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="2430" y="394.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">chapter_id</text>
+        <rect x="2622" y="380" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="2642.0" y="393.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+        <rect x="2591" y="380" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="2604.0" y="393.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="2316" y="404" width="356" height="29" fill="#FFFFFF"/>
+        <line x1="2324" y1="404" x2="2664" y2="404" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="423.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="2430" y="423.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">action</text>
+        <rect x="2316" y="433" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="2324" y1="433" x2="2664" y2="433" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="452.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="2430" y="452.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">operator_id</text>
+        <rect x="2636" y="438" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="2649.0" y="451.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="2316" y="462" width="356" height="29" fill="#FFFFFF"/>
+        <line x1="2324" y1="462" x2="2664" y2="462" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="481.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">jsonb</text>
+        <text x="2430" y="481.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">old_value</text>
+        <rect x="2316" y="491" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="2324" y1="491" x2="2664" y2="491" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="510.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">jsonb</text>
+        <text x="2430" y="510.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">new_value</text>
+        <rect x="2316" y="520" width="356" height="35" fill="#FFFFFF"/>
+        <line x1="2324" y1="520" x2="2664" y2="520" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="539.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="2430" y="539.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">operated_at</text>
+      </g>
+      <rect x="2316" y="248" width="356" height="307" rx="8" fill="none" stroke="#6EAB9D" stroke-width="1.5" stroke-dasharray="6,4"/>
+    </g>
+    <g id="table_error_feedbacks">
+      <g clip-path="url(#clip_error_feedbacks)">
+        <rect x="2316" y="760" width="356" height="307" fill="#FFFFFF"/>
+        <rect x="2316" y="760" width="356" height="40" fill="#E7F7F1"/>
+        <rect x="2316" y="767" width="4" height="26" rx="2" fill="#006958"/>
+        <line x1="2316" y1="800" x2="2672" y2="800" stroke="#6EAB9D" stroke-width="1"/>
+        <text x="2330" y="786" font-size="16.5" font-weight="700" fill="#006958" style="font-family: 'Consolas', 'Microsoft YaHei', monospace;">error_feedbacks</text>
+        <rect x="2316" y="800" width="356" height="29" fill="#FFFFFF"/>
+        <text x="2328" y="819.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="2430" y="819.5" font-size="14.5" font-weight="700" fill="#172F49" style="font-family: 'Consolas', monospace;">feedback_id</text>
+        <rect x="2636" y="805" width="26" height="19" rx="3" fill="#FEF3C7"/>
+        <text x="2649.0" y="818.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">PK</text>
+        <rect x="2316" y="829" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="2324" y1="829" x2="2664" y2="829" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="848.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="2430" y="848.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">segment_id</text>
+        <rect x="2622" y="834" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="2642.0" y="847.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+        <rect x="2591" y="834" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="2604.0" y="847.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="2316" y="858" width="356" height="29" fill="#FFFFFF"/>
+        <line x1="2324" y1="858" x2="2664" y2="858" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="877.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="2430" y="877.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">chapter_id</text>
+        <rect x="2622" y="863" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="2642.0" y="876.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+        <rect x="2591" y="863" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="2604.0" y="876.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="2316" y="887" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="2324" y1="887" x2="2664" y2="887" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="906.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="2430" y="906.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">submitted_by</text>
+        <rect x="2636" y="892" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="2649.0" y="905.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="2316" y="916" width="356" height="29" fill="#FFFFFF"/>
+        <line x1="2324" y1="916" x2="2664" y2="916" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="935.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="2430" y="935.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">content</text>
+        <rect x="2316" y="945" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="2324" y1="945" x2="2664" y2="945" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="964.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">text</text>
+        <text x="2430" y="964.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">status</text>
+        <rect x="2316" y="974" width="356" height="29" fill="#FFFFFF"/>
+        <line x1="2324" y1="974" x2="2664" y2="974" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="993.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="2430" y="993.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">submitted_at</text>
+        <rect x="2316" y="1003" width="356" height="29" fill="#F8FAFC"/>
+        <line x1="2324" y1="1003" x2="2664" y2="1003" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="1022.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">uuid</text>
+        <text x="2430" y="1022.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">handled_by</text>
+        <rect x="2622" y="1008" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="2642.0" y="1021.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+        <rect x="2591" y="1008" width="26" height="19" rx="3" fill="#E0F2FE"/>
+        <text x="2604.0" y="1021.5" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0369A1">FK</text>
+        <rect x="2316" y="1032" width="356" height="35" fill="#FFFFFF"/>
+        <line x1="2324" y1="1032" x2="2664" y2="1032" stroke="#EDF2F7" stroke-width="0.8"/>
+        <text x="2328" y="1051.5" font-size="13.5" fill="#5B7083" style="font-family: 'Consolas', monospace;">timestamptz</text>
+        <text x="2430" y="1051.5" font-size="14.5" font-weight="500" fill="#172F49" style="font-family: 'Consolas', monospace;">handled_at</text>
+        <rect x="2622" y="1037" width="40" height="19" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.7"/>
+        <text x="2642.0" y="1050.5" text-anchor="middle" font-size="11.5" font-weight="600" fill="#64748B" style="font-family: 'Consolas', monospace;">NULL</text>
+      </g>
+      <rect x="2316" y="760" width="356" height="307" rx="8" fill="none" stroke="#6EAB9D" stroke-width="1.5" stroke-dasharray="6,4"/>
+    </g>
+  </g>
+  <g id="er-relation-labels">
+    <g><rect x="419.0" y="445.8" width="46.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="442.0" y="462.95" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">建立</text></g>
+    <g><rect x="419.0" y="711.2" width="46.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="442.0" y="728.45" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">创建</text></g>
+    <g><rect x="404.0" y="986.2" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="442.0" y="1003.45" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">包含成员</text></g>
+    <g><rect x="172.0" y="818.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="210" y="835.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">参与课程</text></g>
+    <g><rect x="118.0" y="956.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="156" y="973.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">授予角色</text></g>
+    <g><rect x="662.2" y="566.0" width="46.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="685.25" y="583.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">上传</text></g>
+    <g><rect x="647.2" y="828.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="685.25" y="845.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">包含视频</text></g>
+    <g><rect x="659.5" y="412.0" width="61.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="690" y="429.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">提交人</text></g>
+    <g><rect x="901.0" y="426.8" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="939.0" y="443.95" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">审核提交</text></g>
+    <g><rect x="1184.0" y="464.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="1222" y="481.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">授权外发</text></g>
+    <g><rect x="1154.2" y="842.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="1192.25" y="859.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">生成尝试</text></g>
+    <g><rect x="1426.0" y="604.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="1464.0" y="621.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">校验依据</text></g>
+    <g><rect x="1318.0" y="660.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="1356" y="677.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">包含片段</text></g>
+    <g><rect x="1534.0" y="702.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="1572" y="719.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">包含章节</text></g>
+    <g><rect x="1716.0" y="754.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="1754" y="771.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">生成批次</text></g>
+    <g><rect x="1685.2" y="964.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="1723.25" y="981.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">生成批次</text></g>
+    <g><rect x="2200.0" y="384.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="2238.0" y="401.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">片段留痕</text></g>
+    <g><rect x="2234.0" y="628.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="2272" y="645.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">章节留痕</text></g>
+    <g><rect x="2170.0" y="694.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="2208" y="711.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">关联片段</text></g>
+    <g><rect x="2200.0" y="936.0" width="76.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="2238.0" y="953.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">关联章节</text></g>
+    <g><rect x="1369.5" y="76.0" width="61.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="1400" y="93.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">操作人</text></g>
+    <g><rect x="915.0" y="140.0" width="46.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="938" y="157.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">确认</text></g>
+    <g><rect x="1031.0" y="172.0" width="46.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="1054" y="189.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">撤销</text></g>
+    <g><rect x="1921.5" y="108.0" width="121.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="1982" y="125.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">视频级审核留痕</text></g>
+    <g><rect x="1377.0" y="1320.0" width="46.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="1400" y="1337.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">提交</text></g>
+    <g><rect x="1505.0" y="1356.0" width="46.0" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.96" stroke="#DCE6F0" stroke-width="0.9"/><text x="1528" y="1373.2" text-anchor="middle" font-size="14.5" font-weight="600" fill="#3E5D7A">处理</text></g>
+  </g>
+  <g id="er-legend">
+    <rect x="48" y="1402" width="2624" height="104" rx="8" fill="#F8FBFE" stroke="#D4E0E9" stroke-width="1.2"/>
+    <rect x="92" y="1422" width="28" height="20" rx="4" fill="#EAF4FF" stroke="#8EB0D1" stroke-width="1.5"/>
+    <text x="128" y="1437.5" font-size="15.5" font-weight="600" fill="#195B97">已实现表</text>
+    <rect x="234" y="1422" width="28" height="20" rx="4" fill="#E7F7F1" stroke="#6EAB9D" stroke-width="1.5" stroke-dasharray="5,3"/>
+    <text x="270" y="1437.5" font-size="15.5" font-weight="600" fill="#006958">规划表（含 videos 绿底新增列）</text>
+    <line x1="594" y1="1416" x2="594" y2="1448" stroke="#DCE5EE" stroke-width="1.2"/>
+    <rect x="638" y="1422" width="30" height="20" rx="3" fill="#FEF3C7"/>
+    <text x="653.0" y="1436.5" text-anchor="middle" font-size="12" font-weight="700" fill="#B45309">PK</text>
+    <text x="677" y="1437.5" font-size="15.5" fill="#405973">主键</text>
+    <rect x="764" y="1422" width="30" height="20" rx="3" fill="#E0F2FE"/>
+    <text x="779.0" y="1436.5" text-anchor="middle" font-size="12" font-weight="700" fill="#0369A1">FK</text>
+    <text x="803" y="1437.5" font-size="15.5" fill="#405973">外键</text>
+    <rect x="890" y="1422" width="30" height="20" rx="3" fill="#EDE9FE"/>
+    <text x="905.0" y="1436.5" text-anchor="middle" font-size="12" font-weight="700" fill="#6D28D9">UK</text>
+    <text x="929" y="1437.5" font-size="15.5" fill="#405973">唯一键</text>
+    <rect x="1030" y="1422" width="42" height="20" rx="3" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.8"/>
+    <text x="1051.0" y="1436.5" text-anchor="middle" font-size="12" font-weight="700" fill="#64748B">NULL</text>
+    <text x="1081" y="1437.5" font-size="15.5" fill="#405973">允许为空</text>
+    <line x1="1228" y1="1416" x2="1228" y2="1448" stroke="#DCE5EE" stroke-width="1.2"/>
+    <line x1="1296" y1="1432" x2="1348" y2="1432" stroke="#3E5D7A" stroke-width="1.8"/>
+      <line x1="1303.0" y1="1426.0" x2="1303.0" y2="1438.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1308.0" y1="1426.0" x2="1308.0" y2="1438.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="1360" y="1437.5" font-size="15.5" fill="#405973">恰有一条（1）</text>
+    <line x1="1736" y1="1432" x2="1788" y2="1432" stroke="#3E5D7A" stroke-width="1.8"/>
+      <line x1="1743.0" y1="1426.0" x2="1743.0" y2="1438.0" stroke="#3E5D7A" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="1751.0" cy="1432.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    <text x="1800" y="1437.5" font-size="15.5" fill="#405973">零或一条（0..1）</text>
+    <line x1="2200" y1="1432" x2="2252" y2="1432" stroke="#3E5D7A" stroke-width="1.8"/>
+      <line x1="2211.0" y1="1432.0" x2="2201.0" y2="1425.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2211.0" y1="1432.0" x2="2201.0" y2="1432.0" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <line x1="2211.0" y1="1432.0" x2="2201.0" y2="1438.5" stroke="#3E5D7A" stroke-width="1.75" stroke-linecap="round"/>
+      <circle cx="2217.0" cy="1432.0" r="4.2" fill="#FFFFFF" stroke="#3E5D7A" stroke-width="1.8"/>
+    <text x="2264" y="1437.5" font-size="15.5" fill="#405973">零或多条（0..*）</text>
+    <line x1="76" y1="1457" x2="2644" y2="1457" stroke="#E3ECF4" stroke-width="1"/>
+    <rect x="92" y="1471" width="80" height="22" rx="4" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.9"/>
+    <text x="132" y="1486.5" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1D4ED8">互斥约束</text>
+    <text x="188" y="1487.5" font-size="15.5" fill="#334E68"><tspan font-weight="700" fill="#006958" style="font-family: 'Consolas', monospace;">revision_logs</tspan>：<tspan style="font-family: 'Consolas', monospace;">video_id</tspan>、<tspan style="font-family: 'Consolas', monospace;">segment_id</tspan>、<tspan style="font-family: 'Consolas', monospace;">chapter_id</tspan> 恰有一项非空；　<tspan font-weight="700" fill="#006958" style="font-family: 'Consolas', monospace;">error_feedbacks</tspan>：<tspan style="font-family: 'Consolas', monospace;">segment_id</tspan>、<tspan style="font-family: 'Consolas', monospace;">chapter_id</tspan> 恰有一项非空<tspan fill="#64748B">（数据库 CHECK 约束）</tspan></text>
+  </g>
+</svg>
