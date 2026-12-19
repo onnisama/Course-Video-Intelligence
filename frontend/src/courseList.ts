@@ -1,6 +1,12 @@
 import { ref } from 'vue'
 
-import type { CourseListItem } from './api'
+import type { CourseListItem, CourseRole } from './api'
+
+const ROLE_LABELS: Record<CourseRole, string> = { teacher: '教师', ta: '助教', student: '学生' }
+
+export function roleLabel(role: CourseRole): string {
+  return ROLE_LABELS[role]
+}
 
 export function useCourseList(fetchCourses: () => Promise<CourseListItem[]>) {
   const courses = ref<CourseListItem[]>([])
