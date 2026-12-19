@@ -264,6 +264,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', refreshRestoredPage
         </form>
         <CourseVideos
           :key="`videos-${selectedCourse.id}`"
+          :user-id="user.id"
           :course-id="selectedCourse.id"
           :can-upload="selectedCourse.role === 'teacher'"
           @session-expired="returnToLogin('登录会话已失效，请重新登录。')"
