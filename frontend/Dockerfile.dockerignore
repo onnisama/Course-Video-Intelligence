@@ -11,5 +11,6 @@ frontend/*
 !deploy/
 deploy/*
 !deploy/nginx.conf
+!deploy/video-upload-limits.envsh
 **/.env
 **/.env.*

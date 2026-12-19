@@ -1,0 +1,108 @@
+# 数据库 ER 图
+
+当前覆盖 v0.1 的登录与退出（`FR-CRS-01` / `UC-CRS-01`）和课程角色与课程权限（`FR-CRS-02`、`FR-CRS-04`、`NFR-CRS-01`）。表结构对应 [Alembic 0002 迁移](../../backend/alembic/versions/0002_auth_sessions.py)和 [0003 迁移](../../backend/alembic/versions/0003_course_roles.py)。需求与验收见 [Issue #44](https://github.com/onnisama/Course-Video-Intelligence/issues/44)、[Issue #49](https://github.com/onnisama/Course-Video-Intelligence/issues/49)。HTTP 接口见 [OpenAPI 契约](openapi.yaml)，权限口径见[课程角色与权限](course-permissions.md)。
+
+课程视频上传（`FR-VID-01` / `UC-VID-01`）的 `videos` 表对应 [0004](../../backend/alembic/versions/0004_videos.py) 和 [0005](../../backend/alembic/versions/0005_video_upload_idempotency.py) 迁移。 [Issue #9](https://github.com/onnisama/Course-Video-Intelligence/issues/9)
+
+## 账号与登录会话
+
+```mermaid
+erDiagram
+    users ||..o{ login_sessions : "建立"
+
+    users {
+        uuid id PK
+        varchar(128) username UK
+        text password_hash "Argon2id 哈希"
+        boolean is_active
+        boolean can_create_course "组内确认后授予"
+    }
+
+    login_sessions {
+        uuid id PK
+        uuid user_id FK
+        varchar(64) token_digest UK "会话标识的 SHA-256 摘要"
+        timestamptz expires_at
+        timestamptz revoked_at "可空"
+    }
+```
+
+- 一个账号可以有零个或多个会话，每个会话属于一个账号。`login_sessions.user_id` 引用 `users.id`，并建立 `ix_login_sessions_user_id` 索引。
+- `revoked_at` 是图中唯一允许为空的字段。登录创建独立会话，默认八小时到期。退出填写当前会话的撤销时间，服务端校验账号状态、会话过期时间和撤销状态。
+- `users.can_create_course` 默认 `false`，只由组内确认后的初始化脚本或受控管理操作授予。接口不读取客户端提交的权限字段，见[课程角色与权限](course-permissions.md)。
+
+## 课程与课程成员
+
+```mermaid
+erDiagram
+    users ||--o{ courses : "创建"
+    courses ||--o{ course_members : "包含成员"
+    users ||--o{ course_members : "参与课程"
+    users ||--o{ course_members : "授予角色"
+
+    courses {
+        uuid id PK
+        varchar(200) title
+        uuid created_by FK
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    course_members {
+        uuid id PK
+        uuid course_id FK
+        uuid user_id FK
+        varchar(32) role "teacher / ta / student"
+        uuid granted_by FK
+        timestamptz created_at
+        timestamptz updated_at
+    }
+```
+
+- 课程成员关系按课程记录账号角色，`uq_course_members_course_user` 保证同一账号在同一门课程中只有一条记录。重复授予同一账号会更新角色，不新增记录。
+- 创建课程时，在同一事务内写入 `courses` 记录和创建者的 `teacher` 成员关系；没有 `can_create_course` 授权的账号无法创建课程。
+- `ck_course_members_role` 限定角色取值为 `teacher`、`ta`、`student`。成员管理只授予和调整 `ta`、`student`；`teacher` 关系不能通过成员管理修改或撤销。
+- 撤销成员权限删除对应记录，立即影响服务端权限校验，不影响该账号在其他课程中的权限。
+- `uq_course_members_course_user` 的唯一索引前导列已覆盖按课程查询成员，另建 `ix_course_members_user_id` 支撑按账号查获授权课程，避免重复索引。
+- `granted_by` 记录本次授予或调整角色的操作人，与 `user_id` 分别引用 `users.id`。
+- 学生端播放和检索须同时校验课程权限和视频发布状态。 [课程视频状态约束](#课程视频)
+
+## 课程视频
+
+```mermaid
+erDiagram
+    courses ||..o{ videos : "包含视频"
+    users ||..o{ videos : "上传"
+
+    courses {
+        uuid id PK
+    }
+    users {
+        uuid id PK
+    }
+    videos {
+        uuid video_id PK "服务端生成"
+        uuid course_id FK "所属课程"
+        uuid uploaded_by FK "上传人"
+        text title "显示名称"
+        text original_filename "原文件名"
+        timestamptz uploaded_at "上传时间"
+        text video_status "草稿、待审核、已发布"
+        bigint size_bytes "实际文件字节数"
+        text media_type "服务端校验后的媒体类型"
+        text storage_key UK "文件存储相对标识"
+        varchar(64) idempotency_key "上传幂等键，可空"
+    }
+```
+
+- 每条视频记录归属一门课程，由一个账号上传。`course_id` 引用 `courses.id`，`uploaded_by` 引用 `users.id`，上传人从登录会话取得。
+- `idempotency_key` 可为空，其余字段均为非空，`size_bytes` 大于零。`video_status` 取值为 `draft`、`pending_review`、`published`，新上传时写入 `draft`。
+- `(course_id, uploaded_by, idempotency_key)` 唯一。未携带幂等键的记录存为 NULL。
+- 按 `(course_id, uploaded_at)` 建立列表查询索引。上传时间相同时，查询按 `video_id` 固定顺序。
+- 原视频存放在 `VIDEO_STORAGE_DIR` 指定的文件目录。数据库记录元数据和唯一的 `storage_key`，由服务端按课程 ID 和视频 ID 生成。
+- v0.1 支持 MP4（H.264 视频、AAC 音频）。[PR #58 的本地联调](https://github.com/onnisama/Course-Video-Intelligence/pull/58#pullrequestreview-6320523870)已用合成样片验证正常播放、拖动进度条和分段读取（`206`）。
+- 单文件大小上限由 `VIDEO_MAX_UPLOAD_BYTES` 按字节配置，候选值为 1 GiB（1,073,741,824 字节）。待在目标部署环境用接近上限的样片验证上传和存储后确定。
+
+## 更新方式
+
+新增功能涉及表或关系时，先在对应 Issue 写清变更范围，再更新此图并关联设计评审。实现 PR 引用对应的设计，提交 Alembic 迁移和约束测试。图中使用实现采用的表名与列名。涉及接口变化时，同步更新 [OpenAPI 契约](openapi.yaml)。

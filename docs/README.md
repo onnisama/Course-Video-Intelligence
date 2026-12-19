@@ -22,7 +22,8 @@
 | [系统架构图](./design/系统架构图.png) · [PlantUML 源文件](./design/系统架构图.puml) | 系统逻辑架构与各模块数据流 |
 | [数据库总体设计](./design/数据库总体设计.md) | 12 张表的字段、关系、关键约束、第三范式说明与工程权衡 |
 | [数据库 ER 图](./design/数据库ER图.png) · [SVG 源文件](./design/数据库ER图.svg) | 全组数据库 ER 图（高清 PNG，适合课堂投屏） |
-| [接口设计说明](./design/接口设计说明.md) | 38 个接口的权限、入参、出参、错误码与示例；v0.1 OpenAPI 契约见 `dev` 分支的 `docs/design/openapi.yaml` |
+| [接口设计说明](./design/接口设计说明.md) | 38 个接口的权限、入参、出参、错误码与示例；v0.1 已实现接口见 [OpenAPI 契约](./design/openapi.yaml) |
+| [v0.1 数据库 ER 图](./design/database-er.md) · [角色与权限](./design/course-permissions.md) | 已实现基础平台的表结构、数据关系与操作权限口径 |
 
 ## 项目过程与规范
 
@@ -41,7 +42,7 @@
 
 ## 测试与验收
 
-测试计划与 v0.1 验收报告当前位于 `dev` 分支，随 v0.1 交付合入 `main` 后归档到 `docs/testing/`：
+测试计划与 v0.1 验收报告归档在 `docs/testing/`：
 
-- [v0.1 测试计划（dev）](https://github.com/onnisama/Course-Video-Intelligence/blob/dev/docs/testing/v0.1-test-plan.md)
-- [v0.1 验收报告目录（dev）](https://github.com/onnisama/Course-Video-Intelligence/blob/dev/docs/testing/v0.1-acceptance/README.md)
+- [v0.1 测试计划](./testing/v0.1-test-plan.md)
+- [v0.1 验收报告目录](./testing/v0.1-acceptance/README.md)

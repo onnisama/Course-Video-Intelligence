@@ -2,6 +2,8 @@
 
 从项目根目录进入 `deploy/`。复制 `.env.example` 为 `.env`，填入联调专用的 `POSTGRES_PASSWORD`，并将文件权限设为仅部署账号可读写。`INTEGRATION_PORT` 默认是 `18080`。`INTEGRATION_IMAGE_TAG` 用于标记这次应用镜像，部署时记录代码提交和镜像标签。
 
+个人预览模板默认使用 `coursemind_preview_session`，组员环境所用的生产模板默认使用 `coursemind_production_session`。同一主机名下的实例即使端口不同，也要使用不同的 Cookie 名。需要另选名称时，在对应环境文件设置 `AUTH_COOKIE_NAME`，再按该环境的 Compose 发布流程重新创建后端容器。部署含此次配置的版本前，管理员按现有流程核对 `source-path` 所指检出的 Compose 与发布提交一致。
+
 ## 启动与验收
 
 ```bash
@@ -20,6 +22,35 @@ curl -fsS http://127.0.0.1:18080/api/health
 三个服务应显示 `healthy`。数据库检查输出 `1`，迁移检查显示当前版本，`/api/health` 返回 `{"status":"ok"}`。若修改了 `INTEGRATION_PORT`，用相应端口访问。前端入口仅监听服务器回环地址。PostgreSQL 与 FastAPI 共用独立的内部网络。组内入口按团队确认的访问方式配置。
 
 如果服务器无法拉取镜像，可在相同 CPU 架构且能访问镜像仓库的机器上构建，导出相同标签的前后端镜像及 PostgreSQL 镜像，再在目标机用 `docker image load` 导入。启动命令加 `--no-build --pull never`，一次性检查使用 `docker compose run --rm --pull never`。
+
+## 本地验收视频上传与列表
+
+联调和生产 Compose 将视频卷 `video_data` 挂载到后端的 `/app/media`，容器用户 `10001:10001` 拥有目录读写权限。后端镜像内置 `ffprobe`。视频文件和 PostgreSQL 数据分别持久化。
+
+后端和 Nginx 共用 `VIDEO_MAX_UPLOAD_BYTES`，默认候选值为 **1 GiB（1,073,741,824 字节）**。Nginx 在 `/api/courses/{course_id}/videos` 对完整请求体额外预留 2 MiB。网关或后端因上传超限返回 `413` 时，页面显示该配置值对应的单文件上限。
+
+在本机的 `deploy/` 目录将 `.env.example` 另存为 `.env.video-check`。设置本地测试数据库密码、空闲的 `INTEGRATION_PORT`、`INTEGRATION_IMAGE_TAG=video-check` 和独立的 `AUTH_COOKIE_NAME`。用独立项目创建本地数据库和视频卷。
+
+```text
+docker compose -p cvi-video-check --env-file .env.video-check build
+docker compose -p cvi-video-check --env-file .env.video-check up -d --wait db
+docker compose -p cvi-video-check --env-file .env.video-check run --rm backend python -m alembic upgrade head
+docker compose -p cvi-video-check --env-file .env.video-check run --rm backend python -m app.seed_course_roles
+docker compose -p cvi-video-check --env-file .env.video-check up -d --wait
+docker compose -p cvi-video-check --env-file .env.video-check exec -T backend ffprobe -version
+docker compose -p cvi-video-check --env-file .env.video-check exec -T backend sh -ec 'test -w /app/media'
+docker compose -p cvi-video-check --env-file .env.video-check exec -T web nginx -t
+```
+
+首次运行种子命令时按提示设置测试账号密码。用本地 Web 端口打开页面，执行[上传和列表的验收场景](../README.md#7-验收视频上传与列表)。测试修改上限时，在 `.env.video-check` 更新变量，再依次重建后端和 Web，使两处配置一起生效。分别检查文件大小超出单文件上限、请求体超出 Nginx 上限的情况。两条路径都应返回带 `max_size_bytes` 的 JSON `413`，页面应显示相同的上限。
+
+```text
+docker compose -p cvi-video-check --env-file .env.video-check up -d --wait --no-deps --force-recreate backend
+docker compose -p cvi-video-check --env-file .env.video-check up -d --wait --no-deps --force-recreate web
+docker compose -p cvi-video-check --env-file .env.video-check exec -T backend find /app/media -type f
+```
+
+重建前后核对样片文件仍在同一卷内，并在页面刷新后核对同一条上传记录。完成后执行 `docker compose -p cvi-video-check --env-file .env.video-check down`，以便下次用同一项目重验。
 
 ## 手动发布到个人预览环境
 

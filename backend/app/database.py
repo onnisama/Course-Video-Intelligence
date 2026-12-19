@@ -11,9 +11,13 @@ from sqlalchemy.exc import SQLAlchemyError
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
-def create_database_engine() -> Engine:
+def load_settings() -> dict[str, str | None]:
     """从仓库根目录的 .env 和进程环境读取配置，进程环境优先。"""
-    settings = {**dotenv_values(_ENV_FILE, interpolate=False), **os.environ}
+    return {**dotenv_values(_ENV_FILE, interpolate=False), **os.environ}
+
+
+def create_database_engine() -> Engine:
+    settings = load_settings()
     password = settings.get("POSTGRES_PASSWORD")
     if not password:
         raise ValueError("请在环境变量或仓库根目录的 .env 中设置 POSTGRES_PASSWORD。")
