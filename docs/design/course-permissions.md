@@ -1,6 +1,6 @@
 # 课程角色与权限
 
-本文件说明 v0.1 的课程级角色、操作权限和统一校验入口，对应 `FR-CRS-02`、`FR-CRS-04`、`FR-CRS-05` 和 `NFR-CRS-01`，由 [Issue #49](https://github.com/onnisama/Course-Video-Intelligence/issues/49) 实现。[Issue #9](https://github.com/onnisama/Course-Video-Intelligence/issues/9)、[Issue #24](https://github.com/onnisama/Course-Video-Intelligence/issues/24) 的讨论确认了操作标识和错误响应口径。
+本文件说明课程级角色、操作权限和统一校验入口，对应 `FR-CRS-02`、`FR-CRS-04`、`FR-CRS-05` 和 `NFR-CRS-01`。统一入口见 [#49](https://github.com/onnisama/Course-Video-Intelligence/issues/49)，操作标识和错误响应约定见 [#9](https://github.com/onnisama/Course-Video-Intelligence/issues/9)、[#24](https://github.com/onnisama/Course-Video-Intelligence/issues/24) 和 [#63 审核预览权限](https://github.com/onnisama/Course-Video-Intelligence/issues/63#issuecomment-7722462346)。
 
 ## 角色
 
@@ -20,9 +20,12 @@
 | `course:manage_members` | `teacher` | #24 课程成员管理 |
 | `video:upload` | `teacher` | #9 上传课程视频 |
 | `video:view_uploaded` | `teacher`、`ta` | #9 已上传列表、#10 助教核对 |
+| `video:preview` | `teacher`、`ta` | #87 审核预览本课待审核、已发布视频 |
 | `video:play_published` | `student` | 学生端播放已发布视频 |
 
-教师和助教在审核场景中的视频预览权限单独约定，不复用 `video:play_published`，避免学生端播放权限被放大。
+审核页使用 `GET /api/courses/{course_id}/videos/{video_id}/preview`，学生端使用同一视频的 `/playback`。每次请求（含 `Range`）先校验会话和本课角色，再查视频归属和状态。未登录或会话失效返回 `401`，无对应权限返回 `403`。权限通过后，视频不存在、属于其他课程或状态不允许访问时统一返回 `404 VIDEO_NOT_FOUND`。
+
+教师和助教可以在已上传列表看到草稿，只有视频进入 `pending_review` 或 `published` 才能预览。预览只读取原视频。已发布视频回到待审核后，教师和助教仍可预览，学生播放请求返回 `404`，重新发布后恢复。
 
 ## 调用方式
 

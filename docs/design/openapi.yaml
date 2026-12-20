@@ -17,7 +17,7 @@ tags:
   - name: course-members
     description: 课程成员查询、账号精确查找、授予、角色调整与撤销（FR-CRS-04 / #24）
   - name: videos
-    description: 课程视频上传与核对（FR-VID-01、FR-VID-02）及学生端视频查询与播放
+    description: 课程视频上传与核对、学生端查询与播放、教师和助教审核预览
 paths:
   /api/health:
     get:
@@ -803,13 +803,13 @@ paths:
                   value:
                     items: []
         '401':
-          $ref: '#/components/responses/StudentVideoAuthRequired'
+          $ref: '#/components/responses/VideoReadAuthRequired'
         '403':
           $ref: '#/components/responses/StudentVideoForbidden'
         '422':
-          $ref: '#/components/responses/StudentVideoInvalidRequest'
+          $ref: '#/components/responses/VideoReadInvalidRequest'
         '503':
-          $ref: '#/components/responses/StudentVideoUnavailable'
+          $ref: '#/components/responses/VideoReadUnavailable'
   /api/courses/{course_id}/videos/{video_id}/playback:
     get:
       tags: [videos]
@@ -826,114 +826,63 @@ paths:
         url: https://github.com/onnisama/Course-Video-Intelligence/issues/9#issuecomment-7626351370
       parameters:
         - $ref: '#/components/parameters/CourseId'
-        - name: video_id
-          in: path
-          required: true
-          description: 要播放的已发布视频 UUID。
-          schema:
-            type: string
-            format: uuid
-        - name: Range
-          in: header
-          required: false
-          description: >-
-            播放器可请求一段 bytes 区间。偏移从 0 开始，起止位置均包含。
-            支持指定起止位置、从起点读到文件末尾、读取文件末尾指定数量的字节。
-            指定终点超出文件末尾时，以最后一个字节为止。
-            格式无效、单位不支持或含多段范围时忽略 Range，按完整响应处理。
-          schema:
-            type: string
-          examples:
-            bounded:
-              summary: 读取前 1024 字节
-              value: bytes=0-1023
-            openEnded:
-              summary: 从偏移 1024 读到文件末尾
-              value: bytes=1024-
-            suffix:
-              summary: 读取文件末尾 1024 字节
-              value: bytes=-1024
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: '#/components/parameters/VideoRange'
       security:
         - SessionCookie: []
       responses:
         '200':
-          description: 没有请求字节范围或服务端忽略该范围时，返回完整的 MP4 二进制内容（H.264 视频、AAC 音频）。
-          headers:
-            Cache-Control:
-              $ref: '#/components/headers/NoStore'
-            Accept-Ranges:
-              $ref: '#/components/headers/AcceptByteRanges'
-            Content-Length:
-              description: 完整视频的字节数。
-              required: true
-              schema:
-                type: integer
-                format: int64
-                minimum: 1
-              example: 10485760
-          content:
-            video/mp4: {}
+          $ref: '#/components/responses/VideoStream'
         '206':
-          description: 返回可满足的单段 Range 对应的 MP4 字节。下方响应头示例对应 10 MiB 的视频和 bytes=0-1023 请求。
-          headers:
-            Cache-Control:
-              $ref: '#/components/headers/NoStore'
-            Accept-Ranges:
-              $ref: '#/components/headers/AcceptByteRanges'
-            Content-Range:
-              description: 本次返回的起始偏移、结束偏移和完整视频字节数。
-              required: true
-              schema:
-                type: string
-              example: bytes 0-1023/10485760
-            Content-Length:
-              description: 本次返回的字节数，等于结束偏移减去起始偏移再加 1。
-              required: true
-              schema:
-                type: integer
-                format: int64
-                minimum: 1
-              example: 1024
-          content:
-            video/mp4: {}
+          $ref: '#/components/responses/VideoPartialStream'
         '401':
-          $ref: '#/components/responses/StudentVideoAuthRequired'
+          $ref: '#/components/responses/VideoReadAuthRequired'
         '403':
           $ref: '#/components/responses/StudentVideoForbidden'
         '404':
-          description: 调用者有课程访问权限，但在目标课程下查不到指定的已发布视频。视频未发布或归属不符时也按此处理。
-          headers:
-            Cache-Control:
-              $ref: '#/components/headers/NoStore'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StudentVideoError'
-              example:
-                detail:
-                  code: VIDEO_NOT_FOUND
+          $ref: '#/components/responses/VideoNotFound'
         '416':
-          description: 课程和视频校验已通过，合法的单段字节范围内没有可返回的字节。
-          headers:
-            Cache-Control:
-              $ref: '#/components/headers/NoStore'
-            Content-Range:
-              description: 以 bytes */文件字节数 表示无法满足范围，并告知完整文件大小。
-              required: true
-              schema:
-                type: string
-              example: 'bytes */10485760'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StudentVideoError'
-              example:
-                detail:
-                  code: RANGE_NOT_SATISFIABLE
+          $ref: '#/components/responses/VideoRangeNotSatisfiable'
         '422':
-          $ref: '#/components/responses/StudentVideoInvalidRequest'
+          $ref: '#/components/responses/VideoReadInvalidRequest'
         '503':
-          $ref: '#/components/responses/StudentVideoUnavailable'
+          $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/preview:
+    get:
+      tags: [videos]
+      operationId: previewCourseVideo
+      summary: 教师和助教预览待审核及已发布视频
+      description: >-
+        审核页使用同源会话读取原视频。每次请求（含 Range）都先校验本课的 video:preview 权限，
+        仅允许本课教师和助教，学生即使可播放已发布视频也不能预览。撤权后同一会话的下一次请求返回 403。
+        再核对视频归属与状态。仅 pending_review 和 published 可预览，draft、跨课视频与不存在的视频均返回 404。
+        预览不改变视频和审核状态。
+      externalDocs:
+        description: 审核预览验收标准（Issue #87）
+        url: https://github.com/onnisama/Course-Video-Intelligence/issues/87
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: '#/components/parameters/VideoRange'
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          $ref: '#/components/responses/VideoStream'
+        '206':
+          $ref: '#/components/responses/VideoPartialStream'
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/VideoPreviewForbidden'
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '416':
+          $ref: '#/components/responses/VideoRangeNotSatisfiable'
+        '422':
+          $ref: '#/components/responses/VideoReadInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
 components:
   securitySchemes:
     SessionCookie:
@@ -957,6 +906,35 @@ components:
       schema:
         type: string
         format: uuid
+    VideoId:
+      name: video_id
+      in: path
+      required: true
+      description: 目标视频 UUID。
+      schema:
+        type: string
+        format: uuid
+    VideoRange:
+      name: Range
+      in: header
+      required: false
+      description: >-
+        播放器可请求一段 bytes 区间。偏移从 0 开始，起止位置均包含。
+        支持指定起止位置、从起点读到文件末尾、读取文件末尾指定数量的字节。
+        指定终点超出文件末尾时，以最后一个字节为止。
+        格式无效、单位不支持、含多段范围或同时携带 If-Range 时，忽略 Range 并返回完整视频。
+      schema:
+        type: string
+      examples:
+        bounded:
+          summary: 读取前 1024 字节
+          value: bytes=0-1023
+        openEnded:
+          summary: 从偏移 1024 读到文件末尾
+          value: bytes=1024-
+        suffix:
+          summary: 读取文件末尾 1024 字节
+          value: bytes=-1024
     MemberUserId:
       name: user_id
       in: path
@@ -1212,7 +1190,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PublishedCourseVideo'
-    StudentVideoError:
+    VideoReadError:
       type: object
       required: [detail]
       properties:
@@ -1272,7 +1250,77 @@ components:
               items:
                 type: string
   responses:
-    StudentVideoAuthRequired:
+    VideoStream:
+      description: 没有请求字节范围或服务端忽略该范围时，返回完整的 MP4 二进制内容（H.264 视频、AAC 音频）。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Accept-Ranges:
+          $ref: '#/components/headers/AcceptByteRanges'
+        Content-Length:
+          description: 完整视频的字节数。
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          example: 10485760
+      content:
+        video/mp4: {}
+    VideoPartialStream:
+      description: 返回可满足的单段 Range 对应的 MP4 字节。下方响应头示例对应 10 MiB 的视频和 bytes=0-1023 请求。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Accept-Ranges:
+          $ref: '#/components/headers/AcceptByteRanges'
+        Content-Range:
+          description: 本次返回的起始偏移、结束偏移和完整视频字节数。
+          required: true
+          schema:
+            type: string
+          example: bytes 0-1023/10485760
+        Content-Length:
+          description: 本次返回的字节数，等于结束偏移减去起始偏移再加 1。
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          example: 1024
+      content:
+        video/mp4: {}
+    VideoNotFound:
+      description: 课程验权通过，但视频不存在、不属于目标课程或当前状态不允许通过此入口读取。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/VideoReadError'
+          example:
+            detail:
+              code: VIDEO_NOT_FOUND
+    VideoRangeNotSatisfiable:
+      description: 课程和视频校验已通过，合法的单段字节范围内没有可返回的字节。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Content-Range:
+          description: 以 bytes */文件字节数 表示无法满足范围，并告知完整文件大小。
+          required: true
+          schema:
+            type: string
+          example: 'bytes */10485760'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/VideoReadError'
+          example:
+            detail:
+              code: RANGE_NOT_SATISFIABLE
+    VideoReadAuthRequired:
       description: 需要有效的登录会话。
       headers:
         Cache-Control:
@@ -1280,7 +1328,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/StudentVideoError'
+            $ref: '#/components/schemas/VideoReadError'
           example:
             detail:
               code: AUTH_REQUIRED
@@ -1292,11 +1340,23 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/StudentVideoError'
+            $ref: '#/components/schemas/VideoReadError'
           example:
             detail:
               code: FORBIDDEN
-    StudentVideoInvalidRequest:
+    VideoPreviewForbidden:
+      description: 当前账号缺少目标课程的 video:preview 权限。目标课程不存在或已撤销权限时使用相同响应。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/VideoReadError'
+          example:
+            detail:
+              code: FORBIDDEN
+    VideoReadInvalidRequest:
       description: 路径中的 UUID 格式不合法。
       headers:
         Cache-Control:
@@ -1304,11 +1364,11 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/StudentVideoError'
+            $ref: '#/components/schemas/VideoReadError'
           example:
             detail:
               code: INVALID_REQUEST
-    StudentVideoUnavailable:
+    VideoReadUnavailable:
       description: 认证、视频数据或存储暂不可用。响应沿用课程视频接口的服务不可用错误码。
       headers:
         Cache-Control:
@@ -1316,7 +1376,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/StudentVideoError'
+            $ref: '#/components/schemas/VideoReadError'
           example:
             detail:
               code: VIDEO_SERVICE_UNAVAILABLE
