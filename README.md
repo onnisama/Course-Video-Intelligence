@@ -259,6 +259,16 @@ ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=25" -f lavfi -i "sine=frequency=
 
 单文件上限仍以 **1 GiB（1,073,741,824 字节）** 为候选值。由团队在目标联调环境用接近上限的合成文件验证上传和存储后定案。 [#9 上传](https://github.com/onnisama/Course-Video-Intelligence/issues/9) · [#10 视频列表](https://github.com/onnisama/Course-Video-Intelligence/issues/10)
 
+### 8. 验收审核预览
+
+在隔离的本地环境用第 7 步的合成样片上传三条视频，记下响应里的 `course_id` 和 `video_id`。保留一条草稿，在测试库中按视频 ID 将另两条的 `videos.video_status` 分别预置为 `pending_review` 和 `published`。预置状态只用于接口联调。
+
+1. 用本课教师或助教账号登录。将同源播放器的 `src` 设为 `/api/courses/{course_id}/videos/{video_id}/preview`，用实际 ID 填入路径。待审核、已发布视频都能播放、暂停和跳转到第 5 秒。草稿返回 `404`。
+2. 请求同一地址时带上 `Range: bytes=0-1023`，应返回 `206`、`Content-Range: bytes 0-1023/文件总字节数` 和 1024 字节内容。从文件末尾之后请求返回 `416`。教师撤销助教权限后，用原助教会话重新请求完整视频或分段，两者都应返回 `403`。已缓冲画面不能用于判断撤权是否生效。
+3. 学生请求 `/preview` 始终返回 `403`。将已发布视频切回待审核再重新发布，学生原 `/playback` 地址的有效分段请求依次返回 `206 → 404 → 206`，教师预览始终可用。
+
+在 `backend/` 运行 `python -m pytest tests/test_video_preview.py tests/test_student_videos.py tests/test_courses.py` 可复测角色、视频状态和分段响应。参见 [#87](https://github.com/onnisama/Course-Video-Intelligence/issues/87) 和[课程权限说明](docs/design/course-permissions.md)。
+
 ### 持续集成
 
 `.github/workflows/ci.yml` 在 push 和 Pull Request 时运行 OpenAPI 契约校验、后端测试、数据库连接与迁移检查、前端类型检查与构建。后端任务使用专用的临时 PostgreSQL 服务，校验连接、执行迁移并检查所有最新版本均已应用。

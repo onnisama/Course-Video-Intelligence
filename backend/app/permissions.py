@@ -1,7 +1,7 @@
 """课程级权限策略。
 
 所有业务模块通过本模块校验当前账号对目标课程的操作权限，不在路由或前端自行推断
-角色。操作名与 #9、#24 讨论确认的权限标识一致。
+角色。操作名与 #9、#24、#63 讨论确认的权限标识一致。
 """
 
 from enum import StrEnum
@@ -21,15 +21,17 @@ class CourseAction(StrEnum):
     MANAGE_MEMBERS = "course:manage_members"
     VIDEO_UPLOAD = "video:upload"
     VIDEO_VIEW_UPLOADED = "video:view_uploaded"
+    VIDEO_PREVIEW = "video:preview"
     VIDEO_PLAY_PUBLISHED = "video:play_published"
 
 
-# 每个操作允许的课程角色。教师预览审核内容所需的播放权限单独约定，不与学生端混用。
+# 审核预览与学生播放分别授权，每次请求按目标课程的当前角色校验。
 ACTION_ROLES: dict[CourseAction, frozenset[CourseRole]] = {
     CourseAction.EDIT_COURSE: frozenset({CourseRole.TEACHER}),
     CourseAction.MANAGE_MEMBERS: frozenset({CourseRole.TEACHER}),
     CourseAction.VIDEO_UPLOAD: frozenset({CourseRole.TEACHER}),
     CourseAction.VIDEO_VIEW_UPLOADED: frozenset({CourseRole.TEACHER, CourseRole.TA}),
+    CourseAction.VIDEO_PREVIEW: frozenset({CourseRole.TEACHER, CourseRole.TA}),
     CourseAction.VIDEO_PLAY_PUBLISHED: frozenset({CourseRole.STUDENT}),
 }
 

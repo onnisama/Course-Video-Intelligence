@@ -46,6 +46,17 @@ def published_video_storage_key(engine: Engine, course_id: UUID, video_id: UUID)
         return connection.execute(statement).scalar_one_or_none()
 
 
+def preview_video_storage_key(engine: Engine, course_id: UUID, video_id: UUID) -> str | None:
+    """仅返回本课待审核或已发布的原视频，生成中的草稿不开放预览。"""
+    statement = sa.select(_COLUMNS.storage_key).where(
+        _COLUMNS.course_id == course_id,
+        _COLUMNS.video_id == video_id,
+        _COLUMNS.video_status.in_(("pending_review", "published")),
+    )
+    with engine.connect() as connection:
+        return connection.execute(statement).scalar_one_or_none()
+
+
 def find_upload_receipt(
     engine: Engine, course_id: UUID, uploaded_by: UUID, idempotency_key: str | None,
 ) -> dict[str, str | UUID | datetime] | None:
