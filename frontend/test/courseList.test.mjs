@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { useCourseList, useSelectedCourse } from '../src/courseList.ts'
+import { recoverCourseAccess, useCourseList, useSelectedCourse } from '../src/courseList.ts'
 
 const teacherCourses = [{ id: 'teacher-course', title: '教师课程', role: 'teacher' }]
 const studentCourses = [{ id: 'student-course', title: '学生课程', role: 'student' }]
@@ -101,4 +101,144 @@ test('角色变为教师时保留当前工作区并更新可执行操作', async
   assert.equal(accessLost, 0)
   assert.equal(selected.selectedCourseId.value, taCourse.id)
   assert.equal(selected.selectedCourse.value?.role, 'teacher')
+})
+
+test('权限被拒后同一账号继续刷新角色', async () => {
+  const calls = []
+  const result = await recoverCourseAccess({
+    courseId: 'course-1',
+    currentUserId: 'ta-1',
+    readCurrentUser: async () => ({ id: 'ta-1', username: 'assistant1' }),
+    refreshRole: async (courseId) => {
+      calls.push(`refresh:${courseId}`)
+    },
+    switchIdentity: async () => {
+      calls.push('switch')
+    },
+    sessionExpired: async () => {
+      calls.push('expired')
+    },
+  })
+
+  assert.equal(result, 'same-user')
+  assert.deepEqual(calls, ['refresh:course-1'])
+})
+
+test('权限被拒后发现会话已失效时返回登录页', async () => {
+  let expired = 0
+  const result = await recoverCourseAccess({
+    courseId: 'course-1',
+    currentUserId: 'ta-1',
+    readCurrentUser: async () => null,
+    refreshRole: async () => {
+      throw new Error('不应刷新旧身份角色')
+    },
+    switchIdentity: async () => {
+      throw new Error('不应切换身份')
+    },
+    sessionExpired: async () => {
+      expired++
+    },
+  })
+
+  assert.equal(result, 'expired')
+  assert.equal(expired, 1)
+})
+
+test('权限被拒后无法核对会话时不更新课程', async () => {
+  let calls = 0
+  const result = await recoverCourseAccess({
+    courseId: 'course-1',
+    currentUserId: 'ta-1',
+    readCurrentUser: async () => {
+      throw new Error('fixture: auth unavailable')
+    },
+    refreshRole: async () => {
+      calls++
+    },
+    switchIdentity: async () => {
+      calls++
+    },
+    sessionExpired: async () => {
+      calls++
+    },
+  })
+
+  assert.equal(result, 'unavailable')
+  assert.equal(calls, 0)
+})
+
+test('跨标签页换号后先清空旧课程，再加载新账号列表', async () => {
+  const taCourse = { id: 'course-a', title: '助教课程', role: 'ta' }
+  const studentCourse = { id: 'course-b', title: '学生课程', role: 'student' }
+  const responses = [[taCourse], [studentCourse]]
+  const state = useCourseList(async () => responses.shift())
+  assert.equal(await state.loadCourses(), true)
+  let accessLost = 0
+  const selected = useSelectedCourse(state.courses, state.loadCourses, () => { accessLost++ })
+  selected.openCourse(taCourse)
+  let switched = 0
+
+  const result = await recoverCourseAccess({
+    courseId: taCourse.id,
+    currentUserId: 'ta-1',
+    readCurrentUser: async () => ({ id: 'student-1', username: 'student1' }),
+    refreshRole: async () => {
+      throw new Error('换号后不应走同账号刷新')
+    },
+    switchIdentity: async () => {
+      switched++
+      selected.closeCourse()
+      state.resetCourses()
+      assert.deepEqual(state.courses.value, [])
+      assert.equal(selected.selectedCourse.value, undefined)
+      await state.loadCourses()
+    },
+    sessionExpired: async () => {
+      throw new Error('换号后不应按会话失效处理')
+    },
+  })
+
+  assert.equal(result, 'switched')
+  assert.equal(switched, 1)
+  assert.equal(accessLost, 0)
+  assert.deepEqual(state.courses.value, [studentCourse])
+  assert.equal(selected.selectedCourseId.value, null)
+  assert.equal(selected.selectedCourse.value, undefined)
+})
+
+test('跨标签页换号后新账号课程列表失败时不残留旧账号数据', async () => {
+  const oldCourse = { id: 'course-a', title: '旧账号课程', role: 'teacher' }
+  let requests = 0
+  const state = useCourseList(async () => {
+    requests++
+    if (requests === 1) return [oldCourse]
+    throw new Error('fixture: new account courses unavailable')
+  })
+  assert.equal(await state.loadCourses(), true)
+  const selected = useSelectedCourse(state.courses, state.loadCourses)
+  selected.openCourse(oldCourse)
+
+  const result = await recoverCourseAccess({
+    courseId: oldCourse.id,
+    currentUserId: 'teacher-1',
+    readCurrentUser: async () => ({ id: 'student-1', username: 'student1' }),
+    refreshRole: async () => {
+      throw new Error('换号后不应走同账号刷新')
+    },
+    switchIdentity: async () => {
+      selected.closeCourse()
+      state.resetCourses()
+      await state.loadCourses()
+    },
+    sessionExpired: async () => {
+      throw new Error('换号后不应按会话失效处理')
+    },
+  })
+
+  assert.equal(result, 'switched')
+  assert.deepEqual(state.courses.value, [])
+  assert.match(state.coursesError.value, /暂时无法加载课程列表/)
+  assert.equal(selected.selectedCourseId.value, null)
+  assert.equal(selected.selectedCourse.value, undefined)
 })

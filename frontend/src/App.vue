@@ -20,7 +20,7 @@ import { type demoAccounts, useLoginFields } from './demoAccounts'
 import CourseVideos from './CourseVideos.vue'
 import StudentCourses from './StudentCourses.vue'
 import CourseMembersPanel from './components/CourseMembersPanel.vue'
-import { roleLabel, useCourseList, useSelectedCourse } from './courseList'
+import { recoverCourseAccess, roleLabel, useCourseList, useSelectedCourse } from './courseList'
 import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
 import { useSessionRecovery } from './sessionRecovery'
 
@@ -177,7 +177,15 @@ function closeCourse(): void {
 async function handleCourseAccessDenied(): Promise<void> {
   const courseId = selectedCourseId.value
   if (!courseId) return
-  await refreshAfterAccessDenied(courseId)
+  const result = await recoverCourseAccess({
+    courseId,
+    currentUserId: user.value?.id ?? null,
+    readCurrentUser: currentUser,
+    refreshRole: refreshAfterAccessDenied,
+    switchIdentity: applyIdentity,
+    sessionExpired: () => returnToLogin('登录会话已失效，请重新登录。'),
+  })
+  if (result === 'unavailable') coursesError.value = '暂时无法确认当前账号，请稍后重试。'
 }
 
 async function submitRename(course: CourseListItem): Promise<void> {

@@ -1,6 +1,6 @@
 import { computed, ref, type Ref } from 'vue'
 
-import type { CourseListItem, CourseRole } from './api'
+import type { CourseListItem, CourseRole, UserIdentity } from './api'
 
 const ROLE_LABELS: Record<CourseRole, string> = { teacher: '教师', ta: '助教', student: '学生' }
 
@@ -77,4 +77,36 @@ export function useSelectedCourse(
   }
 
   return { selectedCourseId, selectedCourse, openCourse, closeCourse, refreshAfterAccessDenied }
+}
+
+export type CourseAccessRecoveryResult = 'same-user' | 'switched' | 'expired' | 'unavailable'
+
+export interface CourseAccessRecoveryOptions {
+  courseId: string
+  currentUserId: string | null
+  readCurrentUser: () => Promise<UserIdentity | null>
+  refreshRole: (courseId: string) => Promise<void>
+  switchIdentity: (identity: UserIdentity) => void | Promise<void>
+  sessionExpired: () => void | Promise<void>
+}
+
+export async function recoverCourseAccess({
+  courseId, currentUserId, readCurrentUser, refreshRole, switchIdentity, sessionExpired,
+}: CourseAccessRecoveryOptions): Promise<CourseAccessRecoveryResult> {
+  let identity: UserIdentity | null
+  try {
+    identity = await readCurrentUser()
+  } catch {
+    return 'unavailable'
+  }
+  if (identity === null) {
+    await sessionExpired()
+    return 'expired'
+  }
+  if (currentUserId === null || identity.id !== currentUserId) {
+    await switchIdentity(identity)
+    return 'switched'
+  }
+  await refreshRole(courseId)
+  return 'same-user'
 }
