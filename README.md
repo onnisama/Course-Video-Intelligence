@@ -269,6 +269,14 @@ ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=25" -f lavfi -i "sine=frequency=
 
 在 `backend/` 运行 `python -m pytest tests/test_video_preview.py tests/test_student_videos.py tests/test_courses.py` 可复测角色、视频状态和分段响应。参见 [#87](https://github.com/onnisama/Course-Video-Intelligence/issues/87) 和[课程权限说明](docs/design/course-permissions.md)。
 
+### 本地验证字幕与章节生成（#86）
+
+安装后端开发依赖并确认 `ffmpeg`、`ffprobe` 在 PATH 中后，在 `backend/` 运行 `python -m pytest -q -rs tests/test_video_generation.py`。缺少媒体工具时，真实媒体用例会跳过。测试使用临时目录，无需数据库或 AI 服务密钥。
+
+其中 `test_generate_12s_sample` 用 FFmpeg 合成 12 秒的 H.264/AAC 测试图与提示音，实际探测视频时长并提取单声道 16 kHz WAV。[模拟服务](backend/tests/generation_sample.py)返回两条固定字幕（0–5 秒、5–12 秒）和一个章节（0–12 秒）。该样例验证处理顺序与时间换算，无法衡量真实语音识别和摘要质量。
+
+后端内部入口 [`generate_content`](backend/app/video_generation.py) 在识别和生成章节前分别调用传入的授权校验函数。所有字幕、章节和摘要通过校验后才返回整批候选内容。本阶段尚未接入任务派发、真实外发授权、结果入库或审核状态更新。
+
 ### 持续集成
 
 `.github/workflows/ci.yml` 在 push 和 Pull Request 时运行 OpenAPI 契约校验、后端测试、数据库连接与迁移检查、前端类型检查与构建。后端任务使用专用的临时 PostgreSQL 服务，校验连接、执行迁移并检查所有最新版本均已应用。
