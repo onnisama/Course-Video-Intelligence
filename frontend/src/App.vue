@@ -22,7 +22,7 @@ import StudentCourses from './StudentCourses.vue'
 import CourseMembersPanel from './components/CourseMembersPanel.vue'
 import { recoverCourseAccess, roleLabel, useCourseList, useSelectedCourse } from './courseList'
 import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
-import { useSessionRecovery } from './sessionRecovery'
+import { publishSessionChange, SESSION_REVISION_KEY, useSessionRecovery } from './sessionRecovery'
 
 const studentCourseId = new URLSearchParams(window.location.search).get('course')
 
@@ -38,18 +38,19 @@ function selectDemo(account: typeof demoAccounts[number], localPassword: string)
 }
 
 const usernameInput = ref<HTMLInputElement | null>(null)
-const submitting = ref(false)
+const loggingIn = ref(false)
+const loggingOut = ref(false)
 
-const { courses, coursesLoading, coursesError, loadCourses, resetCourses } = useCourseList(listCourses)
 const {
   user, error, sessionLoading, recovering, health, backendUnavailable, loginBlocked,
-  restoreSession, refreshHealth, retryBackend, signIn, signOut, sessionVersion,
+  restoreSession, refreshHealth, retryBackend, signIn, signOut, sessionVersion, isCurrentSession,
 } = useSessionRecovery({
   currentUser,
   checkHealth,
   onAuthenticated: handleRestoredSession,
-  isLoginPending: () => submitting.value,
+  isLoginPending: () => loggingIn.value,
 })
+const { courses, coursesLoading, coursesError, loadCourses, resetCourses } = useCourseList(listCourses, isCurrentSession)
 let courseSessionId = 0
 const newTitle = ref('')
 const creating = ref(false)
@@ -80,38 +81,55 @@ function resetCourseSession(): void {
   closeCourse()
 }
 
-async function handleRestoredSession(): Promise<void> {
+function handleRestoredSession(): void {
   resetCourseSession()
   clear()
-  if (studentCourseId === null) await loadCourses()
+  if (studentCourseId === null) void loadCourses()
 }
 
-async function applyIdentity(identity: UserIdentity): Promise<void> {
+function applyIdentity(identity: UserIdentity, revision?: string | null): void {
   resetCourseSession()
   clear()
-  signIn(identity)
-  if (studentCourseId === null) await loadCourses()
+  signIn(identity, revision)
+  if (studentCourseId === null) void loadCourses()
 }
 
-function refreshRestoredPage(event: PageTransitionEvent): void {
-  if (!event.persisted) return
+function restoreSharedSession(): void {
   resetCourseSession()
+  clearPassword()
   void restoreSession()
 }
 
+function syncSharedSession(): void {
+  if (!loggingIn.value && !loggingOut.value && !isCurrentSession()) restoreSharedSession()
+}
+
+function onSharedSessionChange(event: StorageEvent): void {
+  if (event.key === SESSION_REVISION_KEY || event.key === null) syncSharedSession()
+}
+
+function refreshRestoredPage(event: PageTransitionEvent): void {
+  if (event.persisted && !loggingIn.value && !loggingOut.value) restoreSharedSession()
+}
+
 async function submitLogin(): Promise<void> {
-  if (submitting.value || loginBlocked.value || !username.value.trim() || !password.value) return
-  submitting.value = true
+  if (loggingIn.value || loginBlocked.value || !username.value.trim() || !password.value) return
+  loggingIn.value = true
   error.value = ''
   try {
-    await applyIdentity(await login(username.value.trim(), password.value))
+    const identity = await login(username.value.trim(), password.value)
+    const changedInAnotherTab = !isCurrentSession()
+    const revision = publishSessionChange()
+    if (changedInAnotherTab) restoreSharedSession()
+    else applyIdentity(identity, revision)
   } catch (failure) {
     error.value = failure instanceof ApiError && failure.status === 401
       ? '账号或密码有误，或账号当前不可用。'
       : '暂时无法登录，请稍后重试。'
   } finally {
-    password.value = ''
-    submitting.value = false
+    clearPassword()
+    loggingIn.value = false
+    syncSharedSession()
     if (error.value) {
       await nextTick()
       passwordInput.value?.focus()
@@ -119,26 +137,36 @@ async function submitLogin(): Promise<void> {
   }
 }
 
-async function returnToLogin(message = ''): Promise<void> {
+async function returnToLogin(message = '', revision?: string | null): Promise<void> {
   clearPassword()
-  signOut(message)
+  signOut(message, revision)
   resetCourseSession()
   await nextTick()
   usernameInput.value?.focus()
 }
 
 async function submitLogout(): Promise<void> {
-  if (submitting.value) return
-  submitting.value = true
+  if (loggingOut.value) return
+  loggingOut.value = true
   error.value = ''
   try {
     await logout()
-    await returnToLogin()
+    const changedInAnotherTab = !isCurrentSession()
+    const revision = publishSessionChange()
+    if (changedInAnotherTab) restoreSharedSession()
+    else await returnToLogin('', revision)
   } catch {
     error.value = '退出失败，请重试。'
   } finally {
-    submitting.value = false
+    loggingOut.value = false
+    syncSharedSession()
   }
+}
+
+function handleSessionExpired(): void {
+  if (loggingOut.value) return
+  if (!isCurrentSession()) syncSharedSession()
+  else void returnToLogin('登录会话已失效，请重新登录。')
 }
 
 async function submitCreate(): Promise<void> {
@@ -149,11 +177,11 @@ async function submitCreate(): Promise<void> {
   coursesError.value = ''
   try {
     await createCourse(title)
-    if (session !== courseSessionId) return
+    if (session !== courseSessionId || !isCurrentSession()) return
     newTitle.value = ''
     await loadCourses()
   } catch (failure) {
-    if (session !== courseSessionId) return
+    if (session !== courseSessionId || !isCurrentSession()) return
     coursesError.value = failure instanceof ApiError && failure.status === 403
       ? '当前账号没有创建课程的权限。'
       : failure instanceof ApiError && failure.status === 422
@@ -178,17 +206,17 @@ async function handleCourseAccessDenied(): Promise<void> {
   const courseId = selectedCourseId.value
   if (!courseId) return
   const sessionId = sessionVersion()
+  const isCurrent = () => !loggingOut.value && isCurrentSession(sessionId)
   const result = await recoverCourseAccess({
     courseId,
     currentUserId: user.value?.id ?? null,
-    sessionId,
-    currentSessionId: sessionVersion,
+    isCurrentSession: isCurrent,
     readCurrentUser: currentUser,
     refreshRole: refreshAfterAccessDenied,
     switchIdentity: applyIdentity,
-    sessionExpired: () => returnToLogin('登录会话已失效，请重新登录。'),
+    sessionExpired: handleSessionExpired,
   })
-  if (result === 'unavailable') coursesError.value = '暂时无法确认当前账号，请稍后重试。'
+  if (result === 'unavailable' && isCurrent()) coursesError.value = '暂时无法确认当前账号，请稍后重试。'
 }
 
 async function submitRename(course: CourseListItem): Promise<void> {
@@ -199,11 +227,11 @@ async function submitRename(course: CourseListItem): Promise<void> {
   coursesError.value = ''
   try {
     const updated = await renameCourse(course.id, title)
-    if (session !== courseSessionId) return
+    if (session !== courseSessionId || !isCurrentSession()) return
     editingTitle.value = updated.title
     await loadCourses()
   } catch (failure) {
-    if (session !== courseSessionId) return
+    if (session !== courseSessionId || !isCurrentSession()) return
     coursesError.value = failure instanceof ApiError && failure.status === 403
       ? '没有修改该课程的权限。'
       : failure instanceof ApiError && failure.status === 422
@@ -218,15 +246,19 @@ onMounted(() => {
   void restoreSession()
   void refreshHealth()
   window.addEventListener('pageshow', refreshRestoredPage)
+  window.addEventListener('storage', onSharedSessionChange)
 })
 
-onBeforeUnmount(() => window.removeEventListener('pageshow', refreshRestoredPage))
+onBeforeUnmount(() => {
+  window.removeEventListener('pageshow', refreshRestoredPage)
+  window.removeEventListener('storage', onSharedSessionChange)
+})
 </script>
 
 <template>
   <AppHeader v-if="user" :username="user.username" :role="currentRole"
              :student-page="studentCourseId !== null"
-             :saving="!!savingId" :submitting="submitting" @back="closeCourse" @logout="submitLogout" />
+             :saving="!!savingId" :logging-out="loggingOut" @back="closeCourse" @logout="submitLogout" />
 
   <main v-if="!user" class="login">
     <div class="showcase">
@@ -237,29 +269,29 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', refreshRestoredPage
       </div>
     </div>
     <div class="login-body">
-      <section class="panel" :aria-busy="sessionLoading || submitting || recovering">
+      <section class="panel" :aria-busy="sessionLoading || loggingIn || recovering">
         <h1>登录</h1>
         <p v-if="sessionLoading" role="status" class="state">正在检查登录状态…</p>
         <form v-else class="form" @submit.prevent="submitLogin">
           <div class="field">
             <label for="username">账号</label>
             <input id="username" ref="usernameInput" v-model="username" name="username" placeholder="请输入账号"
-                   autocomplete="username" required maxlength="128" :disabled="submitting || recovering">
+                   autocomplete="username" required maxlength="128" :disabled="loggingIn || recovering">
           </div>
           <div class="field">
             <label for="password">密码</label>
             <input id="password" ref="passwordInput" v-model="password" name="password" type="password" placeholder="请输入密码"
-                   autocomplete="current-password" required maxlength="1024" :disabled="submitting || recovering">
+                   autocomplete="current-password" required maxlength="1024" :disabled="loggingIn || recovering">
           </div>
           <p v-if="error" class="error" role="alert">{{ error }}</p>
-          <button class="primary" type="submit" :disabled="submitting || recovering || !username.trim() || !password">
-            {{ submitting ? '正在登录…' : '登录' }}
-            <svg v-if="!submitting" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <button class="primary" type="submit" :disabled="loggingIn || recovering || !username.trim() || !password">
+            {{ loggingIn ? '正在登录…' : '登录' }}
+            <svg v-if="!loggingIn" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M3 12h17m-7-7 7 7-7 7"/>
             </svg>
           </button>
         </form>
-        <DemoFill v-if="DemoFill && !sessionLoading && !submitting && !recovering" @select="selectDemo" />
+        <DemoFill v-if="DemoFill && !sessionLoading && !loggingIn && !recovering" @select="selectDemo" />
       </section>
     </div>
   </main>
@@ -268,7 +300,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', refreshRestoredPage
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <StudentCourses v-if="studentCourseId !== null"
                     :key="user.id" :course-id="studentCourseId" @verified="studentVerified = $event"
-                    @session-expired="returnToLogin('登录会话已失效，请重新登录。')" />
+                    @session-expired="handleSessionExpired" />
     <section v-else class="courses" aria-labelledby="courses-title" :aria-busy="coursesLoading">
       <header class="courses-head">
         <h1 id="courses-title">{{ selectedCourse?.title ?? '我的课程' }}</h1>
@@ -293,7 +325,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', refreshRestoredPage
           :user-id="user.id"
           :course-id="selectedCourse.id"
           :can-upload="selectedCourse.role === 'teacher'"
-          @session-expired="returnToLogin('登录会话已失效，请重新登录。')"
+          @session-expired="handleSessionExpired"
           @access-denied="handleCourseAccessDenied"
         />
         <CourseMembersPanel v-if="selectedCourse.role === 'teacher'"
@@ -339,7 +371,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', refreshRestoredPage
   </main>
   <aside v-if="backendUnavailable && health !== 'checking'" class="outage error" role="alert">
     {{ health === 'error' ? '暂时无法连接后端服务' : '暂时无法检查登录状态' }}
-    <button class="link" :disabled="sessionLoading || submitting || recovering" @click="retryBackend">重新检查</button>
+    <button class="link" :disabled="sessionLoading || loggingIn || loggingOut || recovering" @click="retryBackend">重新检查</button>
   </aside>
 </template>
 

@@ -168,3 +168,42 @@ test('恢复、登录和退出都会推进会话编号', async () => {
   session.signOut()
   assert.ok(session.sessionVersion() > signedIn)
 })
+
+test('另一标签页换号后，重新同步前忽略迟到的身份恢复结果', async () => {
+  const staleRequest = Promise.withResolvers()
+  const teacher = { id: 'teacher-1', username: 'teacher1' }
+  let revision = 'student-session'
+  let readUser = () => staleRequest.promise
+  const session = useSessionRecovery({
+    currentUser: () => readUser(),
+    checkHealth: async () => {},
+    readRevision: () => revision,
+  })
+
+  const pending = session.restoreSession()
+  const previousVersion = session.sessionVersion()
+  revision = 'teacher-session'
+  staleRequest.resolve(identity)
+  assert.equal(await pending, false)
+  assert.equal(session.user.value, null)
+
+  readUser = async () => teacher
+  assert.equal(await session.restoreSession(), true)
+  assert.deepEqual(session.user.value, teacher)
+  assert.equal(session.isCurrentSession(previousVersion), false)
+  assert.equal(session.isCurrentSession(), true)
+})
+
+test('登录和退出只关联本次发布的标记，不能吞掉另一标签页的较新标记', () => {
+  const session = useSessionRecovery({
+    currentUser: async () => null,
+    checkHealth: async () => {},
+    readRevision: () => 'other-tab-session',
+  })
+
+  session.signIn(identity, 'our-login')
+  assert.equal(session.isCurrentSession(), false)
+
+  session.signOut('', 'our-logout')
+  assert.equal(session.isCurrentSession(), false)
+})

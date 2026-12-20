@@ -7,7 +7,7 @@ defineProps<{
   username: string
   role?: CourseRole
   studentPage: boolean
-  submitting: boolean
+  loggingOut: boolean
   saving: boolean
 }>()
 const emit = defineEmits<{ back: []; logout: [] }>()
@@ -32,11 +32,11 @@ const emit = defineEmits<{ back: []; logout: [] }>()
         <span tabindex="0" :data-name="username">{{ username }}</span>
         <strong v-if="role">{{ roleLabel(role) }}</strong>
       </div>
-      <button class="logout" :disabled="submitting" @click="emit('logout')">
+      <button class="logout" :disabled="loggingOut" @click="emit('logout')">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
           <path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/>
         </svg>
-        {{ submitting ? '正在退出…' : '退出登录' }}
+        {{ loggingOut ? '正在退出…' : '退出登录' }}
       </button>
     </div>
   </header>

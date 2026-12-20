@@ -12,23 +12,27 @@ export function canUseCourseWorkspace(course: CourseListItem | undefined): cours
   return course?.role === 'teacher' || course?.role === 'ta'
 }
 
-export function useCourseList(fetchCourses: () => Promise<CourseListItem[]>) {
+export function useCourseList(
+  fetchCourses: () => Promise<CourseListItem[]>,
+  isCurrentSession: () => boolean = () => true,
+) {
   const courses = ref<CourseListItem[]>([])
   const coursesLoading = ref(false)
   const coursesError = ref('')
   let requestId = 0
 
   async function loadCourses(): Promise<boolean> {
+    if (!isCurrentSession()) return false
     const currentRequest = ++requestId
     coursesLoading.value = true
     coursesError.value = ''
     try {
       const result = await fetchCourses()
-      if (currentRequest !== requestId) return false
+      if (currentRequest !== requestId || !isCurrentSession()) return false
       courses.value = result
       return true
     } catch {
-      if (currentRequest === requestId) {
+      if (currentRequest === requestId && isCurrentSession()) {
         coursesError.value = '暂时无法加载课程列表，请稍后重试。'
       }
       return false
@@ -84,8 +88,7 @@ export type CourseAccessRecoveryResult = 'same-user' | 'switched' | 'expired' | 
 export interface CourseAccessRecoveryOptions {
   courseId: string
   currentUserId: string | null
-  sessionId: number
-  currentSessionId: () => number
+  isCurrentSession: () => boolean
   readCurrentUser: () => Promise<UserIdentity | null>
   refreshRole: (courseId: string) => Promise<void>
   switchIdentity: (identity: UserIdentity) => void | Promise<void>
@@ -93,15 +96,16 @@ export interface CourseAccessRecoveryOptions {
 }
 
 export async function recoverCourseAccess({
-  courseId, currentUserId, sessionId, currentSessionId, readCurrentUser, refreshRole, switchIdentity, sessionExpired,
+  courseId, currentUserId, isCurrentSession, readCurrentUser, refreshRole, switchIdentity, sessionExpired,
 }: CourseAccessRecoveryOptions): Promise<CourseAccessRecoveryResult> {
+  if (!isCurrentSession()) return 'stale'
   let identity: UserIdentity | null
   try {
     identity = await readCurrentUser()
   } catch {
-    return sessionId === currentSessionId() ? 'unavailable' : 'stale'
+    return isCurrentSession() ? 'unavailable' : 'stale'
   }
-  if (sessionId !== currentSessionId()) return 'stale'
+  if (!isCurrentSession()) return 'stale'
   if (identity === null) {
     await sessionExpired()
     return 'expired'
