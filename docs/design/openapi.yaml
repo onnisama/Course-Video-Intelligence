@@ -883,6 +883,107 @@ paths:
           $ref: '#/components/responses/VideoReadInvalidRequest'
         '503':
           $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/processing-authorization:
+    parameters:
+      - $ref: '#/components/parameters/CourseId'
+      - $ref: '#/components/parameters/VideoId'
+    get:
+      tags: [videos]
+      operationId: getProcessingAuthorization
+      summary: 查询本课视频的有效外发授权
+      description: 仅本课教师可查询。无授权、已过期或已撤销时返回 {"authorization":null}。
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 当前有效授权或无有效授权
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ProcessingAuthorization'
+                  - type: object
+                    required: [authorization]
+                    properties:
+                      authorization:
+                        type: 'null'
+              example:
+                authorization: null
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/ProcessingAuthorizationForbidden'
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '422':
+          $ref: '#/components/responses/VideoReadInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
+    post:
+      tags: [videos]
+      operationId: confirmProcessingAuthorization
+      summary: 为本课视频确认或续签外发授权
+      description: >-
+        仅本课教师可确认。续签在同一事务撤销未撤销的旧记录并保存新授权，保留历史。
+        确认人和确认时间取自服务端。
+      parameters:
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProcessingAuthorizationInput'
+      responses:
+        '201':
+          description: 已保存该视频的新授权记录
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProcessingAuthorization'
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/ProcessingAuthorizationForbidden'
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '422':
+          $ref: '#/components/responses/VideoReadInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
+    delete:
+      tags: [videos]
+      operationId: revokeProcessingAuthorization
+      summary: 撤销本课视频的外发授权
+      description: 本课教师撤销该视频未撤销的授权。历史记录保留，重复撤销仍返回 204。
+      parameters:
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      responses:
+        '204':
+          description: 当前无未撤销的授权
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/ProcessingAuthorizationForbidden'
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '422':
+          $ref: '#/components/responses/VideoReadInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
 components:
   securitySchemes:
     SessionCookie:
@@ -966,6 +1067,52 @@ components:
         const: bytes
       example: bytes
   schemas:
+    ProcessingAuthorizationScope:
+      type: object
+      required: [services, data_categories, purpose]
+      properties:
+        services:
+          oneOf:
+            - const: [asr]
+            - const: [asr, llm]
+        data_categories:
+          type: array
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+          items:
+            type: string
+            enum: [audio, subtitle_text]
+        purpose:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: 长度按去除首尾空白后计算。
+        valid_until:
+          type: [string, 'null']
+          format: date-time
+          description: 带时区的截止时间，提交时应晚于确认时间。为空时不设期限。
+    ProcessingAuthorizationInput:
+      allOf:
+        - $ref: '#/components/schemas/ProcessingAuthorizationScope'
+      unevaluatedProperties: false
+    ProcessingAuthorization:
+      allOf:
+        - $ref: '#/components/schemas/ProcessingAuthorizationScope'
+        - type: object
+          required: [authorization_id, confirmed_by, confirmed_at, valid_until, revoked_at]
+          properties:
+            authorization_id:
+              type: string
+              format: uuid
+            confirmed_by:
+              type: string
+              format: uuid
+            confirmed_at:
+              type: string
+              format: date-time
+            revoked_at:
+              type: 'null'
     LoginRequest:
       type: object
       required: [username, password]
@@ -1290,6 +1437,33 @@ components:
           example: 1024
       content:
         video/mp4: {}
+    ProcessingAuthorizationForbidden:
+      description: 缺少目标课程的 video:process 权限，或写请求来源校验失败。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [detail]
+            properties:
+              detail:
+                type: object
+                required: [code]
+                properties:
+                  code:
+                    type: string
+                    enum: [FORBIDDEN, ORIGIN_FORBIDDEN]
+          examples:
+            forbidden:
+              value:
+                detail:
+                  code: FORBIDDEN
+            originForbidden:
+              value:
+                detail:
+                  code: ORIGIN_FORBIDDEN
     VideoNotFound:
       description: 课程验权通过，但视频不存在、不属于目标课程或当前状态不允许通过此入口读取。
       headers:

@@ -103,6 +103,30 @@ erDiagram
 - v0.1 支持 MP4（H.264 视频、AAC 音频）。[PR #58 的本地联调](https://github.com/onnisama/Course-Video-Intelligence/pull/58#pullrequestreview-6320523870)已用合成样片验证正常播放、拖动进度条和分段读取（`206`）。
 - 单文件大小上限由 `VIDEO_MAX_UPLOAD_BYTES` 按字节配置，候选值为 1 GiB（1,073,741,824 字节）。待在目标部署环境用接近上限的样片验证上传和存储后确定。
 
+## 视频外发授权
+
+```mermaid
+erDiagram
+    videos ||--o{ external_processing_authorizations : "授权外发"
+    users ||--o{ external_processing_authorizations : "确认"
+    users |o--o{ external_processing_authorizations : "撤销"
+    external_processing_authorizations {
+        uuid authorization_id PK
+        uuid video_id FK
+        uuid confirmed_by FK
+        timestamptz confirmed_at
+        text[] services
+        text[] data_categories
+        text purpose
+        timestamptz valid_until "可空"
+        timestamptz revoked_at "可空"
+        uuid revoked_by FK "可空"
+    }
+```
+
+- [0006 迁移](../../backend/alembic/versions/0006_processing_authorization.py)为每个视频保留授权历史。部分唯一索引限制每个视频最多一条未撤销记录。撤销时间与撤销人同时写入，续签在同一事务撤销旧记录并新增授权。
+- `(authorization_id, video_id)` 唯一，供后续生成任务引用同一视频的授权。 [数据库总体设计 §3.4](数据库总体设计.md#34-外发授权约束) · [Issue #26](https://github.com/onnisama/Course-Video-Intelligence/issues/26)
+
 ## 更新方式
 
 新增功能涉及表或关系时，先在对应 Issue 写清变更范围，再更新此图并关联设计评审。实现 PR 引用对应的设计，提交 Alembic 迁移和约束测试。图中使用实现采用的表名与列名。涉及接口变化时，同步更新 [OpenAPI 契约](openapi.yaml)。
