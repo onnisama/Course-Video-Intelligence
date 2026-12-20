@@ -84,6 +84,10 @@ export function useSessionRecovery({
     sessionLoading.value = false
   }
 
+  function sessionVersion(): number {
+    return sessionRequestId
+  }
+
   return {
     user,
     error,
@@ -98,5 +102,6 @@ export function useSessionRecovery({
     retryBackend,
     signIn,
     signOut,
+    sessionVersion,
   }
 }

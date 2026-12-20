@@ -150,3 +150,21 @@ test('会话重试等待健康检查期间锁定登录，完成后只恢复一�
   assert.equal(session.loginBlocked.value, false)
   assert.deepEqual(session.user.value, identity)
 })
+
+test('恢复、登录和退出都会推进会话编号', async () => {
+  const session = useSessionRecovery({
+    currentUser: async () => identity,
+    checkHealth: async () => {},
+  })
+  const initial = session.sessionVersion()
+  await session.restoreSession()
+  const restored = session.sessionVersion()
+  assert.ok(restored > initial)
+
+  session.signIn(identity)
+  const signedIn = session.sessionVersion()
+  assert.ok(signedIn > restored)
+
+  session.signOut()
+  assert.ok(session.sessionVersion() > signedIn)
+})
