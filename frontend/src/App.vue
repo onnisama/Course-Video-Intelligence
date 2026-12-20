@@ -43,7 +43,7 @@ const submitting = ref(false)
 const { courses, coursesLoading, coursesError, loadCourses, resetCourses } = useCourseList(listCourses)
 const {
   user, error, sessionLoading, recovering, health, backendUnavailable, loginBlocked,
-  restoreSession, refreshHealth, retryBackend, signIn, signOut,
+  restoreSession, refreshHealth, retryBackend, signIn, signOut, sessionVersion,
 } = useSessionRecovery({
   currentUser,
   checkHealth,
@@ -177,9 +177,12 @@ function closeCourse(): void {
 async function handleCourseAccessDenied(): Promise<void> {
   const courseId = selectedCourseId.value
   if (!courseId) return
+  const sessionId = sessionVersion()
   const result = await recoverCourseAccess({
     courseId,
     currentUserId: user.value?.id ?? null,
+    sessionId,
+    currentSessionId: sessionVersion,
     readCurrentUser: currentUser,
     refreshRole: refreshAfterAccessDenied,
     switchIdentity: applyIdentity,

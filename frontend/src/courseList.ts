@@ -79,11 +79,13 @@ export function useSelectedCourse(
   return { selectedCourseId, selectedCourse, openCourse, closeCourse, refreshAfterAccessDenied }
 }
 
-export type CourseAccessRecoveryResult = 'same-user' | 'switched' | 'expired' | 'unavailable'
+export type CourseAccessRecoveryResult = 'same-user' | 'switched' | 'expired' | 'unavailable' | 'stale'
 
 export interface CourseAccessRecoveryOptions {
   courseId: string
   currentUserId: string | null
+  sessionId: number
+  currentSessionId: () => number
   readCurrentUser: () => Promise<UserIdentity | null>
   refreshRole: (courseId: string) => Promise<void>
   switchIdentity: (identity: UserIdentity) => void | Promise<void>
@@ -91,14 +93,15 @@ export interface CourseAccessRecoveryOptions {
 }
 
 export async function recoverCourseAccess({
-  courseId, currentUserId, readCurrentUser, refreshRole, switchIdentity, sessionExpired,
+  courseId, currentUserId, sessionId, currentSessionId, readCurrentUser, refreshRole, switchIdentity, sessionExpired,
 }: CourseAccessRecoveryOptions): Promise<CourseAccessRecoveryResult> {
   let identity: UserIdentity | null
   try {
     identity = await readCurrentUser()
   } catch {
-    return 'unavailable'
+    return sessionId === currentSessionId() ? 'unavailable' : 'stale'
   }
+  if (sessionId !== currentSessionId()) return 'stale'
   if (identity === null) {
     await sessionExpired()
     return 'expired'

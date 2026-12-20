@@ -108,6 +108,8 @@ test('权限被拒后同一账号继续刷新角色', async () => {
   const result = await recoverCourseAccess({
     courseId: 'course-1',
     currentUserId: 'ta-1',
+    sessionId: 1,
+    currentSessionId: () => 1,
     readCurrentUser: async () => ({ id: 'ta-1', username: 'assistant1' }),
     refreshRole: async (courseId) => {
       calls.push(`refresh:${courseId}`)
@@ -129,6 +131,8 @@ test('权限被拒后发现会话已失效时返回登录页', async () => {
   const result = await recoverCourseAccess({
     courseId: 'course-1',
     currentUserId: 'ta-1',
+    sessionId: 1,
+    currentSessionId: () => 1,
     readCurrentUser: async () => null,
     refreshRole: async () => {
       throw new Error('不应刷新旧身份角色')
@@ -150,6 +154,8 @@ test('权限被拒后无法核对会话时不更新课程', async () => {
   const result = await recoverCourseAccess({
     courseId: 'course-1',
     currentUserId: 'ta-1',
+    sessionId: 1,
+    currentSessionId: () => 1,
     readCurrentUser: async () => {
       throw new Error('fixture: auth unavailable')
     },
@@ -182,6 +188,8 @@ test('跨标签页换号后先清空旧课程，再加载新账号列表', async
   const result = await recoverCourseAccess({
     courseId: taCourse.id,
     currentUserId: 'ta-1',
+    sessionId: 1,
+    currentSessionId: () => 1,
     readCurrentUser: async () => ({ id: 'student-1', username: 'student1' }),
     refreshRole: async () => {
       throw new Error('换号后不应走同账号刷新')
@@ -222,6 +230,8 @@ test('跨标签页换号后新账号课程列表失败时不残留旧账号数�
   const result = await recoverCourseAccess({
     courseId: oldCourse.id,
     currentUserId: 'teacher-1',
+    sessionId: 1,
+    currentSessionId: () => 1,
     readCurrentUser: async () => ({ id: 'student-1', username: 'student1' }),
     refreshRole: async () => {
       throw new Error('换号后不应走同账号刷新')
@@ -241,4 +251,83 @@ test('跨标签页换号后新账号课程列表失败时不残留旧账号数�
   assert.match(state.coursesError.value, /暂时无法加载课程列表/)
   assert.equal(selected.selectedCourseId.value, null)
   assert.equal(selected.selectedCourse.value, undefined)
+})
+
+test('身份核对期间已退出登录时忽略迟到的会话失效结果', async () => {
+  let version = 1
+  let expired = 0
+  const pending = Promise.withResolvers()
+  const resultPromise = recoverCourseAccess({
+    courseId: 'course-1',
+    currentUserId: 'ta-1',
+    sessionId: version,
+    currentSessionId: () => version,
+    readCurrentUser: async () => pending.promise,
+    refreshRole: async () => {
+      throw new Error('不应刷新角色')
+    },
+    switchIdentity: async () => {
+      throw new Error('不应切换身份')
+    },
+    sessionExpired: async () => {
+      expired++
+    },
+  })
+
+  version = 2
+  pending.resolve(null)
+  assert.equal(await resultPromise, 'stale')
+  assert.equal(expired, 0)
+})
+
+test('身份核对期间重新登录后忽略迟到的旧账号身份', async () => {
+  let version = 1
+  let switched = 0
+  const pending = Promise.withResolvers()
+  const resultPromise = recoverCourseAccess({
+    courseId: 'course-1',
+    currentUserId: 'ta-1',
+    sessionId: version,
+    currentSessionId: () => version,
+    readCurrentUser: async () => pending.promise,
+    refreshRole: async () => {
+      throw new Error('不应刷新角色')
+    },
+    switchIdentity: async () => {
+      switched++
+    },
+    sessionExpired: async () => {
+      throw new Error('不应按会话失效处理')
+    },
+  })
+
+  version = 3
+  pending.resolve({ id: 'student-1', username: 'student1' })
+  assert.equal(await resultPromise, 'stale')
+  assert.equal(switched, 0)
+})
+
+test('身份核对期间会话变化时忽略迟到的会话核对错误', async () => {
+  let version = 1
+  const pending = Promise.withResolvers()
+  const resultPromise = recoverCourseAccess({
+    courseId: 'course-1',
+    currentUserId: 'ta-1',
+    sessionId: version,
+    currentSessionId: () => version,
+    readCurrentUser: async () => pending.promise,
+    refreshRole: async () => {
+      throw new Error('不应刷新角色')
+    },
+    switchIdentity: async () => {
+      throw new Error('不应切换身份')
+    },
+    sessionExpired: async () => {
+      throw new Error('不应按会话失效处理')
+    },
+  })
+
+  version = 2
+  pending.reject(new Error('fixture: stale auth error'))
+  assert.equal(await resultPromise, 'stale')
 })
