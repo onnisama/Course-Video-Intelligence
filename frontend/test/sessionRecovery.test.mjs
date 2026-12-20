@@ -84,3 +84,69 @@ test('健康检查恢复但会话仍失败时保留重试入口，后续可再�
   assert.equal(session.sessionUnavailable.value, false)
   assert.equal(session.backendUnavailable.value, false)
 })
+
+test('登录请求进行中不启动会话重试', async () => {
+  let loginPending = true
+  let healthCalls = 0
+  let userCalls = 0
+  const session = useSessionRecovery({
+    currentUser: async () => {
+      userCalls++
+      return identity
+    },
+    checkHealth: async () => {
+      healthCalls++
+    },
+    isLoginPending: () => loginPending,
+  })
+
+  await session.refreshHealth()
+  session.signOut()
+  assert.equal(healthCalls, 1)
+  await session.retryBackend()
+
+  assert.equal(healthCalls, 1)
+  assert.equal(userCalls, 0)
+  assert.equal(session.recovering.value, false)
+
+  loginPending = false
+  await session.retryBackend()
+  assert.equal(healthCalls, 2)
+})
+
+test('会话重试等待健康检查期间锁定登录，完成后只恢复一次', async () => {
+  let healthCalls = 0
+  let userCalls = 0
+  let available = false
+  const healthGate = Promise.withResolvers()
+  const session = useSessionRecovery({
+    currentUser: async () => {
+      userCalls++
+      if (!available) throw new Error('fixture: auth unavailable')
+      return identity
+    },
+    checkHealth: async () => {
+      healthCalls++
+      if (healthCalls === 1) throw new Error('fixture: backend unavailable')
+      await healthGate.promise
+    },
+  })
+
+  await Promise.all([session.restoreSession(), session.refreshHealth()])
+  assert.equal(session.sessionUnavailable.value, true)
+  available = true
+
+  const retry = session.retryBackend()
+  await Promise.resolve()
+  assert.equal(healthCalls, 2)
+  assert.equal(session.recovering.value, true)
+  assert.equal(session.loginBlocked.value, true)
+  assert.equal(userCalls, 1)
+
+  healthGate.resolve()
+  await retry
+  assert.equal(userCalls, 2)
+  assert.equal(session.recovering.value, false)
+  assert.equal(session.loginBlocked.value, false)
+  assert.deepEqual(session.user.value, identity)
+})

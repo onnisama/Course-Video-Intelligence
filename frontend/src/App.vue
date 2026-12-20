@@ -11,6 +11,7 @@ import {
   logout,
   renameCourse,
   type CourseListItem,
+  type UserIdentity,
 } from './api'
 import AppHeader from './components/AppHeader.vue'
 import Brand from './components/Brand.vue'
@@ -30,7 +31,7 @@ const DemoFill = import.meta.env.DEV
   : null
 const passwordInput = ref<HTMLInputElement | null>(null)
 
-const { username, password, fillDemo } = useLoginFields()
+const { username, password, fillDemo, clearPassword, clear } = useLoginFields()
 function selectDemo(account: typeof demoAccounts[number], localPassword: string): void {
   fillDemo(account, localPassword)
   passwordInput.value?.focus()
@@ -41,14 +42,13 @@ const submitting = ref(false)
 
 const { courses, coursesLoading, coursesError, loadCourses, resetCourses } = useCourseList(listCourses)
 const {
-  user, error, sessionLoading, health, backendUnavailable,
+  user, error, sessionLoading, recovering, health, backendUnavailable, loginBlocked,
   restoreSession, refreshHealth, retryBackend, signIn, signOut,
 } = useSessionRecovery({
   currentUser,
   checkHealth,
-  onAuthenticated: async () => {
-    if (studentCourseId === null) await loadCourses()
-  },
+  onAuthenticated: handleRestoredSession,
+  isLoginPending: () => submitting.value,
 })
 let courseSessionId = 0
 const newTitle = ref('')
@@ -80,6 +80,19 @@ function resetCourseSession(): void {
   closeCourse()
 }
 
+async function handleRestoredSession(): Promise<void> {
+  resetCourseSession()
+  clear()
+  if (studentCourseId === null) await loadCourses()
+}
+
+async function applyIdentity(identity: UserIdentity): Promise<void> {
+  resetCourseSession()
+  clear()
+  signIn(identity)
+  if (studentCourseId === null) await loadCourses()
+}
+
 function refreshRestoredPage(event: PageTransitionEvent): void {
   if (!event.persisted) return
   resetCourseSession()
@@ -87,12 +100,11 @@ function refreshRestoredPage(event: PageTransitionEvent): void {
 }
 
 async function submitLogin(): Promise<void> {
-  if (submitting.value || !username.value.trim() || !password.value) return
+  if (submitting.value || loginBlocked.value || !username.value.trim() || !password.value) return
   submitting.value = true
   error.value = ''
   try {
-    signIn(await login(username.value.trim(), password.value))
-    if (studentCourseId === null) void loadCourses()
+    await applyIdentity(await login(username.value.trim(), password.value))
   } catch (failure) {
     error.value = failure instanceof ApiError && failure.status === 401
       ? '账号或密码有误，或账号当前不可用。'
@@ -108,6 +120,7 @@ async function submitLogin(): Promise<void> {
 }
 
 async function returnToLogin(message = ''): Promise<void> {
+  clearPassword()
   signOut(message)
   resetCourseSession()
   await nextTick()
@@ -213,29 +226,29 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', refreshRestoredPage
       </div>
     </div>
     <div class="login-body">
-      <section class="panel" :aria-busy="sessionLoading || submitting">
+      <section class="panel" :aria-busy="sessionLoading || submitting || recovering">
         <h1>登录</h1>
         <p v-if="sessionLoading" role="status" class="state">正在检查登录状态…</p>
         <form v-else class="form" @submit.prevent="submitLogin">
           <div class="field">
             <label for="username">账号</label>
             <input id="username" ref="usernameInput" v-model="username" name="username" placeholder="请输入账号"
-                   autocomplete="username" required maxlength="128" :disabled="submitting">
+                   autocomplete="username" required maxlength="128" :disabled="submitting || recovering">
           </div>
           <div class="field">
             <label for="password">密码</label>
             <input id="password" ref="passwordInput" v-model="password" name="password" type="password" placeholder="请输入密码"
-                   autocomplete="current-password" required maxlength="1024" :disabled="submitting">
+                   autocomplete="current-password" required maxlength="1024" :disabled="submitting || recovering">
           </div>
           <p v-if="error" class="error" role="alert">{{ error }}</p>
-          <button class="primary" type="submit" :disabled="submitting || !username.trim() || !password">
+          <button class="primary" type="submit" :disabled="submitting || recovering || !username.trim() || !password">
             {{ submitting ? '正在登录…' : '登录' }}
             <svg v-if="!submitting" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M3 12h17m-7-7 7 7-7 7"/>
             </svg>
           </button>
         </form>
-        <DemoFill v-if="DemoFill && !sessionLoading && !submitting" @select="selectDemo" />
+        <DemoFill v-if="DemoFill && !sessionLoading && !submitting && !recovering" @select="selectDemo" />
       </section>
     </div>
   </main>
@@ -315,7 +328,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', refreshRestoredPage
   </main>
   <aside v-if="backendUnavailable && health !== 'checking'" class="outage error" role="alert">
     {{ health === 'error' ? '暂时无法连接后端服务' : '暂时无法检查登录状态' }}
-    <button class="link" :disabled="sessionLoading" @click="retryBackend">重新检查</button>
+    <button class="link" :disabled="sessionLoading || submitting || recovering" @click="retryBackend">重新检查</button>
   </aside>
 </template>
 

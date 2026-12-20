@@ -6,15 +6,20 @@ export interface SessionRecoveryOptions {
   currentUser: () => Promise<UserIdentity | null>
   checkHealth: () => Promise<void>
   onAuthenticated?: () => void | Promise<void>
+  isLoginPending?: () => boolean
 }
 
-export function useSessionRecovery({ currentUser, checkHealth, onAuthenticated }: SessionRecoveryOptions) {
+export function useSessionRecovery({
+  currentUser, checkHealth, onAuthenticated, isLoginPending,
+}: SessionRecoveryOptions) {
   const user = ref<UserIdentity | null>(null)
   const error = ref('')
   const sessionLoading = ref(true)
   const sessionUnavailable = ref(false)
+  const recovering = ref(false)
   const health = ref<'checking' | 'ok' | 'error'>('checking')
   const backendUnavailable = computed(() => health.value === 'error' || sessionUnavailable.value)
+  const loginBlocked = computed(() => sessionLoading.value || recovering.value)
   let sessionRequestId = 0
 
   async function restoreSession(): Promise<boolean> {
@@ -50,14 +55,20 @@ export function useSessionRecovery({ currentUser, checkHealth, onAuthenticated }
   }
 
   async function retryBackend(): Promise<void> {
-    if (health.value === 'checking' || sessionLoading.value) return
-    await refreshHealth()
-    if (health.value !== 'ok') return
-    if (!user.value && sessionUnavailable.value) await restoreSession()
+    if (health.value === 'checking' || sessionLoading.value || recovering.value || isLoginPending?.()) return
+    recovering.value = true
+    try {
+      await refreshHealth()
+      if (health.value !== 'ok') return
+      if (!user.value && sessionUnavailable.value) await restoreSession()
+    } finally {
+      recovering.value = false
+    }
   }
 
   function signIn(identity: UserIdentity): void {
     sessionRequestId++
+    recovering.value = false
     user.value = identity
     error.value = ''
     sessionUnavailable.value = false
@@ -66,6 +77,7 @@ export function useSessionRecovery({ currentUser, checkHealth, onAuthenticated }
 
   function signOut(message = ''): void {
     sessionRequestId++
+    recovering.value = false
     user.value = null
     error.value = message
     sessionUnavailable.value = false
@@ -77,8 +89,10 @@ export function useSessionRecovery({ currentUser, checkHealth, onAuthenticated }
     error,
     sessionLoading,
     sessionUnavailable,
+    recovering,
     health,
     backendUnavailable,
+    loginBlocked,
     restoreSession,
     refreshHealth,
     retryBackend,

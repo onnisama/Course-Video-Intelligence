@@ -18,5 +18,14 @@ export function useLoginFields() {
     password.value = localPassword
   }
 
-  return { username, password, fillDemo }
+  function clearPassword() {
+    password.value = ''
+  }
+
+  function clear() {
+    username.value = ''
+    password.value = ''
+  }
+
+  return { username, password, fillDemo, clearPassword, clear }
 }

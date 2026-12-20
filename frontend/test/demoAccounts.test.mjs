@@ -25,3 +25,16 @@ test('切换演示账号不会沿用上一账号密码，新的登录表单不�
   assert.equal(fields.username.value, 'assistant1')
   assert.equal(fields.password.value, '')
 })
+
+test('清空密码后保留账号，完整清理会同时移除账号和密码', () => {
+  const fields = useLoginFields()
+  fields.fillDemo(demoAccounts[0], 'teacher-password')
+  fields.clearPassword()
+  assert.equal(fields.username.value, 'teacher1')
+  assert.equal(fields.password.value, '')
+
+  fields.fillDemo(demoAccounts[1], 'assistant-password')
+  fields.clear()
+  assert.equal(fields.username.value, '')
+  assert.equal(fields.password.value, '')
+})
