@@ -33,6 +33,10 @@ _DECODE_TIMEOUT_SECONDS = 300
 _MEDIA_CHECK_SLOTS = BoundedSemaphore(2)
 _MOV_INPUT = ("-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0", "-protocol_whitelist", "file")
 _PROBE_LOG_LEVEL = re.compile(r"\[(warning|error|fatal|panic)\]")
+_MEDIA_RESOURCE_ERROR = re.compile(
+    r"\b(?:cannot allocate memory|out of memory|memory allocation failed|resource temporarily unavailable)\b",
+    re.IGNORECASE,
+)
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -108,14 +112,26 @@ def _read_mp4_report(report: Iterable[str]) -> tuple[str | None, list[dict[str, 
     return major_brand, streams
 
 
-def _check_probe_diagnostics(lines: Iterable[str]) -> None:
-    # FFprobe 5.1 会把残缺的末包计入总数，且不一定设置 C 标记，只输出 Packet corrupt 警告。
+def _check_media_diagnostics(returncode: int, lines: Iterable[str], *, allow_probe_warnings: bool = False) -> None:
+    # 进程被信号终止，或明确报告资源不足时，提示稍后重试。
+    if returncode < 0:
+        raise VideoUploadError(503, "VIDEO_SERVICE_UNAVAILABLE")
+
+    # 工具可能先打印解码错误，后说明资源不足，逐行检查后再判定文件损坏。
+    invalid_media = returncode != 0
     for line in lines:
-        if not line.strip():
-            continue
-        level = _PROBE_LOG_LEVEL.search(line)
-        if not level or level.group(1) != "warning" or "packet corrupt" in line.lower():
-            raise _unsupported_format()
+        if _MEDIA_RESOURCE_ERROR.search(line):
+            raise VideoUploadError(503, "VIDEO_SERVICE_UNAVAILABLE")
+        if allow_probe_warnings:
+            if not line.strip():
+                continue
+            # FFprobe 5.1 对残缺末包可能只输出 Packet corrupt 警告。
+            level = _PROBE_LOG_LEVEL.search(line)
+            if level and level.group(1) == "warning" and "packet corrupt" not in line.lower():
+                continue
+        invalid_media = True
+    if invalid_media:
+        raise _unsupported_format()
 
 
 def _check_mp4_packets(path: Path, ffprobe: str) -> None:
@@ -134,10 +150,8 @@ def _check_mp4_packets(path: Path, ffprobe: str) -> None:
             ],
             stdout=report, stderr=diagnostics, timeout=60, check=False,
         )
-        if probe.returncode != 0:
-            raise _unsupported_format()
         diagnostics.seek(0)
-        _check_probe_diagnostics(diagnostics)
+        _check_media_diagnostics(probe.returncode, diagnostics, allow_probe_warnings=True)
         report.seek(0)
         major_brand, streams = _read_mp4_report(report)
     video_streams = [
@@ -173,8 +187,7 @@ def _check_mp4_payload(path: Path, ffmpeg: str) -> None:
         )
         # 有些 H.264 解码错误只写入错误流，进程仍以 0 退出。
         errors.seek(0)
-        if decoded.returncode != 0 or errors.read(1):
-            raise _unsupported_format()
+        _check_media_diagnostics(decoded.returncode, (line.decode("utf-8", errors="replace") for line in errors))
 
 
 def _validate_mp4(path: Path, ffprobe: str, ffmpeg: str) -> None:

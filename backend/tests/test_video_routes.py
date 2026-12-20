@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from secrets import token_urlsafe
 from subprocess import CompletedProcess
+from threading import BoundedSemaphore
 from uuid import UUID, uuid4
 
 from fastapi import Request
@@ -219,6 +220,43 @@ def test_damaged_mp4_is_rejected_without_a_file_or_list_record(engine, upload, m
     }
     _assert_no_upload(engine, upload)
     assert upload.client.get(upload.url).json() == {"items": []}
+
+
+@pytest.mark.parametrize("tool", ["ffprobe", "ffmpeg"])
+@pytest.mark.parametrize(
+    ("returncode", "diagnostics"),
+    [
+        pytest.param(-9, "", id="killed"),
+        pytest.param(1, "[error] Processing failed\n[error] Cannot allocate memory\n", id="out-of-memory"),
+    ],
+)
+def test_media_tool_failure_returns_503_and_allows_retry(
+    engine, upload, monkeypatch, tool, returncode, diagnostics,
+):
+    _sign_in(upload, upload.teacher.username)
+    key = str(uuid4())
+    monkeypatch.setattr(video_upload, "_MEDIA_CHECK_SLOTS", BoundedSemaphore(1))
+    check_media = video_upload.subprocess.run
+
+    def fail_tool(command, *, stderr, **kwargs):
+        decoding = "-xerror" in command
+        if decoding != (tool == "ffmpeg"):
+            return check_media(command, stderr=stderr, **kwargs)
+        stderr.write(diagnostics.encode() if decoding else diagnostics)
+        return CompletedProcess(command, returncode)
+
+    with monkeypatch.context() as failure:
+        failure.setattr(video_upload.subprocess, "run", fail_tool)
+        response = _send_video(upload, idempotency_key=key)
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": "VIDEO_SERVICE_UNAVAILABLE"}}
+    _assert_no_upload(engine, upload)
+
+    # 复用同一个校验名额和幂等键，工具恢复后应能正常上传。
+    retried = _send_video(upload, idempotency_key=key)
+    assert retried.status_code == 201
+    assert upload.client.get(upload.url).json() == {"items": [retried.json()]}
 
 
 def test_supported_file_over_limit_returns_413(engine, upload, monkeypatch):
