@@ -7,7 +7,7 @@ import {
 } from './api'
 
 const props = defineProps<{ courseId: string; canUpload: boolean }>()
-const emit = defineEmits<{ sessionExpired: [] }>()
+const emit = defineEmits<{ sessionExpired: []; accessDenied: [] }>()
 
 const STATUS_LABELS: Record<VideoStatus, string> = {
   draft: '草稿',
@@ -42,6 +42,7 @@ async function refreshVideos(): Promise<void> {
       return
     }
     accessDenied.value = failure instanceof ApiError && failure.status === 403
+    if (accessDenied.value) emit('accessDenied')
     listError.value = accessDenied.value
       ? '当前账号没有查看本课视频的权限。'
       : '暂时无法加载视频列表，请重试。'

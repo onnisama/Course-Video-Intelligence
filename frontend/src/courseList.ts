@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 
 import type { CourseListItem, CourseRole } from './api'
 
@@ -8,23 +8,30 @@ export function roleLabel(role: CourseRole): string {
   return ROLE_LABELS[role]
 }
 
+export function canUseCourseWorkspace(course: CourseListItem | undefined): course is CourseListItem {
+  return course?.role === 'teacher' || course?.role === 'ta'
+}
+
 export function useCourseList(fetchCourses: () => Promise<CourseListItem[]>) {
   const courses = ref<CourseListItem[]>([])
   const coursesLoading = ref(false)
   const coursesError = ref('')
   let requestId = 0
 
-  async function loadCourses(): Promise<void> {
+  async function loadCourses(): Promise<boolean> {
     const currentRequest = ++requestId
     coursesLoading.value = true
     coursesError.value = ''
     try {
       const result = await fetchCourses()
-      if (currentRequest === requestId) courses.value = result
+      if (currentRequest !== requestId) return false
+      courses.value = result
+      return true
     } catch {
       if (currentRequest === requestId) {
         coursesError.value = '暂时无法加载课程列表，请稍后重试。'
       }
+      return false
     } finally {
       if (currentRequest === requestId) coursesLoading.value = false
     }
@@ -38,4 +45,36 @@ export function useCourseList(fetchCourses: () => Promise<CourseListItem[]>) {
   }
 
   return { courses, coursesLoading, coursesError, loadCourses, resetCourses }
+}
+
+export function useSelectedCourse(
+  courses: Ref<CourseListItem[]>,
+  loadCourses: () => Promise<boolean>,
+  onAccessLost?: () => void,
+) {
+  const selectedCourseId = ref<string | null>(null)
+  const selectedCourse = computed(() => {
+    const course = courses.value.find(course => course.id === selectedCourseId.value)
+    return canUseCourseWorkspace(course) ? course : undefined
+  })
+
+  function openCourse(course: CourseListItem): void {
+    selectedCourseId.value = course.id
+  }
+
+  function closeCourse(): void {
+    selectedCourseId.value = null
+  }
+
+  async function refreshAfterAccessDenied(courseId: string): Promise<void> {
+    const loaded = await loadCourses()
+    if (!loaded) return
+    const course = courses.value.find(course => course.id === courseId)
+    if (!canUseCourseWorkspace(course) && selectedCourseId.value === courseId) {
+      selectedCourseId.value = null
+      onAccessLost?.()
+    }
+  }
+
+  return { selectedCourseId, selectedCourse, openCourse, closeCourse, refreshAfterAccessDenied }
 }

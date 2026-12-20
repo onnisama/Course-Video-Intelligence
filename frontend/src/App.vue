@@ -20,7 +20,7 @@ import { type demoAccounts, useLoginFields } from './demoAccounts'
 import CourseVideos from './CourseVideos.vue'
 import StudentCourses from './StudentCourses.vue'
 import CourseMembersPanel from './components/CourseMembersPanel.vue'
-import { roleLabel, useCourseList } from './courseList'
+import { roleLabel, useCourseList, useSelectedCourse } from './courseList'
 import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
 
 const studentCourseId = new URLSearchParams(window.location.search).get('course')
@@ -47,12 +47,14 @@ const { courses, coursesLoading, coursesError, loadCourses, resetCourses } = use
 let courseSessionId = 0
 const newTitle = ref('')
 const creating = ref(false)
-const selectedCourseId = ref<string | null>(null)
 const editingTitle = ref('')
 const savingId = ref<string | null>(null)
-const selectedCourse = computed(() => courses.value.find(
-  course => course.id === selectedCourseId.value && (course.role === 'teacher' || course.role === 'ta'),
-))
+const {
+  selectedCourseId, selectedCourse, openCourse: selectCourse,
+  closeCourse: closeSelectedCourse, refreshAfterAccessDenied,
+} = useSelectedCourse(courses, loadCourses, () => {
+  editingTitle.value = ''
+})
 
 const studentVerified = ref(false)
 const currentRole = computed(() => studentVerified.value ? 'student' : selectedCourse.value?.role)
@@ -169,13 +171,19 @@ async function submitCreate(): Promise<void> {
 }
 
 function openCourse(course: CourseListItem): void {
-  selectedCourseId.value = course.id
+  selectCourse(course)
   editingTitle.value = course.title
 }
 
 function closeCourse(): void {
-  selectedCourseId.value = null
+  closeSelectedCourse()
   editingTitle.value = ''
+}
+
+async function handleCourseAccessDenied(): Promise<void> {
+  const courseId = selectedCourseId.value
+  if (!courseId) return
+  await refreshAfterAccessDenied(courseId)
 }
 
 async function submitRename(course: CourseListItem): Promise<void> {
@@ -280,6 +288,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', refreshRestoredPage
           :course-id="selectedCourse.id"
           :can-upload="selectedCourse.role === 'teacher'"
           @session-expired="returnToLogin('登录会话已失效，请重新登录。')"
+          @access-denied="handleCourseAccessDenied"
         />
         <CourseMembersPanel v-if="selectedCourse.role === 'teacher'"
                             :key="`members-${selectedCourse.id}`" :course-id="selectedCourse.id" />
