@@ -645,6 +645,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 保留 main 与 dev 两套 AI 记录并按成员、编号合并；按 C 的评审意见将 PR 正文的 `Closes` 改为普通关联，待 v0.1 Release 后统一关闭相关 Issue。
 
+##### AI-A-029｜外发授权与生成任务详细设计及迭代计划（#85）
+
+- **日期：** 2026-12-20
+- **项目阶段：** v0.2 详细设计与课前准备
+- **AI 工具及模型：** DeepSeek Harness（DeepSeek-V4.1-Flash）
+- **使用目的：** 按 [#85](https://github.com/onnisama/Course-Video-Intelligence/issues/85) 和第七课分工完成 A 负责的生成任务管理构件、三版迭代计划，并核对 GitHub Milestone 与 Issue 归属。
+- **输入内容摘要：** 第七课四人分工文件、SRS v1.0、概要设计规约、接口设计说明、数据库总体设计、ADR-001、B/C/D 已提交的构件设计、#85 互查讨论，以及 2026-12-20 的 Issue、PR、Milestone 公开状态（不含密钥、隐私或真实课程媒体）。
+- **AI 产出：** 起草[生成任务管理](./design/components/生成任务管理.md)与[迭代计划](./planning/迭代计划.md)；补充 A-01 至 A-08 验收场景、候选超时阈值与扫描周期，并按版本梳理主负责人、Issue、前后依赖、验收标准和风险预案。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 人工审核确认已修改 AI 生成的文档。
+- **验证方式与结果：** 对 34 个 Markdown 文件检查 274 条相对链接，0 条断链、0 条缺失锚点；`git diff --check` 通过；`backend/.venv/Scripts/python.exe docs/design/check_openapi.py` 输出 `openapi.yaml: OK`。本轮仅改文档，未运行后端/前端业务测试，也未修改 GitHub Milestone。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 将 C 待确认的失败原因口径写为“可展示的安全中文说明，不存原始错误”；与 C/D 对齐 `videos → generation_tasks` 锁顺序；给出候选阈值 `GENERATION_TASK_TIMEOUT_SECONDS=1800`、`GENERATION_RECOVERY_INTERVAL_SECONDS=60`，明确其为待联调校准的初值。未擅自设置 Milestone Due date 或补挂 Issue。
+
 
 #### 成员 B：
 
