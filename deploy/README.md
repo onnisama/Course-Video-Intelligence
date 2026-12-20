@@ -25,7 +25,11 @@ curl -fsS http://127.0.0.1:18080/api/health
 
 ## 本地验收视频上传与列表
 
-联调和生产 Compose 将视频卷 `video_data` 挂载到后端的 `/app/media`，容器用户 `10001:10001` 拥有目录读写权限。后端镜像内置 `ffprobe`。视频文件和 PostgreSQL 数据分别持久化。
+联调和生产 Compose 将视频卷 `video_data` 挂载到后端的 `/app/media`，容器用户 `10001:10001` 拥有目录读写权限。后端镜像内置 `ffprobe` 和 `ffmpeg`。视频文件和 PostgreSQL 数据分别持久化。
+
+文件传输结束后，后端先检查容器和数据包（最多 60 秒），再完整解码音视频轨道（最多 300 秒）。解码结果直接丢弃，校验通过后才保存原文件并入库。耗时与时长、分辨率、编码和可用 CPU 有关。解码器能正常解码的比特变化可能无法检出。
+
+每个后端进程最多同时校验两个文件。校验繁忙、工具不可用或超时返回 `503`，检出损坏返回 `415`。Nginx 对课程视频上传和列表共用路径设置 `proxy_read_timeout 420s`，为校验及文件读写留出时间。若前方还有其他代理，联调时也要核对其等待时间。
 
 后端和 Nginx 共用 `VIDEO_MAX_UPLOAD_BYTES`，默认候选值为 **1 GiB（1,073,741,824 字节）**。Nginx 在 `/api/courses/{course_id}/videos` 对完整请求体额外预留 2 MiB。网关或后端因上传超限返回 `413` 时，页面显示该配置值对应的单文件上限。
 
@@ -38,6 +42,7 @@ docker compose -p cvi-video-check --env-file .env.video-check run --rm backend p
 docker compose -p cvi-video-check --env-file .env.video-check run --rm backend python -m app.seed_course_roles
 docker compose -p cvi-video-check --env-file .env.video-check up -d --wait
 docker compose -p cvi-video-check --env-file .env.video-check exec -T backend ffprobe -version
+docker compose -p cvi-video-check --env-file .env.video-check exec -T backend ffmpeg -version
 docker compose -p cvi-video-check --env-file .env.video-check exec -T backend sh -ec 'test -w /app/media'
 docker compose -p cvi-video-check --env-file .env.video-check exec -T web nginx -t
 ```
