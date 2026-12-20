@@ -117,7 +117,7 @@
 | Node.js | 24 | 前端构建与开发服务器 |
 | pnpm | 11.1.1 | 前端包管理器，版本由 `frontend/package.json` 的 `packageManager` 字段固定 |
 | Docker Compose | 支持 `up --wait` | 启动本地 PostgreSQL |
-| FFmpeg / ffprobe | 支持 MP4 | 本机运行后端时用 `ffprobe` 校验视频，Docker 后端镜像已内置 |
+| FFmpeg / ffprobe | 支持 H.264 和 AAC | 上传时用 `ffprobe` 检查数据包、用 `ffmpeg` 解码验证，Docker 后端镜像已内置两者 |
 
 ### 1. 启动本地 PostgreSQL
 
@@ -240,7 +240,7 @@ pnpm run build       # 类型检查 + 生产构建，产物在 frontend/dist/
 
 ### 7. 验收视频上传与列表
 
-直接在本机运行 FastAPI 时，在仓库根目录的 `.env` 中将 `VIDEO_STORAGE_DIR` 设为仓库外的可写绝对路径。运行 `ffprobe -version` 确认后端能找到该程序，也可以用 `FFPROBE_PATH` 指定可执行文件路径。修改环境变量后重启后端。使用容器时，按[本地容器验收步骤](deploy/README.md#本地验收视频上传与列表)启动。
+直接在本机运行 FastAPI 时，在仓库根目录的 `.env` 中将 `VIDEO_STORAGE_DIR` 设为仓库外的可写绝对路径。运行 `ffprobe -version` 和 `ffmpeg -version` 检查两项工具，也可以用 `FFPROBE_PATH` 和 `FFMPEG_PATH` 分别指定可执行文件路径。修改环境变量后重启后端。使用容器时，按[本地容器验收步骤](deploy/README.md#本地验收视频上传与列表)启动。
 
 在临时目录用 FFmpeg 生成一段合成样片，或选用已有的合规 MP4 样片。
 
@@ -250,7 +250,7 @@ ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=25" -f lavfi -i "sine=frequency=
 
 1. 用 `teacher1` 登录，在合成课程点「管理课程」，上传样片。上传返回 `201`，列表自动刷新，显示视频名称、原文件名、上传时间和「草稿」状态。
 2. 用 `assistant1` 登录，在同一课程点「查看视频」，核对同一条上传记录。仅有学生权限的 `student1` 无法查询管理侧列表，直接请求该列表应返回 `403 FORBIDDEN`。
-3. 分别检查格式不支持、音视频数据缺失和带损坏媒体包的普通及分片 MP4 样片。预期返回 `415 UNSUPPORTED_VIDEO_FORMAT`，页面提示支持的格式，列表条数保持原值。
+3. 分别检查格式不支持、音视频数据缺失、末包截断和音视频载荷损坏导致解码错误的样片。预期返回 `415 UNSUPPORTED_VIDEO_FORMAT`，页面提示支持的格式，列表条数保持原值，存储目录不新增正式文件或临时文件。在 `backend/` 运行 `python -m pytest tests/test_mp4_packets.py` 可用普通及分片 MP4 自动复测截断和比特翻转。
 4. 在隔离环境把 `VIDEO_MAX_UPLOAD_BYTES` 改成小于合规样片大小的值，重启后端，再上传同一份样片。预期返回 `413 VIDEO_TOO_LARGE`，页面提示单文件上限，列表条数保持原值。测试后恢复原配置。
 5. 在隔离环境模拟后端已入库、浏览器未收到成功回执。每轮换一份样片，分别验证直接重试、重选同一文件、改回原标题、同一标签页刷新或重新进入课程后重试。刷新后需重新选择文件并填写原标题。核对两次请求的 `Idempotency-Key` 和视频 ID 相同，列表、数据库和存储目录各只新增一份。
 6. 用标题 A 上传并丢失回执，再用标题 B 提交并模拟 `503`，改回 A 后应取回最初的回执。收到成功回执后，主动再次上传相同文件和标题应创建新记录。
