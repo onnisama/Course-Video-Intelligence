@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { ApiError, listUploadedVideos, prepareVideoUpload, uploadCourseVideo } from '../src/api.ts'
+import { ApiError, listUploadedVideos, uploadCourseVideo } from '../src/api.ts'
+import { createVideoUploader } from '../src/videoUpload.ts'
 
 const courseId = '22222222-2222-4222-8222-222222222222'
 const url = `/api/courses/${courseId}/videos`
@@ -49,7 +50,7 @@ test('上传使用 multipart 表单并保留浏览器生成的 Content-Type', as
 
 test('响应丢失后的同一次上传沿用幂等键', async (t) => {
   const file = new File(['fixture'], 'lecture.mp4', { type: 'video/mp4' })
-  const original = prepareVideoUpload(file, '  示例课程视频  ')
+  const upload = createVideoUploader(uploadCourseVideo)
   const keys = []
   t.mock.method(globalThis, 'fetch', async (_path, options) => {
     keys.push(new Headers(options.headers).get('Idempotency-Key'))
@@ -57,16 +58,14 @@ test('响应丢失后的同一次上传沿用幂等键', async (t) => {
     return Response.json(draft, { status: 201 })
   })
 
-  await assert.rejects(uploadCourseVideo(courseId, original.file, original.title, undefined, original.idempotencyKey))
-  const retry = prepareVideoUpload(file, '示例课程视频', original)
-  const saved = await uploadCourseVideo(courseId, retry.file, retry.title, undefined, retry.idempotencyKey)
+  await assert.rejects(upload('teacher', courseId, file, '  示例课程视频  '), /response lost/)
+  const saved = await upload('teacher', courseId, file, '示例课程视频')
 
   assert.equal(saved.id, draft.video_id)
-  assert.match(original.idempotencyKey, /^[0-9a-f]{32}$/)
-  assert.deepEqual(keys, [original.idempotencyKey, original.idempotencyKey])
-  assert.notEqual(prepareVideoUpload(file, '新的标题', retry).idempotencyKey, original.idempotencyKey)
-  const anotherFile = new File(['second fixture'], 'lecture.mp4', { type: 'video/mp4' })
-  assert.notEqual(prepareVideoUpload(anotherFile, retry.title, retry).idempotencyKey, original.idempotencyKey)
+  assert.match(keys[0], /^[0-9a-f]{32}$/)
+  assert.deepEqual(keys, [keys[0], keys[0]])
+  await upload('teacher', courseId, file, '示例课程视频')
+  assert.notEqual(keys[2], keys[0], '已收到回执后再次主动上传应使用新键')
 })
 
 test('空标题交由后端使用原文件名', async (t) => {

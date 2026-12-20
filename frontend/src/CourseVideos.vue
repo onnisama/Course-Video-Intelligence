@@ -2,11 +2,11 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 import {
-  ApiError, listUploadedVideos, prepareVideoUpload, uploadCourseVideo,
-  type CourseVideo, type VideoStatus, type VideoUploadAttempt,
+  ApiError, listUploadedVideos, uploadCourseVideo, type CourseVideo, type VideoStatus,
 } from './api'
+import { createVideoUploader } from './videoUpload'
 
-const props = defineProps<{ courseId: string; canUpload: boolean }>()
+const props = defineProps<{ userId: string; courseId: string; canUpload: boolean }>()
 const emit = defineEmits<{ sessionExpired: []; accessDenied: [] }>()
 
 const STATUS_LABELS: Record<VideoStatus, string> = {
@@ -16,7 +16,7 @@ const STATUS_LABELS: Record<VideoStatus, string> = {
 }
 const uploadTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 const requests = new AbortController()
-let uploadAttempt: VideoUploadAttempt | undefined
+const uploadVideo = createVideoUploader(uploadCourseVideo)
 const videos = ref<CourseVideo[]>([])
 const loading = ref(true)
 const listError = ref('')
@@ -54,13 +54,12 @@ async function refreshVideos(): Promise<void> {
 function selectFile(event: Event): void {
   const input = event.target as HTMLInputElement
   selectedFile.value = input.files?.[0] ?? null
-  uploadAttempt = undefined
   uploadError.value = ''
   uploadSuccess.value = ''
 }
 
 function describeUploadError(failure: unknown): string {
-  if (!(failure instanceof ApiError)) return '上传失败，请稍后重试。'
+  if (!(failure instanceof ApiError)) return '上传结果未确认，请用相同文件和视频名称重试。'
 
   switch (failure.status) {
     case 403:
@@ -96,12 +95,8 @@ async function submitUpload(): Promise<void> {
   uploadError.value = ''
   uploadSuccess.value = ''
   try {
-    uploadAttempt = prepareVideoUpload(file, title.value, uploadAttempt)
-    const record = await uploadCourseVideo(
-      props.courseId, uploadAttempt.file, uploadAttempt.title, requests.signal, uploadAttempt.idempotencyKey,
-    )
+    const record = await uploadVideo(props.userId, props.courseId, file, title.value, requests.signal)
     if (requests.signal.aborted) return
-    uploadAttempt = undefined
     uploadSuccess.value = `已上传「${record.title}」。`
     title.value = ''
     selectedFile.value = null
