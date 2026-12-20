@@ -1,0 +1,207 @@
+@startdot
+digraph CourseVideoDeployment {
+    // 第七课 · #85。按组员联调环境绘制。代码基线 main@114183d，版本范围沿用《概要设计规约》。
+    // 核对入口：deploy/README.md「自动发布到组员联调环境」、docker-compose.prod.yml 和 deploy/nginx.conf。
+    // 组员联调用 loopback.yaml 将生产模板的 80:80 覆盖为 127.0.0.1:18081:80，通过 SSH 转发访问。
+    // 依据 ADR-001，v0.2 的生成任务仍在后端进程内调度，FFmpeg 在 backend 容器内运行。
+    // 与系统架构图使用同一套 PlantUML + Graphviz 布局。导出前将 GRAPHVIZ_DOT 指向支持 nop2 的 dot 可执行文件。
+    // java "-Dfile.encoding=UTF-8" -jar plantuml.jar -charset UTF-8 -tpng 部署图.puml
+    graph [layout=nop2, charset="UTF-8", bgcolor="white", dpi=152, pad=0, margin=0, outputorder=nodesfirst];
+    node [fontname="Microsoft YaHei", fontcolor="#172F49", shape=plain];
+    edge [fontname="Microsoft YaHei", fontsize=14, color="#195B97", penwidth=1.65, arrowsize=0.80];
+    SW [pos="0,0!",shape=point,width=0,height=0,style=invis];
+    NE [pos="1380,804!",shape=point,width=0,height=0,style=invis];
+
+    // 过程参数按左上角原点传入，单位为点。面板用左上角坐标，文字用中心坐标。
+    // Graphviz 的宽高单位为英寸，$inch 按 72 点/英寸换算并保留 5 位小数。
+!function $inch($v)
+    !$q = $v / 72
+    !$r = (($v - $q * 72) * 100000 + 36) / 72
+    !return %string($q) + "." + %substr(%string(100000 + $r),1,5)
+!endfunction
+!procedure $box($id,$x,$y,$w,$h,$fg,$bg,$style="filled",$shape="box",$pen="1.1")
+    !$cx = $x + $w / 2
+    !$cy = 804 - $y - $h / 2
+    !$wi = $inch($w)
+    !$hi = $inch($h)
+    $id [pos="$cx,$cy!", shape=$shape, width=$wi, height=$hi, fixedsize=true, label="", style="$style", color="$fg", fillcolor="$bg", penwidth=$pen];
+!endprocedure
+!procedure $text($id,$x,$y,$size,$fg,$s,$align="CENTER",$w=0)
+    !$py = 804 - $y
+    $id [pos="$x,$py!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="$w" ALIGN="$align"><FONT POINT-SIZE="$size" COLOR="$fg">$s</FONT></TD></TR></TABLE>>];
+!endprocedure
+!procedure $bar($id,$x,$y,$w,$h,$col)
+    $box($id,$x,$y,$w,$h,$col,$col,"filled","box","0")
+!endprocedure
+!procedure $head($id,$x,$y,$w,$name,$remark,$primary="#195B97",$tint="#F1F6FA")
+    !$cx = $x + ($w / 2)
+    !$cy = $y + 17
+    !$inner = $w - 32
+    $bar($id + "Header",$x,$y,$w,34,$tint)
+    $bar($id + "Bar",$x,$y,4,34,$primary)
+    $text($id + "Title",$cx,$cy,18,"#172F49","<B>"+$name+"</B>","LEFT",$inner)
+    !if ($remark != "")
+        $text($id + "Tag",$cx,$cy,14,$primary,"<B>"+$remark+"</B>","RIGHT",$inner)
+    !endif
+!endprocedure
+
+    // 箭头由一对端点指定。单箭头表示请求或返回，双箭头表示存储读写。
+!procedure $link($from,$to,$x1,$y1,$x2,$y2,$mode="forward",$color="#195B97")
+    !$a = 804 - $y1
+    !$b = 804 - $y2
+    !$dx = 0
+    !$dy = 0
+    !if ($x2 > $x1)
+        !$dx = 8
+    !elseif ($x2 < $x1)
+        !$dx = -8
+    !elseif ($b > $a)
+        !$dy = 8
+    !else
+        !$dy = -8
+    !endif
+    !$ex = $x2 - $dx
+    !$ey = $b - $dy
+    !if ($mode == "both")
+        !$sx = $x1 + $dx
+        !$sy = $a + $dy
+        $from -> $to [color="$color", dir=both, pos="s,$x1,$a e,$x2,$b $sx,$sy $sx,$sy $ex,$ey $ex,$ey"];
+    !else
+        $from -> $to [color="$color", pos="e,$x2,$b $x1,$a $x1,$a $ex,$ey $ex,$ey"];
+    !endif
+!endprocedure
+
+    // 颜色与系统逻辑架构图一致。蓝色为基础平台，绿色与紫色的虚线框为后续规划。
+!$navy = "#172F49"
+!$muted = "#465F78"
+!$outline = "#B8CAD8"
+!$light = "#D4E0E9"
+!$blue = "#195B97"
+!$blueBG = "#EAF4FF"
+!$green = "#006958"
+!$greenBG = "#E0F6EF"
+!$greenEdge = "#77B7A6"
+!$purple = "#62419A"
+!$purpleBG = "#F2ECFC"
+!$purpleEdge = "#B9A3D4"
+
+    // 01 组员在本机浏览器使用前端，HTTP 流量经 SSH 本地转发到服务器回环入口。
+    Title [pos="492,772!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="940" ALIGN="LEFT"><FONT POINT-SIZE="25" COLOR="#172F49"><B>课程视频智能平台</B></FONT><FONT POINT-SIZE="23" COLOR="#96ACBC">  /  </FONT><FONT POINT-SIZE="25" COLOR="#172F49"><B>系统部署图</B></FONT></TD></TR></TABLE>>];
+    $box("Client",24,70,1024,88,"#587892","#FFFFFF","solid","box3d","1.4")
+    $head("Client",25,75,1018,"客户端","教师   /   助教   /   学生")
+    $text("ClientKind",134,91,14,$muted,"«device»")
+    $bar("ClientSep1",366,120,1,26,$light)
+    $bar("ClientSep2",702,120,1,26,$light)
+    $text("Browser",196,133,16,$navy,"<B>Web 浏览器</B>")
+    $text("VueApp",534,133,16,$navy,"Vue 3 单页应用")
+    $text("Player",873,133,16,$navy,"HTML5 视频播放器")
+
+    // 02 联调服务器。Docker Engine 运行三个容器，由 Compose 管理容器、网络和命名卷。
+    $box("Host",24,210,1024,570,"#587892","#FFFFFF","solid","box3d","1.55")
+    $bar("HostGapL",44,201,232,25,"#FFFFFF")
+    $bar("HostGapR",722,201,300,25,"#FFFFFF")
+    $bar("HostGapIn",310,204,16,18,"#FFFFFF")
+    $bar("HostGapOut",678,204,16,18,"#FFFFFF")
+    $text("HostName",124,211,16,$muted,"<B>Ubuntu 服务器</B>")
+    $text("HostKind",224,210,14,$muted,"«device»")
+    $text("HostRuntime",872,211,15,$muted,"<B>Docker Engine    /    Docker Compose</B>")
+    $text("Tunnel",168,182,15,$blue,"<B>组员联调   ·   HTTP 请求</B>")
+    $text("Loopback",502,182,15,$blue,"<B>SSH 隧道    /    服务器 127.0.0.1:18081</B>")
+    $text("ToClient",856,182,15,$blue,"<B>静态资源、数据与视频流</B>")
+
+    // Web 服务托管构建产物，/api/ 反向代理保留原路径。只有 web 映射宿主机端口。
+    $box("Web",44,236,980,84,$outline,"#FFFFFF","solid")
+    $head("Web",45,237,978,"Web 容器  ·  web","Nginx 1.30   /   TCP 80")
+    $text("WebKind",315,253,14,$muted,"«executionEnvironment»")
+    $bar("WebSep",582,282,1,28,$light)
+    $text("WebAssets",313,296,15,$navy,"<B>Vue 3 静态资源</B>    «artifact»      /usr/share/nginx/html")
+    $text("WebProxy",803,296,15,$navy,"<B>/api/</B>    反向代理至后端容器")
+    $link("Client","Web",318,159,318,235)
+    $link("Web","Client",686,235,686,159)
+    $link("Web","Backend",104,321,104,373)
+    $text("ApiRoute",307,347,15,$blue,"<B>default 网络    /    HTTP    /    backend:8000</B>")
+    $link("Backend","Web",700,373,700,321)
+    $text("ApiResponse",851,347,15,$blue,"<B>JSON 响应与分段视频流</B>")
+
+    // 03 单个后端容器。v0.2、v0.3 沿用现有部署拓扑，不另设独立的处理节点。
+    $box("Backend",44,374,980,208,$outline,"#FFFFFF","solid")
+    $head("Backend",45,375,978,"后端容器  ·  backend","Python 3.13   /   FastAPI + Uvicorn   /   TCP 8000")
+    $text("BackendKind",345,391,14,$muted,"«executionEnvironment»")
+    $bar("BaseApi",58,422,348,68,$blueBG)
+    $text("BaseName",232,443,16,$blue,"<B>基础服务</B>")
+    $text("BaseInfo",232,470,14,$navy,"课程权限、视频上传与受控播放")
+    $box("SearchApi",58,500,348,68,$purpleEdge,$purpleBG,"filled,dashed")
+    $text("SearchName",232,521,16,$purple,"<B>检索与反馈</B>")
+    $text("SearchInfo",232,548,14,$navy,"字幕检索、时间定位与错误反馈")
+
+    // 共用后端存储和网络，外发仅包含获授权的音频或字幕文本及必要参数。
+    $box("Generation",420,422,590,146,$greenEdge,$greenBG,"filled,dashed")
+    $text("TaskName",568,447,16,$green,"<B>进程内后台任务</B>")
+    $text("Transcode",568,478,14,$navy,"FFmpeg 提取临时音频")
+    $text("Consent",568,505,14,$navy,"每次外发前复核授权")
+    $text("Save",568,532,14,$navy,"整批写入结果并回报批次")
+    $bar("AdapterSep",715,437,1,116,"#A3D4C7")
+    $bar("AdapterRule",733,495,260,1,"#A3D4C7")
+    $text("SpeechAdapter",863,459,16,$green,"<B>语音识别适配器</B>")
+    $text("ChapterAdapter",863,531,16,$green,"<B>章节生成适配器</B>")
+
+    // 第三方服务在主机边界以外。外部服务商和模型在选型后确定。
+    $box("External",1164,374,192,208,$greenEdge,"#FFFFFF","dashed")
+    $head("External",1165,375,190,"外部 AI 服务","",$green,"#E7F7F1")
+    $text("AsrName",1260,443,18,$green,"<B>ASR</B>")
+    $text("AsrRole",1260,471,14,$navy,"第三方语音识别")
+    $bar("ProviderRule",1177,495,166,1,$light)
+    $text("LlmName",1260,521,18,$green,"<B>LLM</B>")
+    $text("LlmRole",1260,549,14,$navy,"第三方大语言模型")
+    $link("SpeechAdapter","AsrName",1011,445,1163,445,"forward",$green)
+    $text("Audio",1104,431,14,$green,"<B>音频</B>")
+    $link("AsrName","SpeechAdapter",1163,469,1011,469,"forward",$green)
+    $text("Transcript",1104,483,14,$green,"<B>字幕与时间戳</B>")
+    $link("ChapterAdapter","LlmName",1011,524,1163,524,"forward",$green)
+    $text("CaptionText",1104,509,14,$green,"<B>字幕文本</B>")
+    $link("LlmName","ChapterAdapter",1163,548,1011,548,"forward",$green)
+    $text("Outline",1104,562,14,$green,"<B>章节与摘要</B>")
+
+    // 04 db 只加入 database 内部网络。两份数据分别通过不同的 Docker 命名卷持久化。
+    $link("Backend","Db",98,583,98,643,"both")
+    $text("Sql",285,613,15,$blue,"<B>database 内网    /    TCP    /    db:5432</B>")
+    $box("Db",44,644,366,114,$outline,"#FFFFFF","solid")
+    $head("Db",45,645,364,"数据库容器  ·  db","")
+    $text("DbKind",306,661,14,$muted,"«executionEnvironment»")
+    $text("Postgres",227,702,17,$blue,"<B>PostgreSQL 17</B>")
+    $text("BusinessRecords",227,734,14,$navy,"业务数据与视频文件标识")
+
+    $box("PgVolume",480,644,264,114,"#92B4CF","#F5FAFF","filled","cylinder","1.2")
+    $text("PgLabel",612,681,16,$blue,"<B>数据库卷</B>")
+    $text("PgId",612,708,15,$navy,"<B>postgres_data</B>")
+    $text("PgPath",612,734,14,$muted,"/var/lib/postgresql/data")
+    $link("Db","PgVolume",411,700,479,700,"both")
+    $text("PgMount",445,682,14,$blue,"<B>挂载</B>")
+
+    $box("VideoVolume",760,644,264,114,"#92B4CF","#F5FAFF","filled","cylinder","1.2")
+    $text("VideoLabel",892,681,16,$blue,"<B>原视频文件卷</B>")
+    $text("VideoId",892,708,15,$navy,"<B>video_data</B>")
+    $text("VideoPath",892,734,14,$muted,"/app/media")
+    $link("Backend","VideoVolume",806,583,806,646,"both")
+    $text("VideoMount",912,613,15,$blue,"<B>挂载并读写原视频</B>")
+
+    // 图例与入口配置。左图采用组员联调端口，个人预览属于另一套环境。
+    $text("KeyTitle",1219,87,18,$navy,"<B>迭代范围</B>","LEFT",274)
+    $bar("V1",1082,114,274,56,$blueBG)
+    $text("V1Label",1219,142,16,$blue,"<B>v0.1   基础平台</B>","LEFT",246)
+    $text("V1State",1219,142,14,$blue,"已实现","RIGHT",246)
+    $box("V2",1082,188,274,56,$greenEdge,$greenBG,"filled,dashed")
+    $text("V2Label",1219,216,16,$green,"<B>v0.2   生成与审核</B>","LEFT",246)
+    $text("V2State",1219,216,14,$green,"规划","RIGHT",246)
+    $box("V3",1082,262,274,56,$purpleEdge,$purpleBG,"filled,dashed")
+    $text("V3Label",1219,290,16,$purple,"<B>v0.3   检索与反馈</B>","LEFT",246)
+    $text("V3State",1219,290,14,$purple,"规划","RIGHT",246)
+
+    $bar("SideRule",1082,618,274,1,$light)
+    $text("Ports",1219,645,17,$navy,"<B>Web 入口映射</B>","LEFT",274)
+    $text("TeamPort",1219,679,14,$blue,"<B>组员联调（主图）</B>","LEFT",274)
+    $text("TeamValue",1219,702,14,$muted,"127.0.0.1:18081    →    web:80","LEFT",274)
+    $text("ProdPort",1219,737,14,$blue,"<B>生产模板</B>","LEFT",274)
+    $text("ProdValue",1219,760,14,$muted,"宿主机 80    →    web:80","LEFT",274)
+}
+@enddot
