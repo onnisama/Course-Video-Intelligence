@@ -11,7 +11,6 @@ import {
   logout,
   renameCourse,
   type CourseListItem,
-  type UserIdentity,
 } from './api'
 import AppHeader from './components/AppHeader.vue'
 import Brand from './components/Brand.vue'
@@ -22,10 +21,10 @@ import StudentCourses from './StudentCourses.vue'
 import CourseMembersPanel from './components/CourseMembersPanel.vue'
 import { roleLabel, useCourseList, useSelectedCourse } from './courseList'
 import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
+import { useSessionRecovery } from './sessionRecovery'
 
 const studentCourseId = new URLSearchParams(window.location.search).get('course')
 
-const user = ref<UserIdentity | null>(null)
 const DemoFill = import.meta.env.DEV
   ? defineAsyncComponent(() => import('./components/DemoFill.vue'))
   : null
@@ -38,12 +37,19 @@ function selectDemo(account: typeof demoAccounts[number], localPassword: string)
 }
 
 const usernameInput = ref<HTMLInputElement | null>(null)
-const sessionLoading = ref(true)
 const submitting = ref(false)
-const error = ref('')
-const health = ref<'checking' | 'ok' | 'error'>('checking')
 
 const { courses, coursesLoading, coursesError, loadCourses, resetCourses } = useCourseList(listCourses)
+const {
+  user, error, sessionLoading, health, backendUnavailable,
+  restoreSession, refreshHealth, retryBackend, signIn, signOut,
+} = useSessionRecovery({
+  currentUser,
+  checkHealth,
+  onAuthenticated: async () => {
+    if (studentCourseId === null) await loadCourses()
+  },
+})
 let courseSessionId = 0
 const newTitle = ref('')
 const creating = ref(false)
@@ -74,34 +80,10 @@ function resetCourseSession(): void {
   closeCourse()
 }
 
-async function restoreSession(): Promise<void> {
-  try {
-    user.value = await currentUser()
-  } catch {
-    error.value = '暂时无法检查登录状态，请稍后重试。'
-  } finally {
-    sessionLoading.value = false
-  }
-  if (user.value && studentCourseId === null) await loadCourses()
-}
-
 function refreshRestoredPage(event: PageTransitionEvent): void {
   if (!event.persisted) return
-  sessionLoading.value = true
-  user.value = null
-  error.value = ''
   resetCourseSession()
   void restoreSession()
-}
-
-async function refreshHealth(): Promise<void> {
-  health.value = 'checking'
-  try {
-    await checkHealth()
-    health.value = 'ok'
-  } catch {
-    health.value = 'error'
-  }
 }
 
 async function submitLogin(): Promise<void> {
@@ -109,7 +91,7 @@ async function submitLogin(): Promise<void> {
   submitting.value = true
   error.value = ''
   try {
-    user.value = await login(username.value.trim(), password.value)
+    signIn(await login(username.value.trim(), password.value))
     if (studentCourseId === null) void loadCourses()
   } catch (failure) {
     error.value = failure instanceof ApiError && failure.status === 401
@@ -126,9 +108,8 @@ async function submitLogin(): Promise<void> {
 }
 
 async function returnToLogin(message = ''): Promise<void> {
-  user.value = null
+  signOut(message)
   resetCourseSession()
-  error.value = message
   await nextTick()
   usernameInput.value?.focus()
 }
@@ -331,9 +312,9 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', refreshRestoredPage
     </section>
 
   </main>
-  <aside v-if="health === 'error'" class="outage error" role="alert">
-    暂时无法连接后端服务
-    <button class="link" @click="refreshHealth">重新检查</button>
+  <aside v-if="backendUnavailable && health !== 'checking'" class="outage error" role="alert">
+    {{ health === 'error' ? '暂时无法连接后端服务' : '暂时无法检查登录状态' }}
+    <button class="link" :disabled="sessionLoading" @click="retryBackend">重新检查</button>
   </aside>
 </template>
 
