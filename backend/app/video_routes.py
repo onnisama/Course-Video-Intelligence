@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
@@ -16,7 +16,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import auth_routes, permissions, processing_authorization, video_playback, video_upload, videos
+from app import (
+    auth_routes, generation_tasks, generation_worker, permissions, processing_authorization,
+    video_playback, video_upload, videos,
+)
 from app.courses import PermissionDenied
 
 _UPLOAD_BODY = {
@@ -90,6 +93,14 @@ _AUTHORIZATION_WRITE_ERRORS = {
         "headers": _NO_STORE_OPENAPI,
     },
 }
+_GENERATION_WRITE_ERRORS = {
+    **_AUTHORIZATION_WRITE_ERRORS,
+    409: {
+        "model": auth_routes.ErrorResponse,
+        "description": "任务状态、外发授权或原视频不满足生成条件",
+        "headers": _NO_STORE_OPENAPI,
+    },
+}
 _MEDIA_RESPONSES = {
     200: {
         "description": "返回完整 MP4",
@@ -157,6 +168,18 @@ class VideoListResponse(BaseModel):
     items: list[VideoSummary]
 
 
+class GenerationRetryResponse(BaseModel):
+    task_id: UUID
+    attempt_no: Annotated[int, Field(ge=2)]
+
+
+class GenerationStartedResponse(BaseModel):
+    task_id: UUID
+    attempt_no: Literal[1] = 1
+    progress: Literal["processing"] = "processing"
+    video_status: Literal["draft"] = "draft"
+
+
 class PublishedCourseVideo(BaseModel):
     video_id: UUID
     title: str
@@ -197,7 +220,7 @@ class CourseVideoRoute(APIRoute):
                 raise _video_error(422, "INVALID_REQUEST") from None
             except PermissionDenied:
                 raise _video_error(403, "FORBIDDEN") from None
-            except processing_authorization.ProcessingAuthorizationError as exc:
+            except (processing_authorization.ProcessingAuthorizationError, generation_tasks.GenerationError) as exc:
                 raise _video_error(exc.status_code, exc.code) from None
             except video_upload.VideoUploadError as exc:
                 raise HTTPException(exc.status_code, detail=exc.detail, headers=auth_routes.NO_STORE) from exc
@@ -207,7 +230,9 @@ class CourseVideoRoute(APIRoute):
         return handle
 
 
-def create_video_router(cookie_name: str) -> APIRouter:
+def create_video_router(
+    cookie_name: str, *, generation_processor: generation_worker.GenerationProcessor | None = None,
+) -> APIRouter:
     router = APIRouter(prefix="/api/courses", tags=["videos"], route_class=CourseVideoRoute)
     session_cookie = APIKeyCookie(name=cookie_name, scheme_name="SessionCookie", auto_error=False)
 
@@ -414,5 +439,60 @@ def create_video_router(cookie_name: str) -> APIRouter:
     ) -> Response:
         processing_authorization.revoke_authorization(session.engine, course_id, video_id, session.identity.id)
         return Response(status_code=204, headers=auth_routes.NO_STORE)
+
+    def enqueue_generation(
+        course_id: UUID, video_id: UUID, session: auth_routes.AuthenticatedSession,
+        background: BackgroundTasks, *, retry: bool,
+    ) -> generation_tasks.GenerationRequest:
+        accepted = generation_tasks.admit_generation(
+            session.engine, course_id, video_id, retry=retry, processor_ready=generation_processor is not None,
+        )
+        if generation_processor is not None:
+            background.add_task(generation_worker.dispatch, session.engine, accepted, generation_processor)
+        return accepted
+
+    @router.get(
+        "/{course_id}/videos/{video_id}/generation",
+        operation_id="getCourseVideoGeneration",
+        summary="查询本课视频当前生成进度",
+        responses={200: {"headers": _NO_STORE_OPENAPI}, **_AUTHORIZATION_ERRORS},
+    )
+    def generation_status(
+        course_id: UUID, video_id: UUID, response: Response, session: ProcessingSession,
+    ) -> generation_tasks.GenerationStatus:
+        response.headers.update(auth_routes.NO_STORE)
+        return generation_tasks.read_status(session.engine, course_id, video_id)
+
+    @router.post(
+        "/{course_id}/videos/{video_id}/generation",
+        operation_id="startCourseVideoGeneration",
+        summary="受理草稿视频的首次生成",
+        status_code=202,
+        dependencies=[Depends(auth_routes.require_same_origin)],
+        openapi_extra=_ORIGIN_OPENAPI,
+        responses={202: {"headers": _NO_STORE_OPENAPI}, **_GENERATION_WRITE_ERRORS},
+    )
+    def start_generation(
+        course_id: UUID, video_id: UUID, response: Response, session: ProcessingSession, background: BackgroundTasks,
+    ) -> GenerationStartedResponse:
+        accepted = enqueue_generation(course_id, video_id, session, background, retry=False)
+        response.headers.update(auth_routes.NO_STORE)
+        return GenerationStartedResponse(task_id=accepted.task_id)
+
+    @router.post(
+        "/{course_id}/videos/{video_id}/generation/retry",
+        operation_id="retryCourseVideoGeneration",
+        summary="使用原视频重试失败的生成任务",
+        status_code=202,
+        dependencies=[Depends(auth_routes.require_same_origin)],
+        openapi_extra=_ORIGIN_OPENAPI,
+        responses={202: {"headers": _NO_STORE_OPENAPI}, **_GENERATION_WRITE_ERRORS},
+    )
+    def retry_generation(
+        course_id: UUID, video_id: UUID, response: Response, session: ProcessingSession, background: BackgroundTasks,
+    ) -> GenerationRetryResponse:
+        accepted = enqueue_generation(course_id, video_id, session, background, retry=True)
+        response.headers.update(auth_routes.NO_STORE)
+        return GenerationRetryResponse(task_id=accepted.task_id, attempt_no=accepted.attempt_no)
 
     return router

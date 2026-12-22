@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from app.auth_routes import create_auth_router, get_auth_cookie_name
 from app.course_member_routes import create_course_member_router
 from app.course_routes import create_course_router
+from app.generation_worker import GenerationProcessor, recovery_lifespan
 from app.video_routes import create_video_router
 
 
@@ -16,14 +17,17 @@ def read_health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-def create_app() -> FastAPI:
-    app = FastAPI(title="Course Video Intelligence API", version="0.1.0")
+def create_app(*, generation_processor: GenerationProcessor | None = None) -> FastAPI:
+    app = FastAPI(
+        title="Course Video Intelligence API", version="0.1.0",
+        lifespan=recovery_lifespan if generation_processor is not None else None,
+    )
     app.add_api_route("/api/health", read_health, methods=["GET"])
     cookie_name = get_auth_cookie_name()
     app.include_router(create_auth_router(cookie_name))
     app.include_router(create_course_router(cookie_name))
     app.include_router(create_course_member_router(cookie_name))
-    app.include_router(create_video_router(cookie_name))
+    app.include_router(create_video_router(cookie_name, generation_processor=generation_processor))
     return app
 
 
