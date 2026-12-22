@@ -15,6 +15,7 @@ export function canUseCourseWorkspace(course: CourseListItem | undefined): cours
 export function useCourseList(
   fetchCourses: () => Promise<CourseListItem[]>,
   isCurrentSession: () => boolean = () => true,
+  handleSessionError?: (failure: unknown) => boolean,
 ) {
   const courses = ref<CourseListItem[]>([])
   const coursesLoading = ref(false)
@@ -31,8 +32,9 @@ export function useCourseList(
       if (currentRequest !== requestId || !isCurrentSession()) return false
       courses.value = result
       return true
-    } catch {
+    } catch (failure) {
       if (currentRequest === requestId && isCurrentSession()) {
+        if (handleSessionError?.(failure)) return false
         coursesError.value = '暂时无法加载课程列表，请稍后重试。'
       }
       return false

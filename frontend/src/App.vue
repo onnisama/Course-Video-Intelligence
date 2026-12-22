@@ -51,7 +51,9 @@ const {
   onAuthenticated: handleRestoredSession,
   isLoginPending: () => loggingIn.value,
 })
-const { courses, coursesLoading, coursesError, loadCourses, resetCourses } = useCourseList(listCourses, isCurrentSession)
+const { courses, coursesLoading, coursesError, loadCourses, resetCourses } = useCourseList(
+  listCourses, isCurrentSession, handleCourseSessionError,
+)
 let courseSessionId = 0
 const createError = ref('')
 const createdId = ref<string | null>(null)
@@ -170,6 +172,12 @@ function handleSessionExpired(): void {
   else void returnToLogin('登录会话已失效，请重新登录。')
 }
 
+function handleCourseSessionError(failure: unknown): boolean {
+  if (!(failure instanceof ApiError) || failure.status !== 401) return false
+  handleSessionExpired()
+  return true
+}
+
 async function submitCreate(title: string): Promise<void> {
   title = title.trim()
   if (!user.value || creating.value || !title) return
@@ -183,6 +191,7 @@ async function submitCreate(title: string): Promise<void> {
     await loadCourses()
   } catch (failure) {
     if (session !== courseSessionId || !isCurrentSession()) return
+    if (handleCourseSessionError(failure)) return
     createError.value = failure instanceof ApiError && failure.status === 403
       ? '当前账号没有创建课程的权限。'
       : failure instanceof ApiError && failure.status === 422
@@ -235,6 +244,7 @@ async function submitRename(course: CourseListItem): Promise<void> {
     await loadCourses()
   } catch (failure) {
     if (session !== courseSessionId || !isCurrentSession()) return
+    if (handleCourseSessionError(failure)) return
     if (selectedCourseId.value !== course.id) return
     renameError.value = failure instanceof ApiError && failure.status === 403
       ? '没有修改该课程的权限。'

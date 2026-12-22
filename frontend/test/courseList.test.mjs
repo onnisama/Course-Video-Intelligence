@@ -1,3 +1,4 @@
+import { ApiError } from '../src/api.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -384,4 +385,42 @@ test('课程封面按课程主题选择，陌生课名稳定使用通用学习�
   assert.equal(new Set(photos).size, 3)
   assert.equal(coursePhoto('软件工程'), coursePhoto('程序设计'))
   assert.ok([4145190, 256541, 207662].includes(coursePhoto('古典文学')))
+})
+
+test('当前会话刷新课程列表收到 401 时清空已有课程，不显示普通加载错误', async () => {
+  let expired = false
+  const state = useCourseList(async () => {
+    if (expired) throw new ApiError(401, 'AUTH_REQUIRED')
+    return teacherCourses
+  }, () => true, failure => {
+    assert.equal(failure.status, 401)
+    state.resetCourses()
+    return true
+  })
+  await state.loadCourses()
+  assert.equal(state.courses.value.length, 1)
+  expired = true
+  assert.equal(await state.loadCourses(), false)
+  assert.deepEqual(state.courses.value, [])
+  assert.equal(state.coursesLoading.value, false)
+  assert.equal(state.coursesError.value, '')
+})
+
+test('旧请求及其他标签页切换身份前发出的请求返回 401 时不能登出新会话', async () => {
+  const old = Promise.withResolvers()
+  const stale = Promise.withResolvers()
+  const requests = [old.promise, Promise.resolve(studentCourses), stale.promise]
+  let current = true
+  let calls = 0
+  const state = useCourseList(() => requests.shift(), () => current, () => { calls++; return true })
+  const first = state.loadCourses()
+  await state.loadCourses()
+  old.reject(new ApiError(401))
+  await first
+  const last = state.loadCourses()
+  current = false
+  stale.reject(new ApiError(401))
+  await last
+  assert.equal(calls, 0)
+  assert.deepEqual(state.courses.value, studentCourses)
 })
