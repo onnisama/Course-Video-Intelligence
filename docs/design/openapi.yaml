@@ -1087,7 +1087,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          description: 长度按去除首尾空白后计算。
+          description: 处理目的。查询可返回历史文本，未识别的用途须重新确认后才可外发。
         valid_until:
           type: [string, 'null']
           format: date-time
@@ -1095,6 +1095,23 @@ components:
     ProcessingAuthorizationInput:
       allOf:
         - $ref: '#/components/schemas/ProcessingAuthorizationScope'
+        - properties:
+            purpose:
+              type: string
+              enum: [subtitle_generation, subtitle_and_chapter_generation]
+              description: 分别表示仅生成字幕，以及生成字幕、章节和摘要。
+            data_categories:
+              contains:
+                const: audio
+          if:
+            properties:
+              services:
+                const: [asr, llm]
+          then:
+            properties:
+              data_categories:
+                contains:
+                  const: subtitle_text
       unevaluatedProperties: false
     ProcessingAuthorization:
       allOf:

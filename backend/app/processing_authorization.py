@@ -1,10 +1,11 @@
 """视频级外发授权及任务受理、外部调用共用的校验。"""
 
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine, RowMapping
 
@@ -17,6 +18,11 @@ _TABLE = models.external_processing_authorizations
 _COLUMNS = _TABLE.c
 
 
+class ProcessingPurpose(StrEnum):
+    SUBTITLE_GENERATION = "subtitle_generation"
+    SUBTITLE_AND_CHAPTER_GENERATION = "subtitle_and_chapter_generation"
+
+
 class ProcessingAuthorizationError(Exception):
     def __init__(self, status_code: int, code: str) -> None:
         super().__init__(code)
@@ -27,12 +33,12 @@ class ProcessingAuthorizationError(Exception):
 class AuthorizationScope(BaseModel):
     services: Annotated[list[Service], Field(min_length=1, max_length=2)]
     data_categories: Annotated[list[DataCategory], Field(min_length=1, max_length=2)]
-    purpose: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
     valid_until: AwareDatetime | None = None
 
 
 class AuthorizationInput(AuthorizationScope):
     model_config = ConfigDict(extra="forbid")
+    purpose: ProcessingPurpose
 
     @field_validator("services")
     @classmethod
@@ -48,13 +54,12 @@ class AuthorizationInput(AuthorizationScope):
             raise ValueError("数据类别不能重复。")
         return value
 
-    @field_validator("purpose")
-    @classmethod
-    def check_purpose(cls, value: str) -> str:
-        if "\x00" in value:
-            raise ValueError("处理目的包含无效字符。")
-        value.encode("utf-8")
-        return value
+    @model_validator(mode="after")
+    def check_service_data_categories(self) -> "AuthorizationInput":
+        required_data = {_PROVIDER_DATA[service] for service in self.services}
+        if not required_data.issubset(self.data_categories):
+            raise ValueError("数据范围必须覆盖选定服务所需的数据。")
+        return self
 
     @field_validator("valid_until", mode="before")
     @classmethod
@@ -71,6 +76,7 @@ class AuthorizationRecord(AuthorizationScope):
     confirmed_by: UUID
     confirmed_at: AwareDatetime
     revoked_at: None
+    purpose: Annotated[str, StringConstraints(min_length=1, max_length=200)]
 
     @field_validator("confirmed_at", "valid_until", mode="before")
     @classmethod
@@ -137,7 +143,7 @@ def confirm_authorization(
         _revoke(connection, video_id, actor_id, now)
         row = connection.execute(
             _TABLE.insert().values(
-                **scope.model_dump(exclude={"valid_until"}), valid_until=expiry,
+                **scope.model_dump(mode="json", exclude={"valid_until"}), valid_until=expiry,
                 authorization_id=uuid4(), video_id=video_id, confirmed_by=actor_id, confirmed_at=now,
             ).returning(*_TABLE.c)
         ).mappings().one()
@@ -150,13 +156,18 @@ def revoke_authorization(engine: Engine, course_id: UUID, video_id: UUID, actor_
         _revoke(connection, video_id, actor_id, datetime.now(UTC))
 
 
-def _require_scope(row: RowMapping | None, services: set[Service]) -> UUID:
+def _require_scope(row: RowMapping | None, services: set[Service], purpose: ProcessingPurpose) -> UUID:
     if row is None:
         raise ProcessingAuthorizationError(409, "AUTHORIZATION_MISSING")
     if _is_expired(row, datetime.now(UTC)):
         raise ProcessingAuthorizationError(409, "AUTHORIZATION_EXPIRED")
     categories = {_PROVIDER_DATA[service] for service in services}
-    if not services.issubset(row["services"]) or not categories.issubset(row["data_categories"]):
+    if (
+        row["purpose"] != purpose.value
+        or (purpose is ProcessingPurpose.SUBTITLE_GENERATION and "llm" in services)
+        or not services.issubset(row["services"])
+        or not categories.issubset(row["data_categories"])
+    ):
         raise ProcessingAuthorizationError(409, "AUTHORIZATION_SCOPE_INSUFFICIENT")
     return row["authorization_id"]
 
@@ -165,15 +176,16 @@ def require_generation_authorization(connection: Connection, course_id: UUID, vi
     """首次生成及重试共用。调用者须验权，并在同一事务记录返回的授权 ID。"""
     _require_video(connection, course_id, video_id, lock=True)
     row = connection.execute(sa.select(_TABLE).where(_unrevoked(video_id))).mappings().one_or_none()
-    return _require_scope(row, {"asr", "llm"})
+    return _require_scope(row, {"asr", "llm"}, ProcessingPurpose.SUBTITLE_AND_CHAPTER_GENERATION)
 
 
 def require_provider_authorization(
     engine: Engine, video_id: UUID, authorization_id: UUID, service: Service,
+    *, purpose: ProcessingPurpose = ProcessingPurpose.SUBTITLE_AND_CHAPTER_GENERATION,
 ) -> None:
     """每次外发前重新查询任务受理时的授权。续签不恢复已经失效的旧任务授权。"""
     with engine.connect() as connection:
         row = connection.execute(
             sa.select(_TABLE).where(_unrevoked(video_id), _COLUMNS.authorization_id == authorization_id),
         ).mappings().one_or_none()
-    _require_scope(row, {service})
+    _require_scope(row, {service}, purpose)

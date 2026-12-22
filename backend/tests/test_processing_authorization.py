@@ -15,7 +15,11 @@ from tests.support import add_course, add_video
 _ORIGIN = "http://127.0.0.1:5173"
 _HEADERS = {"Origin": _ORIGIN}
 _PASSWORD = "fixture-only-course26"
-_SCOPE = {"services": ["asr", "llm"], "data_categories": ["audio", "subtitle_text"], "purpose": "  生成章节  "}
+_FULL_PURPOSE = authorization.ProcessingPurpose.SUBTITLE_AND_CHAPTER_GENERATION
+_SUBTITLE_PURPOSE = authorization.ProcessingPurpose.SUBTITLE_GENERATION
+_LEGACY_PURPOSE = "仅用于字幕校对，不授权生成章节和摘要"
+_SCOPE = {"services": ["asr", "llm"], "data_categories": ["audio", "subtitle_text"], "purpose": _FULL_PURPOSE}
+_ASR_SCOPE = {"services": ["asr"], "data_categories": ["audio"], "purpose": _SUBTITLE_PURPOSE}
 _TABLE = models.external_processing_authorizations
 
 
@@ -76,7 +80,7 @@ def test_confirm_renew_and_revoke_preserves_history(engine, scenario, expired):
     deadline = datetime.now(UTC) + timedelta(hours=1)
     old = _confirm(client, url, {**_SCOPE, "valid_until": deadline.isoformat()})
     assert old["confirmed_by"] == str(teacher.id)
-    assert old["purpose"] == "生成章节"
+    assert old["purpose"] == _FULL_PURPOSE
     assert datetime.fromisoformat(old["valid_until"]) == deadline
     assert old["revoked_at"] is None
     assert client.get(url).json() == old
@@ -84,7 +88,7 @@ def test_confirm_renew_and_revoke_preserves_history(engine, scenario, expired):
         _expire(engine)
         assert client.get(url).json() == {"authorization": None}
 
-    current = _confirm(client, url, {**_SCOPE, "services": ["asr"], "data_categories": ["audio"]})
+    current = _confirm(client, url, _ASR_SCOPE)
     assert current["authorization_id"] != old["authorization_id"]
     assert client.get(url).json() == current
     for _ in range(2):
@@ -145,7 +149,14 @@ def test_teacher_cannot_mutate_video_through_another_course_or_origin(engine, sc
     {"data_categories": ["audio", "audio"]},
     {"data_categories": []},
     {"data_categories": ["source_video"]},
+    {"services": ["asr"], "data_categories": ["subtitle_text"]},
+    {"services": ["asr", "llm"], "data_categories": ["audio"]},
+    {"services": ["asr", "llm"], "data_categories": ["subtitle_text"]},
+    {"purpose": _LEGACY_PURPOSE},
+    {"purpose": ""},
     {"purpose": "  "},
+    {"purpose": None},
+    {"purpose": f" {_FULL_PURPOSE} "},
     {"purpose": "a" * 201},
     {"valid_until": "2000-01-01T00:00:00Z"},
     {"valid_until": "2099-01-01T00:00:00"},
@@ -158,18 +169,6 @@ def test_invalid_confirmation_leaves_previous_record_unchanged(engine, scenario,
     _error(client.post(url, headers=_HEADERS, json={**_SCOPE, **invalid_field}), 422, "INVALID_REQUEST")
     assert client.get(url).json() == current
     assert len(_rows(engine)) == 1
-
-
-@pytest.mark.parametrize("length", [0, 1, 199, 200, 201])
-def test_confirmation_purpose_length_after_trimming(scenario, length):
-    client, _, course_id, video_id = scenario
-    url = _url(course_id, video_id)
-    purpose = "课" * length
-    payload = {**_SCOPE, "purpose": f" {purpose} "}
-    if 1 <= length <= 200:
-        assert _confirm(client, url, payload)["purpose"] == purpose
-    else:
-        _error(client.post(url, headers=_HEADERS, json=payload), 422, "INVALID_REQUEST")
 
 
 @pytest.mark.parametrize("elapsed_us", [-1, 0, 1])
@@ -228,19 +227,22 @@ def test_renewal_rolls_back_revocation_if_insert_fails(engine, scenario, monkeyp
     ("revoked", "AUTHORIZATION_MISSING"),
     ("expired", "AUTHORIZATION_EXPIRED"),
     ("asr_only", "AUTHORIZATION_SCOPE_INSUFFICIENT"),
-    ("audio_only", "AUTHORIZATION_SCOPE_INSUFFICIENT"),
-    ("subtitle_only", "AUTHORIZATION_SCOPE_INSUFFICIENT"),
+    ("different_purpose", "AUTHORIZATION_SCOPE_INSUFFICIENT"),
+    ("legacy_purpose", "AUTHORIZATION_SCOPE_INSUFFICIENT"),
 ])
 def test_admission_blocks_generation_and_retry_without_provider_calls(engine, scenario, state, code):
     client, _, course_id, video_id = scenario
     url = _url(course_id, video_id)
     if state != "missing":
         scope = {
-            "asr_only": {"services": ["asr"]},
-            "audio_only": {"data_categories": ["audio"]},
-            "subtitle_only": {"data_categories": ["subtitle_text"]},
-        }.get(state, {})
-        _confirm(client, url, {**_SCOPE, **scope})
+            "asr_only": {**_ASR_SCOPE, "purpose": _FULL_PURPOSE},
+            "different_purpose": {**_SCOPE, "purpose": _SUBTITLE_PURPOSE},
+        }.get(state, _SCOPE)
+        _confirm(client, url, scope)
+    if state == "legacy_purpose":
+        with engine.begin() as connection:
+            connection.execute(_TABLE.update().values(purpose=_LEGACY_PURPOSE))
+        assert client.get(url).json()["purpose"] == _LEGACY_PURPOSE
     if state == "expired":
         _expire(engine)
     if state == "revoked":
@@ -295,15 +297,39 @@ def test_worker_checks_exact_authorization_before_each_call(engine, scenario, in
 
 def test_worker_cannot_use_partial_scope_for_llm_or_a_different_video(engine, scenario):
     client, teacher, course_id, video_id = scenario
-    saved = _confirm(client, _url(course_id, video_id), {**_SCOPE, "services": ["asr"]})
+    saved = _confirm(client, _url(course_id, video_id), _ASR_SCOPE)
     authorization_id = UUID(saved["authorization_id"])
     llm = Mock()
-    authorization.require_provider_authorization(engine, video_id, authorization_id, "asr")
+    authorization.require_provider_authorization(engine, video_id, authorization_id, "asr", purpose=_SUBTITLE_PURPOSE)
     with pytest.raises(authorization.ProcessingAuthorizationError, match="AUTHORIZATION_SCOPE_INSUFFICIENT"):
-        authorization.require_provider_authorization(engine, video_id, authorization_id, "llm")
+        authorization.require_provider_authorization(engine, video_id, authorization_id, "llm", purpose=_SUBTITLE_PURPOSE)
         llm()
     llm.assert_not_called()
     other_video = add_video(engine, course_id, teacher.id)
     _confirm(client, _url(course_id, other_video))
     with pytest.raises(authorization.ProcessingAuthorizationError, match="AUTHORIZATION_MISSING"):
         authorization.require_provider_authorization(engine, other_video, authorization_id, "asr")
+
+
+@pytest.mark.parametrize("purpose", [_SUBTITLE_PURPOSE, _LEGACY_PURPOSE])
+@pytest.mark.parametrize("service", ["asr", "llm"])
+def test_outbound_checks_task_purpose_even_when_service_and_data_are_covered(engine, scenario, purpose, service):
+    client, _, course_id, video_id = scenario
+    saved = _confirm(client, _url(course_id, video_id), _SCOPE)
+    authorization_id = UUID(saved["authorization_id"])
+    with engine.begin() as connection:
+        connection.execute(_TABLE.update().values(purpose=purpose))
+    provider = Mock()
+    with pytest.raises(authorization.ProcessingAuthorizationError, match="AUTHORIZATION_SCOPE_INSUFFICIENT"):
+        authorization.require_provider_authorization(engine, video_id, authorization_id, service)
+        provider()
+    provider.assert_not_called()
+
+
+def test_subtitle_only_purpose_never_allows_llm_even_with_complete_scope(engine, scenario):
+    client, _, course_id, video_id = scenario
+    saved = _confirm(client, _url(course_id, video_id), {**_SCOPE, "purpose": _SUBTITLE_PURPOSE})
+    authorization_id = UUID(saved["authorization_id"])
+    authorization.require_provider_authorization(engine, video_id, authorization_id, "asr", purpose=_SUBTITLE_PURPOSE)
+    with pytest.raises(authorization.ProcessingAuthorizationError, match="AUTHORIZATION_SCOPE_INSUFFICIENT"):
+        authorization.require_provider_authorization(engine, video_id, authorization_id, "llm", purpose=_SUBTITLE_PURPOSE)
