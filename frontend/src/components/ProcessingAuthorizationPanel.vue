@@ -142,7 +142,7 @@ onBeforeUnmount(() => requests.abort())
         处理目的：{{ savedPurpose ?? authorization.purpose }}
       </p>
       <p v-if="authorization && !savedPurpose">旧授权用途需重新确认后才能用于外发。</p>
-      <p v-else>当前无有效授权。</p>
+      <p v-if="!authorization">当前无有效授权。</p>
       <form @submit.prevent="submit">
         <fieldset :disabled="busy">
           <legend>本次外发范围</legend>
