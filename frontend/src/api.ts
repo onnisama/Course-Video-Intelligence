@@ -43,18 +43,21 @@ export interface PublishedCourseVideo {
   durationSeconds: number | null
 }
 
+export type ProcessingPurpose = 'subtitle_generation' | 'subtitle_and_chapter_generation'
+
 export interface ProcessingAuthorizationInput {
   services: ('asr' | 'llm')[]
   data_categories: ('audio' | 'subtitle_text')[]
-  purpose: string
+  purpose: ProcessingPurpose
   valid_until: string | null
 }
 
-export interface ProcessingAuthorization extends ProcessingAuthorizationInput {
+export interface ProcessingAuthorization extends Omit<ProcessingAuthorizationInput, 'purpose'> {
   authorization_id: string
   confirmed_by: string
   confirmed_at: string
   revoked_at: null
+  purpose: string
 }
 
 export class ApiError extends Error {
