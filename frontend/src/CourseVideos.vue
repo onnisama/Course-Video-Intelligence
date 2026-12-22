@@ -5,6 +5,7 @@ import {
   ApiError, listUploadedVideos, uploadCourseVideo, type CourseVideo, type VideoStatus,
 } from './api'
 import { createVideoUploader } from './videoUpload'
+import ProcessingAuthorizationPanel from './components/ProcessingAuthorizationPanel.vue'
 
 const props = defineProps<{ userId: string; courseId: string; canUpload: boolean }>()
 const emit = defineEmits<{ sessionExpired: []; accessDenied: [] }>()
@@ -27,6 +28,12 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
 const uploadError = ref('')
 const uploadSuccess = ref('')
+const authorizationVideo = ref<CourseVideo | null>(null)
+
+function handleAccessDenied(): void {
+  authorizationVideo.value = null
+  emit('accessDenied')
+}
 
 async function refreshVideos(): Promise<void> {
   loading.value = true
@@ -42,7 +49,7 @@ async function refreshVideos(): Promise<void> {
       return
     }
     accessDenied.value = failure instanceof ApiError && failure.status === 403
-    if (accessDenied.value) emit('accessDenied')
+    if (accessDenied.value) handleAccessDenied()
     listError.value = accessDenied.value
       ? '当前账号没有查看本课视频的权限。'
       : '暂时无法加载视频列表，请重试。'
@@ -162,6 +169,7 @@ onBeforeUnmount(() => requests.abort())
               <th scope="col">原文件名</th>
               <th scope="col">上传时间</th>
               <th scope="col">状态</th>
+              <th v-if="canUpload" scope="col">外发授权</th>
             </tr>
           </thead>
           <tbody>
@@ -170,10 +178,18 @@ onBeforeUnmount(() => requests.abort())
               <td>{{ video.originalFilename }}</td>
               <td><time :datetime="video.uploadedAt">{{ uploadTime.format(new Date(video.uploadedAt)) }}</time></td>
               <td><span class="badge" :data-status="video.status">{{ STATUS_LABELS[video.status] }}</span></td>
+              <td v-if="canUpload">
+                <button class="link" type="button" :aria-label="`管理外发授权：${video.title}`"
+                        @click="authorizationVideo = video">管理授权</button>
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
+      <ProcessingAuthorizationPanel v-if="canUpload && authorizationVideo"
+                                    :key="authorizationVideo.id" :video="authorizationVideo"
+                                    @close="authorizationVideo = null" @session-expired="emit('sessionExpired')"
+                                    @access-denied="handleAccessDenied" />
     </section>
   </div>
 </template>

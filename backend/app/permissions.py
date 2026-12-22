@@ -22,6 +22,7 @@ class CourseAction(StrEnum):
     VIDEO_UPLOAD = "video:upload"
     VIDEO_VIEW_UPLOADED = "video:view_uploaded"
     VIDEO_PREVIEW = "video:preview"
+    VIDEO_PROCESS = "video:process"
     VIDEO_PLAY_PUBLISHED = "video:play_published"
 
 
@@ -32,6 +33,7 @@ ACTION_ROLES: dict[CourseAction, frozenset[CourseRole]] = {
     CourseAction.VIDEO_UPLOAD: frozenset({CourseRole.TEACHER}),
     CourseAction.VIDEO_VIEW_UPLOADED: frozenset({CourseRole.TEACHER, CourseRole.TA}),
     CourseAction.VIDEO_PREVIEW: frozenset({CourseRole.TEACHER, CourseRole.TA}),
+    CourseAction.VIDEO_PROCESS: frozenset({CourseRole.TEACHER}),
     CourseAction.VIDEO_PLAY_PUBLISHED: frozenset({CourseRole.STUDENT}),
 }
 

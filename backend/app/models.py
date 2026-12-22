@@ -4,6 +4,7 @@
 """
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 USERNAME_MAX_LENGTH = 128
 COURSE_TITLE_MAX_LENGTH = 200
@@ -95,4 +96,36 @@ videos = sa.Table(
     sa.UniqueConstraint("storage_key", name="uq_videos_storage_key"),
     sa.UniqueConstraint("course_id", "uploaded_by", "idempotency_key", name="uq_videos_upload_key"),
     sa.Index("ix_videos_course_uploaded_at", "course_id", "uploaded_at"),
+)
+
+external_processing_authorizations = sa.Table(
+    "external_processing_authorizations",
+    metadata,
+    sa.Column("authorization_id", sa.Uuid(), primary_key=True),
+    sa.Column("video_id", sa.Uuid(), sa.ForeignKey("videos.video_id"), nullable=False),
+    sa.Column("confirmed_by", sa.Uuid(), sa.ForeignKey("users.id"), nullable=False),
+    sa.Column("confirmed_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("services", postgresql.ARRAY(sa.Text()).with_variant(sa.JSON(), "sqlite"), nullable=False),
+    sa.Column("data_categories", postgresql.ARRAY(sa.Text()).with_variant(sa.JSON(), "sqlite"), nullable=False),
+    sa.Column("purpose", sa.Text(), nullable=False),
+    sa.Column("valid_until", sa.DateTime(timezone=True)),
+    sa.Column("revoked_at", sa.DateTime(timezone=True)),
+    sa.Column("revoked_by", sa.Uuid(), sa.ForeignKey("users.id")),
+    sa.CheckConstraint("(revoked_at IS NULL) = (revoked_by IS NULL)", name="ck_external_auth_revocation"),
+    sa.CheckConstraint("length(trim(purpose)) BETWEEN 1 AND 200", name="ck_external_auth_purpose"),
+    sa.CheckConstraint("valid_until IS NULL OR valid_until > confirmed_at", name="ck_external_auth_valid_until"),
+    sa.CheckConstraint(
+        "services IN (ARRAY['asr'], ARRAY['asr', 'llm'])", name="ck_external_auth_services",
+    ).ddl_if(dialect="postgresql"),
+    sa.CheckConstraint(
+        "data_categories IN (ARRAY['audio'], ARRAY['subtitle_text'], "
+        "ARRAY['audio', 'subtitle_text'], ARRAY['subtitle_text', 'audio'])",
+        name="ck_external_auth_categories",
+    ).ddl_if(dialect="postgresql"),
+    sa.UniqueConstraint("authorization_id", "video_id", name="uq_external_auth_id_video"),
+    sa.Index(
+        "uq_external_auth_unrevoked_video", "video_id", unique=True,
+        postgresql_where=sa.text("revoked_at IS NULL"),
+        sqlite_where=sa.text("revoked_at IS NULL"),
+    ),
 )
