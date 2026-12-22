@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import auth_routes, permissions, video_playback, video_upload, videos
+from app import auth_routes, permissions, processing_authorization, video_playback, video_upload, videos
 from app.courses import PermissionDenied
 
 _UPLOAD_BODY = {
@@ -65,6 +65,30 @@ _RANGE_OPENAPI = {
     "parameters": [
         {"name": "Range", "in": "header", "required": False, "schema": {"type": "string"}},
     ],
+}
+_ORIGIN_OPENAPI = {
+    "parameters": [{"name": "Origin", "in": "header", "required": True, "schema": {"type": "string"}}],
+}
+_AUTHORIZATION_ERRORS = {
+    **_VIDEO_READ_ERRORS,
+    404: {
+        "model": auth_routes.ErrorResponse,
+        "description": "视频不存在或不属于目标课程",
+        "headers": _NO_STORE_OPENAPI,
+    },
+}
+_AUTHORIZATION_WRITE_ERRORS = {
+    **_AUTHORIZATION_ERRORS,
+    403: {
+        "model": auth_routes.ErrorResponse,
+        "description": "缺少视频处理权限或写请求来源校验失败",
+        "headers": _NO_STORE_OPENAPI,
+    },
+    422: {
+        "model": auth_routes.ErrorResponse,
+        "description": "路径或授权参数不合法",
+        "headers": _NO_STORE_OPENAPI,
+    },
 }
 _MEDIA_RESPONSES = {
     200: {
@@ -173,6 +197,8 @@ class CourseVideoRoute(APIRoute):
                 raise _video_error(422, "INVALID_REQUEST") from None
             except PermissionDenied:
                 raise _video_error(403, "FORBIDDEN") from None
+            except processing_authorization.ProcessingAuthorizationError as exc:
+                raise _video_error(exc.status_code, exc.code) from None
             except video_upload.VideoUploadError as exc:
                 raise HTTPException(exc.status_code, detail=exc.detail, headers=auth_routes.NO_STORE) from exc
             except (auth_routes.AuthUnavailable, SQLAlchemyError):
@@ -189,6 +215,14 @@ def create_video_router(cookie_name: str) -> APIRouter:
         return auth_routes.require_authenticated_session(token)
 
     Session = Annotated[auth_routes.AuthenticatedSession, Depends(require_session)]
+
+    def require_processing_permission(course_id: UUID, session: Session) -> auth_routes.AuthenticatedSession:
+        permissions.require_course_permission(
+            session.engine, session.identity, course_id, permissions.CourseAction.VIDEO_PROCESS,
+        )
+        return session
+
+    ProcessingSession = Annotated[auth_routes.AuthenticatedSession, Depends(require_processing_permission)]
 
     def require_upload_permission(course_id: UUID, session: Session) -> auth_routes.AuthenticatedSession:
         permissions.require_course_permission(
@@ -229,7 +263,7 @@ def create_video_router(cookie_name: str) -> APIRouter:
         status_code=201,
         dependencies=[Depends(auth_routes.require_same_origin)],
         openapi_extra={
-            "parameters": [{"name": "Origin", "in": "header", "required": True, "schema": {"type": "string"}}],
+            **_ORIGIN_OPENAPI,
             "requestBody": _UPLOAD_BODY,
         },
         responses={
@@ -334,5 +368,51 @@ def create_video_router(cookie_name: str) -> APIRouter:
     )
     def preview(request: Request, media: PreviewMedia) -> StreamingResponse:
         return _stream_video(request, media)
+
+    @router.get(
+        "/{course_id}/videos/{video_id}/processing-authorization",
+        operation_id="getProcessingAuthorization",
+        summary="查询本课视频的有效外发授权",
+        responses={200: {"headers": _NO_STORE_OPENAPI}, **_AUTHORIZATION_ERRORS},
+    )
+    def get_authorization(
+        course_id: UUID, video_id: UUID, response: Response, session: ProcessingSession,
+    ) -> processing_authorization.AuthorizationRecord | processing_authorization.NoAuthorization:
+        response.headers.update(auth_routes.NO_STORE)
+        return processing_authorization.get_authorization(session.engine, course_id, video_id)
+
+    @router.post(
+        "/{course_id}/videos/{video_id}/processing-authorization",
+        operation_id="confirmProcessingAuthorization",
+        summary="为本课视频确认或续签外发授权",
+        status_code=201,
+        dependencies=[Depends(auth_routes.require_same_origin)],
+        openapi_extra=_ORIGIN_OPENAPI,
+        responses={201: {"headers": _NO_STORE_OPENAPI}, **_AUTHORIZATION_WRITE_ERRORS},
+    )
+    def confirm_authorization(
+        course_id: UUID, video_id: UUID, scope: processing_authorization.AuthorizationInput,
+        response: Response, session: ProcessingSession,
+    ) -> processing_authorization.AuthorizationRecord:
+        response.headers.update(auth_routes.NO_STORE)
+        return processing_authorization.confirm_authorization(
+            session.engine, course_id, video_id, session.identity.id, scope,
+        )
+
+    @router.delete(
+        "/{course_id}/videos/{video_id}/processing-authorization",
+        operation_id="revokeProcessingAuthorization",
+        summary="撤销本课视频的外发授权",
+        status_code=204,
+        response_class=Response,
+        dependencies=[Depends(auth_routes.require_same_origin)],
+        openapi_extra=_ORIGIN_OPENAPI,
+        responses={204: {"headers": _NO_STORE_OPENAPI}, **_AUTHORIZATION_WRITE_ERRORS},
+    )
+    def revoke_authorization(
+        course_id: UUID, video_id: UUID, session: ProcessingSession,
+    ) -> Response:
+        processing_authorization.revoke_authorization(session.engine, course_id, video_id, session.identity.id)
+        return Response(status_code=204, headers=auth_routes.NO_STORE)
 
     return router
