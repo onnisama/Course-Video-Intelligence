@@ -255,6 +255,8 @@ def save_course_video(
     idempotency_key: str | None = None,
 ) -> dict[str, str | UUID | datetime]:
     """保存已授权的课程视频，或返回同一次上传的已有回执。"""
+    if "\x00" in title or (idempotency_key is not None and "\x00" in idempotency_key):
+        raise VideoUploadError(422, "INVALID_REQUEST")
     existing = videos.find_upload_receipt(engine, course_id, uploaded_by, idempotency_key)
     if existing is not None:
         return existing

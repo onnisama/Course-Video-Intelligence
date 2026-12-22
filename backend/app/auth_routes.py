@@ -11,7 +11,7 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, Field, SecretStr, StringConstraints
+from pydantic import AfterValidator, BaseModel, Field, SecretStr, StringConstraints
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -76,10 +76,15 @@ class ErrorResponse(BaseModel):
     detail: ErrorDetail
 
 
+LoginUsername = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=auth.USERNAME_MAX_LENGTH),
+    AfterValidator(auth.normalize_username),
+]
+
+
 class LoginRequest(BaseModel):
-    username: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=auth.USERNAME_MAX_LENGTH),
-    ]
+    username: LoginUsername
     password: Annotated[SecretStr, Field(min_length=1, max_length=auth.PASSWORD_MAX_LENGTH)]
 
 

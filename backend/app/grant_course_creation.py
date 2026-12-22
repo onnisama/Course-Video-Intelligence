@@ -20,6 +20,8 @@ from app.database import create_database_engine
 
 
 def find_account(engine: Engine, username: str) -> sa.Row | None:
+    if "\x00" in username:
+        return None
     with engine.connect() as connection:
         return connection.execute(
             sa.select(models.users.c.id, models.users.c.is_active).where(models.users.c.username == username)
