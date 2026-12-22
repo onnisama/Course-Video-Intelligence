@@ -1265,6 +1265,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 撤销原草稿自行拆出的 `authorization_scopes` 子表，全面向 A 的外发授权单表与 `generation_task_id` 批次关联方案对齐并补 `(generation_task_id, video_id)` 复合外键；B 确认后清除全部待确认项并补 `(video_id, start_seconds, sequence_no)` 排序索引与 AI 推导口径；按 C 互查意见扩展 `revision_logs` 增加 `action` 与三选一互斥的 `video_id` 以覆盖确认与发布留痕，同步 A 的同事务授权续签口径及第二轮敲定的 `generation_tasks.authorization_id` 非空同视频复合外键约束；编号由 `AI-D-010` 调整为 `AI-D-011` 避免与 `dev` 的 v0.1 验收记录重号。针对 C 反馈 Mermaid 渲染连线密集与后续反馈的顶部穿线/左侧间距问题，曾试画 PlantUML 自动布线版（保留在个人草稿区备选）与带 `v0.*`/中文注释及小字号初版，按成员 D 审核意见拒绝后改用可入库维护的原生 SVG 源文件（蓝色实线/绿色虚线区分已实现与规划、浅灰 `NULL` 标识、去掉表名后缀与图内中文注释、独立左走廊轨道、补充互斥约束图例并全图字号调大 `2px`）并导出高清 PNG 链接至 `§2`。
 
+##### AI-D-014｜学生播放页布局重构、动态快进与隔离 Chromium 走查（#76）
+
+- **日期：** 2026-12-22
+- **项目阶段：** 编码实现与前端验收测试
+- **AI 工具及模型：** Antigravity（Gemini Neon）、DeepSeek-V4.1-flash（独立只读代码审阅）
+- **使用目的：** 实现 Issue `#76`（对齐 `#73`、`#74` 的 Design Tokens 与顶栏复用规范），将学生播放页重构为视频主画面与可扩展右侧课程合集容器，补充前端单元测试与隔离环境 Chromium 多视口自动化走查，并根据人工验收与独立审阅意见完成修订与 PR 提交。
+- **输入内容摘要：** Issue `#76` / `#73` / `#74` 规格与 PR `#82` / `#90` 风格参考、`origin/dev@450288f` 前端源码（`App.vue`、`AppHeader.vue`、`StudentCourses.vue`、`theme.css`、`api.ts`、`courseList.ts`）、`backend/app/video_routes.py` 及 `docs/engineering-guidelines.md`（不含密钥、真实用户数据或未授权课程媒体）。
+- **AI 产出：** 新增 `frontend/src/studentPlayer.ts`（时长格式化、1% 钳制 `[1s, 5s]` 动态快进/快退计算、键盘导航与防竞态状态机）、`frontend/src/components/PlayerSidePanel.vue`（预留 `header-extra`/`toolbar`/主体插槽的可扩展侧栏）、`frontend/src/components/VideoPlaylist.vue`（独立滚动课程合集与失败态同步）及 `frontend/test/studentPlayer.test.mjs`（12 项单元测试）；重构 `StudentCourses.vue` 并调整 `App.vue` 会话检查态与 `AppHeader.vue` 全宽及窄屏单行布局；在本地临时 scratch 目录编写合成 H.264/AAC MP4 模拟服务与 Playwright 走查脚本，产出 `docs/testing/issue-76/` 下 8 张前后对照与关键状态截图，起草 PR `#92` 正文。
+- **AI 参与比例估计：** 80%
+- **人工审核：** 成员 D 亲自在本地浏览器完成多轮手工验收与交互核对（提出宽屏满屏铺开、文案改「课程合集」、动态快进步长、消除切页波浪图闪现与窄屏视频满宽置顶等修改要求），并引入独立只读审阅复核代码与证据，逐项确认取舍与回归结果后授权提交与入库。编号顺延至 `AI-D-014`，避免与 `docs/detailed-design` 的 `AI-D-012` 及 PR `#91` 的 `AI-D-013` 冲突。
+- **验证方式与结果：** 运行 `pnpm --dir frontend test` 通过（`96/96`）、`pnpm --dir frontend typecheck` 通过、`pnpm --dir frontend build` 通过、`git diff --check origin/dev...HEAD` 通过；在本地隔离模拟服务 + `ffmpeg` 合成 H.264/AAC MP4（Range 206 流）环境下通过 Playwright Chromium 走查全部场景，覆盖 `1366×768`、`1920×1080`、`2560×1440`、`390×844` 视口无横向溢出、会话检查无波浪图闪现、8 条与 30 条视频首/中/末项切换零整页跳动、合集自动滚入与键盘焦点框、动态快进/快退与顶栏不误拦截、切视频卸载止音、0 视频空状态、片单加载失败重试及 403/播放途中权限撤销恢复。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** ① 初版沿用 `1120px` 居中宽度且仅按宽度推算 `16:9` 高度，导致宽屏大片留白，按成员 D 验收意见改为桌面端全视口满高舞台 + `object-fit: contain`、并将侧栏「课程片单」改为「课程合集」、修复 `App.vue` 会话检查期闪现登录页波浪图、压缩窄屏顶栏为单行 `49px` 并将视频 100% 满宽置顶；② 初版未接管左右键导致 12s 样片按原生微步进，按成员 D 要求改为按总时长 1% 动态计算并钳制 `[1s, 5s]`；③ 针对独立审阅指出的缺陷，修复播放失败时合集徽标仍显示「播放中」的不一致、收窄左右键快进监听作用域避免误伤顶栏退出按钮、补充教师/助教非学生角色单元测试及 30 条末项/播放失败联动截图；对审阅提醒的全站顶栏全宽对齐与满高舞台黑边两项设计取舍，经成员 D 确认保留并在 PR `#92` 正文中显式说明。
+
 
 ## 7. 迭代检查与违规处理
 
