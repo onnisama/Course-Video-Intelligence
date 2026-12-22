@@ -117,3 +117,27 @@ export async function recoverCourseAccess({
   await refreshRole(courseId)
   return 'same-user'
 }
+
+// Preserve server order except for the course just created in this session.
+export function newestFirst(items: CourseListItem[], createdId: string | null): CourseListItem[] {
+  const index = items.findIndex(item => item.id === createdId)
+  if (index <= 0) return items
+  return [items[index], ...items.slice(0, index), ...items.slice(index + 1)]
+}
+
+export function courseDate(value: string): string {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('zh-CN', {
+    year: 'numeric', month: 'long', day: 'numeric',
+  })
+}
+
+// Local Pexels photos, see assets/courses/README.md. Roles do not determine the course subject.
+export function coursePhoto(title: string): number {
+  if (/硬件|体系结构|智能计算|计算机组成|嵌入式|电路|微机/.test(title)) return 2582937
+  if (/操作系统|计算机网络|数据库|系统管理/.test(title)) return 1181675
+  if (/软件|编程|程序设计|算法|数据结构|python|java|c\+\+/i.test(title)) return 546819
+  const studyPhotos = [4145190, 256541, 207662]
+  const index = Array.from(title).reduce((sum, char) => sum + char.charCodeAt(0), 0)
+  return studyPhotos[index % studyPhotos.length]
+}

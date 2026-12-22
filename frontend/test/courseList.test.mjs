@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { recoverCourseAccess, useCourseList, useSelectedCourse } from '../src/courseList.ts'
+import { courseDate, coursePhoto, newestFirst, recoverCourseAccess, useCourseList, useSelectedCourse } from '../src/courseList.ts'
 import { useSessionRecovery } from '../src/sessionRecovery.ts'
 
 const teacherCourses = [{ id: 'teacher-course', title: '教师课程', role: 'teacher' }]
@@ -363,4 +363,25 @@ test('收到另一标签页的变更事件之前，拒绝已经返回的旧身�
   assert.deepEqual(courseList.courses.value, [])
   assert.equal(await courseList.loadCourses(), false)
   assert.equal(requests, 1)
+})
+
+test('新建课程排到首位且不改动原列表，缺失时不补造课程', () => {
+  const items = [...studentCourses, ...teacherCourses]
+  assert.deepEqual(newestFirst(items, 'teacher-course'), [...teacherCourses, ...studentCourses])
+  assert.equal(items[0].role, 'student')
+  assert.equal(newestFirst(items, 'unknown'), items)
+  assert.equal(newestFirst(items, null), items)
+})
+
+test('课程日期仅显示有效元数据', () => {
+  assert.equal(courseDate(''), '')
+  assert.equal(courseDate('invalid'), '')
+  assert.match(courseDate('2026-09-03T12:00:00'), /2026.*9.*3/)
+})
+
+test('课程封面按课程主题选择，陌生课名稳定使用通用学习场景', () => {
+  const photos = ['软件工程', '操作系统', '智能计算系统'].map(coursePhoto)
+  assert.equal(new Set(photos).size, 3)
+  assert.equal(coursePhoto('软件工程'), coursePhoto('程序设计'))
+  assert.ok([4145190, 256541, 207662].includes(coursePhoto('古典文学')))
 })
