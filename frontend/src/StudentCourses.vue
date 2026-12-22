@@ -1,130 +1,555 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import {
-  ApiError,
   getCourseDetail,
   listPublishedVideos,
   publishedVideoPlaybackUrl,
-  type CourseListItem,
   type PublishedCourseVideo,
 } from './api'
+import PlayerSidePanel from './components/PlayerSidePanel.vue'
+import VideoPlaylist from './components/VideoPlaylist.vue'
+import { computeSeekTarget, formatVideoDuration, useStudentCoursePlayer } from './studentPlayer'
 
 const props = defineProps<{ courseId: string }>()
 const emit = defineEmits<{ 'session-expired': []; verified: [value: boolean] }>()
 
-type CourseView =
-  | { kind: 'loading' | 'unavailable' | 'error' }
-  | { kind: 'course'; course: CourseListItem; videos: PublishedCourseVideo[] | null; videoError?: boolean }
-
-const view = ref<CourseView>({ kind: 'loading' })
-const selectedVideo = ref<PublishedCourseVideo | null>(null)
-const playbackFailed = ref(false)
 const player = ref<HTMLVideoElement | null>(null)
-const requests = new AbortController()
+const stageColumn = ref<HTMLElement | null>(null)
+const sideColumn = ref<HTMLElement | null>(null)
 
-const playbackUrl = computed(() => view.value.kind === 'course' && selectedVideo.value
-  ? publishedVideoPlaybackUrl(view.value.course.id, selectedVideo.value.id)
-  : null)
+const {
+  view,
+  videos,
+  selectedVideoId,
+  selectedVideo,
+  selectedIndex,
+  playbackFailed,
+  playbackAttempt,
+  loadCourse,
+  selectVideo,
+  markPlaybackFailed,
+  dispose,
+} = useStudentCoursePlayer({
+  getCourseDetail,
+  listPublishedVideos,
+  onSessionExpired: () => emit('session-expired'),
+  onVerified: value => emit('verified', value),
+})
 
-async function loadCourse(): Promise<void> {
-  emit('verified', false)
-  view.value = { kind: 'loading' }
-  selectedVideo.value = null
-  playbackFailed.value = false
-  let course: CourseListItem | undefined
+const playbackUrl = computed(() =>
+  view.value.kind === 'course' && selectedVideo.value
+    ? publishedVideoPlaybackUrl(view.value.course.id, selectedVideo.value.id)
+    : null,
+)
 
-  try {
-    const detail = await getCourseDetail(props.courseId, requests.signal)
-    if (detail.role !== 'student') {
-      view.value = { kind: 'unavailable' }
-      return
-    }
+const playbackKey = computed(() =>
+  playbackUrl.value ? `${playbackUrl.value}#${playbackAttempt.value}` : '',
+)
 
-    emit('verified', true)
-    course = detail
-    view.value = { kind: 'course', course, videos: null }
-    const videos = await listPublishedVideos(course.id, requests.signal)
-    view.value = { kind: 'course', course, videos }
-  } catch (error) {
-    if (requests.signal.aborted) return
-    if (error instanceof ApiError && error.status === 401) {
-      emit('session-expired')
-    } else if (error instanceof ApiError && (error.status === 403 || (!course && error.status === 422))) {
-      emit('verified', false)
-      view.value = { kind: 'unavailable' }
-    } else if (course) {
-      view.value = { kind: 'course', course, videos: null, videoError: true }
-    } else {
-      view.value = { kind: 'error' }
-    }
+const selectedDuration = computed(() =>
+  selectedVideo.value ? formatVideoDuration(selectedVideo.value.durationSeconds) : null,
+)
+
+const playlistMeta = computed(() => {
+  if (!videos.value.length) return ''
+  return selectedIndex.value >= 0
+    ? `${selectedIndex.value + 1} / ${videos.value.length}`
+    : `共 ${videos.value.length} 条`
+})
+
+function stopCurrentPlayback(): void {
+  const videoEl = player.value
+  if (!videoEl) return
+  videoEl.pause()
+  videoEl.removeAttribute('src')
+  videoEl.load()
+}
+
+function reloadCourse(): void {
+  stopCurrentPlayback()
+  void loadCourse(props.courseId)
+}
+
+function handleSelectVideo(video: PublishedCourseVideo): void {
+  if (selectedVideoId.value === video.id && !playbackFailed.value) return
+  stopCurrentPlayback()
+  selectVideo(video.id)
+}
+
+function retrySelectedVideo(): void {
+  if (!selectedVideo.value) return
+  stopCurrentPlayback()
+  selectVideo(selectedVideo.value.id)
+}
+
+function handlePlaybackError(): void {
+  stopCurrentPlayback()
+  markPlaybackFailed()
+}
+
+function seekByDirection(direction: -1 | 1): boolean {
+  const videoEl = player.value
+  if (!videoEl || playbackFailed.value) return false
+  const target = computeSeekTarget(videoEl.currentTime, videoEl.duration, direction)
+  if (target === null) return false
+  videoEl.currentTime = target
+  return true
+}
+
+function isSeekShortcutTarget(target: EventTarget | null): boolean {
+  if (target === null || target === window || target === document || target === document.body || target === document.documentElement) {
+    return true
+  }
+  if (!(target instanceof HTMLElement)) return false
+  if (target === player.value) return true
+  const tag = target.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'A' || target.isContentEditable) {
+    return false
+  }
+  if (stageColumn.value?.contains(target)) return tag !== 'BUTTON'
+  if (sideColumn.value?.contains(target)) return target.classList.contains('playlist-item')
+  return false
+}
+
+function handleSeekKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  if (!isSeekShortcutTarget(event.target)) return
+  const direction = event.key === 'ArrowRight' ? 1 : -1
+  if (seekByDirection(direction)) {
+    event.preventDefault()
   }
 }
 
-async function selectVideo(video: PublishedCourseVideo): Promise<void> {
-  selectedVideo.value = video
-  playbackFailed.value = false
-  await nextTick()
-  player.value?.focus()
-}
-
-function formatDuration(seconds: number): string {
-  const wholeSeconds = Math.floor(seconds)
-  return `${Math.floor(wholeSeconds / 60)}:${String(wholeSeconds % 60).padStart(2, '0')}`
-}
-
-onMounted(loadCourse)
-onBeforeUnmount(() => requests.abort())
+onMounted(() => {
+  reloadCourse()
+  window.addEventListener('keydown', handleSeekKeydown)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleSeekKeydown)
+  stopCurrentPlayback()
+  dispose()
+})
 </script>
 
 <template>
-  <section class="courses" aria-labelledby="student-course-title">
-    <a class="link back" href="./">返回我的课程</a>
-    <h1 id="student-course-title">{{ view.kind === 'course' ? view.course.title : '课程视频' }}</h1>
-
-    <p v-if="view.kind === 'loading'" role="status">正在加载课程…</p>
-    <p v-else-if="view.kind === 'unavailable'" role="alert">此课程当前不可访问。</p>
-    <div v-else-if="view.kind === 'error'">
-      <p role="alert">暂时无法加载课程。</p>
-      <button class="secondary compact" type="button" @click="loadCourse">重试</button>
-    </div>
-    <template v-else-if="view.kind === 'course'">
-      <h3>已发布视频</h3>
-      <div v-if="view.videoError">
-        <p role="alert">课程视频暂不可用。</p>
-        <button class="secondary compact" type="button" @click="loadCourse">重试</button>
+  <section class="student-page" aria-labelledby="student-course-title" :aria-busy="view.kind === 'loading'">
+    <header v-if="!(view.kind === 'course' && view.videos && view.videos.length > 0)" class="course-head standalone-head">
+      <div class="course-heading">
+        <h1 id="student-course-title">{{ view.kind === 'course' ? view.course.title : '课程视频' }}</h1>
+        <a class="link back" href="./">
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M12.5 4.5 7 10l5.5 5.5" />
+          </svg>
+          返回我的课程
+        </a>
       </div>
-      <p v-else-if="view.videos === null" role="status">正在加载已发布视频…</p>
-      <p v-else-if="view.videos.length === 0">这门课程还没有已发布的视频。</p>
-      <ul v-else class="course-list">
-        <li v-for="video in view.videos" :key="video.id" class="course-item">
-          <span class="course-title">{{ video.title }}</span>
-          <span v-if="video.durationSeconds !== null" class="duration">{{ formatDuration(video.durationSeconds) }}</span>
-          <button class="link" type="button" :aria-label="`播放 ${video.title}`"
-                  :disabled="selectedVideo?.id === video.id" @click="selectVideo(video)">
-            播放
-          </button>
-        </li>
-      </ul>
+    </header>
 
-      <section v-if="selectedVideo && playbackUrl" class="player" aria-labelledby="student-video-title">
-        <h3 id="student-video-title">{{ selectedVideo.title }}</h3>
-        <video :key="playbackUrl" ref="player" :src="playbackUrl" controls autoplay playsinline preload="metadata"
-               aria-labelledby="student-video-title" @error="playbackFailed = true" />
-        <div v-if="playbackFailed">
-          <p role="alert">这段视频暂时无法播放。</p>
-          <button class="secondary compact" type="button" @click="loadCourse">重新检查课程视频</button>
+    <div v-if="view.kind === 'loading'" class="state-card" role="status">
+      <p class="state">正在加载课程…</p>
+    </div>
+
+    <div v-else-if="view.kind === 'unavailable'" class="state-card" role="alert">
+      <h2>此课程当前不可访问</h2>
+      <p class="hint">你可能没有该课程的学生访问权限，或权限已被调整。</p>
+      <a class="secondary action-link" href="./">返回我的课程</a>
+    </div>
+
+    <div v-else-if="view.kind === 'error'" class="error retry-box" role="alert">
+      <span>暂时无法加载课程，请稍后重试。</span>
+      <button class="secondary" type="button" @click="reloadCourse">重试</button>
+    </div>
+
+    <template v-else-if="view.kind === 'course'">
+      <div v-if="view.videoError" class="error retry-box" role="alert">
+        <span>课程视频暂不可用，请重试。</span>
+        <button class="secondary" type="button" @click="reloadCourse">重试</button>
+      </div>
+
+      <div v-else-if="view.videos === null" class="state-card" role="status">
+        <p class="state">正在加载已发布视频…</p>
+      </div>
+
+      <div v-else-if="view.videos.length === 0" class="blank" role="status">
+        <svg viewBox="0 0 144 96" width="144" fill="var(--paper)" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <ellipse cx="72" cy="82" rx="65" ry="8" fill="var(--surface)" stroke="none" />
+          <rect x="28" y="18" width="88" height="54" rx="10" fill="var(--accent-soft)" />
+          <path d="M64 36l20 11-20 11z" fill="currentColor" />
+        </svg>
+        <h2>暂无已发布视频</h2>
+        <p class="hint">这门课程还没有已发布的视频。教师发布后，你将在这里看到课程合集并在线观看。</p>
+        <a class="secondary action-link" href="./">返回我的课程</a>
+      </div>
+
+      <div v-else class="player-layout">
+        <header class="course-head layout-head">
+          <div class="course-heading">
+            <h1 id="student-course-title">{{ view.course.title }}</h1>
+            <a class="link back" href="./">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M12.5 4.5 7 10l5.5 5.5" />
+              </svg>
+              返回我的课程
+            </a>
+          </div>
+        </header>
+
+        <section ref="stageColumn" class="stage-column" :aria-labelledby="selectedVideo ? 'student-video-title' : 'stage-empty-title'">
+          <div class="stage-frame">
+            <template v-if="selectedVideo && playbackUrl">
+              <video
+                v-if="!playbackFailed"
+                :key="playbackKey"
+                ref="player"
+                class="video-player"
+                :src="playbackUrl"
+                controls
+                autoplay
+                playsinline
+                preload="metadata"
+                aria-labelledby="student-video-title"
+                @keydown="handleSeekKeydown"
+                @error="handlePlaybackError"
+              />
+              <div v-else class="stage-placeholder stage-error" role="alert">
+                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 8v5m0 3.2h.01" />
+                </svg>
+                <h3>这段视频暂时无法播放</h3>
+                <p>视频可能已调整访问权限或暂时不可用。</p>
+                <div class="stage-actions">
+                  <button class="primary" type="button" @click="reloadCourse">重新检查课程视频</button>
+                  <button class="secondary" type="button" @click="retrySelectedVideo">重试播放</button>
+                </div>
+              </div>
+            </template>
+
+            <div v-else class="stage-placeholder" role="status">
+              <span class="stage-badge" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M8 5.5v13l11-6.5-11-6.5z" />
+                </svg>
+              </span>
+              <h2 id="stage-empty-title">请从课程合集选择视频</h2>
+              <p>本课共有 {{ view.videos.length }} 条已发布视频，点击或使用方向键与回车即可开始播放。</p>
+            </div>
+          </div>
+
+          <footer class="stage-bar">
+            <template v-if="selectedVideo">
+              <div class="now-playing">
+                <span class="badge" :data-status="playbackFailed ? 'failed' : 'processing'">
+                  {{ playbackFailed ? '播放失败' : '正在播放' }}
+                </span>
+                <h2 id="student-video-title" class="video-title">{{ selectedVideo.title }}</h2>
+              </div>
+              <span v-if="selectedDuration !== null" class="video-duration">{{ selectedDuration }}</span>
+            </template>
+            <p v-else class="hint">尚未选择视频，请从课程合集中选择任意一条开始观看。</p>
+          </footer>
+        </section>
+
+        <div ref="sideColumn" class="side-column">
+          <PlayerSidePanel title="课程合集" heading-id="playlist-heading" :meta="playlistMeta">
+            <VideoPlaylist
+              :videos="view.videos"
+              :selected-video-id="selectedVideoId"
+              :playback-failed="playbackFailed"
+              @select="handleSelectVideo"
+            />
+          </PlayerSidePanel>
         </div>
-      </section>
+      </div>
     </template>
   </section>
 </template>
 
 <style scoped>
-.back { display: inline-block; margin-bottom: 1rem; }
-h1 { margin: 0 0 1.25rem; overflow-wrap: anywhere; }
-h3 { margin: .8rem 0; }
-.duration { color: var(--muted); font-variant-numeric: tabular-nums; }
-.player { margin-top: 1.5rem; }
-video { display: block; width: 100%; max-width: 56rem; background: var(--ink); border-radius: var(--radius); }
+.student-page {
+  min-width: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.course-head {
+  margin-bottom: var(--s4);
+}
+.layout-head {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+.course-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+}
+.course-heading h1 {
+  flex: 1 1 18rem;
+  font-size: var(--text-xl);
+  letter-spacing: -.02em;
+  overflow-wrap: anywhere;
+}
+.back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  white-space: nowrap;
+}
+.state-card,
+.blank {
+  max-width: 760px;
+  width: 100%;
+  margin: var(--s6) auto 0;
+  background: var(--paper);
+  border: var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  text-align: center;
+  padding: clamp(var(--s8), 8vh, 80px) var(--s6);
+}
+.state-card h2,
+.blank h2 {
+  margin-bottom: var(--s2);
+}
+.blank svg {
+  color: var(--accent);
+  margin-bottom: var(--s4);
+}
+.action-link {
+  margin-top: var(--s5);
+  text-decoration: none;
+}
+.retry-box {
+  max-width: 760px;
+  width: 100%;
+  margin: var(--s6) auto 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.player-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 22vw, 440px);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--s3) var(--s5);
+  align-items: stretch;
+  min-width: 0;
+}
+.stage-column {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border: var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.stage-frame {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 320px;
+  width: 100%;
+  background: var(--ink);
+  overflow: hidden;
+}
+.video-player {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--ink);
+}
+.stage-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: var(--s3);
+  padding: var(--s6);
+  background: linear-gradient(155deg, var(--canvas), var(--accent-soft));
+  color: var(--ink);
+}
+.stage-placeholder h2,
+.stage-placeholder h3 {
+  font-size: var(--text-lg);
+}
+.stage-placeholder p {
+  max-width: 44ch;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.stage-badge {
+  width: 60px;
+  height: 60px;
+  border-radius: var(--pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--paper);
+  color: var(--accent);
+  border: var(--border);
+  box-shadow: var(--shadow);
+}
+.stage-error {
+  background: var(--error-soft);
+  color: var(--error);
+}
+.stage-error p {
+  color: var(--ink);
+}
+.stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s3);
+  margin-top: var(--s2);
+}
+.stage-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding: var(--s4) var(--s5);
+  border-top: var(--border);
+  min-height: 60px;
+}
+.now-playing {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+}
+.video-title {
+  font-size: var(--text-base);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.video-duration {
+  flex: none;
+  color: var(--muted);
+  font: var(--text-sm)/1.5 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.side-column {
+  position: relative;
+  min-width: 0;
+}
+.side-column > :deep(.side-panel) {
+  position: absolute;
+  inset: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .blank,
+  .state-card {
+    animation: fade-in .2s ease-out;
+  }
+  @keyframes fade-in {
+    from { opacity: 0; transform: translateY(var(--s2)); }
+  }
+}
+@media (max-width: 960px) {
+  .player-layout {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    gap: var(--s4);
+  }
+  .layout-head {
+    grid-column: auto;
+  }
+  .stage-frame {
+    flex: none;
+    min-height: 0;
+    aspect-ratio: 16 / 9;
+  }
+  .side-column {
+    position: static;
+  }
+  .side-column > :deep(.side-panel) {
+    position: static;
+    max-height: min(55svh, 460px);
+  }
+}
+@media (max-width: 700px) {
+  .standalone-head {
+    padding: var(--s4) var(--s3) 0;
+    margin-bottom: var(--s3);
+  }
+  .standalone-head .back {
+    display: none;
+  }
+  .state-card,
+  .blank,
+  .retry-box {
+    width: auto;
+    margin: var(--s4) var(--s3) 0;
+  }
+  .player-layout {
+    gap: var(--s3);
+  }
+  .stage-column {
+    order: -1;
+    border-radius: 0;
+    border-inline: 0;
+    border-top: 0;
+    box-shadow: none;
+  }
+  .layout-head {
+    padding-inline: var(--s3);
+  }
+  .layout-head .back {
+    display: none;
+  }
+  .course-heading h1 {
+    font-size: var(--text-base);
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .standalone-head h1 {
+    font-size: var(--text-lg);
+    color: var(--ink);
+    font-weight: 700;
+  }
+  .side-column {
+    padding-inline: var(--s3);
+  }
+  .stage-bar {
+    padding: var(--s3);
+    flex-direction: column;
+    gap: var(--s1);
+    min-height: 0;
+  }
+  .stage-placeholder {
+    padding: var(--s4);
+    gap: var(--s2);
+  }
+  .stage-frame:has(.stage-error) {
+    aspect-ratio: auto;
+    min-height: 220px;
+  }
+  .stage-error svg {
+    display: none;
+  }
+  .stage-badge {
+    width: 44px;
+    height: 44px;
+  }
+}
 </style>

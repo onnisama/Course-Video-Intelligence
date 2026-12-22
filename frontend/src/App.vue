@@ -260,7 +260,11 @@ onBeforeUnmount(() => {
              :student-page="studentCourseId !== null"
              :saving="!!savingId" :logging-out="loggingOut" @back="closeCourse" @logout="submitLogout" />
 
-  <main v-if="!user" class="login">
+  <main v-if="!user && sessionLoading" class="session-check" aria-busy="true">
+    <p role="status" class="state">正在检查登录状态…</p>
+  </main>
+
+  <main v-else-if="!user" class="login">
     <div class="showcase">
       <Brand />
       <div class="sample">
@@ -269,10 +273,9 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div class="login-body">
-      <section class="panel" :aria-busy="sessionLoading || loggingIn || recovering">
+      <section class="panel" :aria-busy="loggingIn || recovering">
         <h1>登录</h1>
-        <p v-if="sessionLoading" role="status" class="state">正在检查登录状态…</p>
-        <form v-else class="form" @submit.prevent="submitLogin">
+        <form class="form" @submit.prevent="submitLogin">
           <div class="field">
             <label for="username">账号</label>
             <input id="username" ref="usernameInput" v-model="username" name="username" placeholder="请输入账号"
@@ -291,12 +294,12 @@ onBeforeUnmount(() => {
             </svg>
           </button>
         </form>
-        <DemoFill v-if="DemoFill && !sessionLoading && !loggingIn && !recovering" @select="selectDemo" />
+        <DemoFill v-if="DemoFill && !loggingIn && !recovering" @select="selectDemo" />
       </section>
     </div>
   </main>
 
-  <main v-else class="workspace">
+  <main v-else class="workspace" :class="{ 'student-workspace': studentCourseId !== null }">
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <StudentCourses v-if="studentCourseId !== null"
                     :key="user.id" :course-id="studentCourseId" @verified="studentVerified = $event"
@@ -406,7 +409,20 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow);
 }
 .outage .link { margin-left: var(--s3); }
+.session-check { min-height: 100svh; display: grid; place-items: center; padding: var(--s6); }
 .workspace { width: var(--content-width); margin: auto; padding-block: var(--s12); }
+.workspace.student-workspace {
+  width: 100%;
+  padding: var(--s4) clamp(var(--s4), 2vw, var(--s6)) var(--s5);
+}
+@media (min-width: 961px) and (min-height: 560px) {
+  .workspace.student-workspace {
+    height: calc(100svh - var(--nav-height));
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+}
 .courses-head, .course-settings-head { margin-bottom: var(--s6); }
 .course-list {
   background: var(--paper);
@@ -444,6 +460,7 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 700px) {
   .workspace { padding-block: var(--s6); }
+  .workspace.student-workspace { width: 100%; padding: 0 0 var(--s6); }
   .course-item, .create-form, .inline-form { flex-wrap: wrap; gap: var(--s2); }
   .course-item { padding: var(--s4); }
   .course-icon { display: none; }
