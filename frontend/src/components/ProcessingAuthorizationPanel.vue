@@ -7,7 +7,7 @@ import {
 } from '../api'
 
 const props = defineProps<{ video: CourseVideo }>()
-const emit = defineEmits<{ close: []; sessionExpired: [] }>()
+const emit = defineEmits<{ close: []; sessionExpired: []; accessDenied: [] }>()
 const requests = new AbortController()
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 const categoryLabels = { audio: '音频', subtitle_text: '字幕文本' }
@@ -27,6 +27,10 @@ function showError(failure: unknown): void {
   if (failure instanceof ApiError) {
     if (failure.status === 401) {
       emit('sessionExpired')
+      return
+    }
+    if (failure.status === 403 && failure.code === 'FORBIDDEN') {
+      emit('accessDenied')
       return
     }
     if (failure.status === 403 || failure.status === 404) {
@@ -153,14 +157,14 @@ onBeforeUnmount(() => requests.abort())
 </template>
 
 <style scoped>
-.authorization-panel { border: 1px solid var(--rule); padding: 1rem; background: var(--surface); }
-header, .authorization-actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: baseline; }
+.authorization-panel { border: var(--border); border-radius: var(--radius); padding: var(--s4); background: var(--surface); }
+header, .authorization-actions { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: baseline; }
 header { justify-content: space-between; }
 h4 { margin: 0; overflow-wrap: anywhere; }
 p { overflow-wrap: anywhere; }
-fieldset { display: grid; gap: .55rem; padding: .65rem; border: 1px solid var(--rule); min-width: 0; }
+fieldset { display: grid; gap: var(--s2); padding: var(--s3); border: var(--border); min-width: 0; }
 input[type='text'], input[type='datetime-local'] { max-width: 100%; }
-.authorization-actions { margin-block-start: .75rem; }
-.feedback-error { color: #94232d; }
-.feedback-success { color: #176447; }
+.authorization-actions { margin-block-start: var(--s3); }
+.feedback-error { color: var(--error); }
+.feedback-success { color: var(--success); }
 </style>

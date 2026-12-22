@@ -11,7 +11,7 @@ import {
 } from './api'
 
 const props = defineProps<{ courseId: string }>()
-const emit = defineEmits<{ (event: 'session-expired'): void }>()
+const emit = defineEmits<{ 'session-expired': []; verified: [value: boolean] }>()
 
 type CourseView =
   | { kind: 'loading' | 'unavailable' | 'error' }
@@ -28,6 +28,7 @@ const playbackUrl = computed(() => view.value.kind === 'course' && selectedVideo
   : null)
 
 async function loadCourse(): Promise<void> {
+  emit('verified', false)
   view.value = { kind: 'loading' }
   selectedVideo.value = null
   playbackFailed.value = false
@@ -40,6 +41,7 @@ async function loadCourse(): Promise<void> {
       return
     }
 
+    emit('verified', true)
     course = detail
     view.value = { kind: 'course', course, videos: null }
     const videos = await listPublishedVideos(course.id, requests.signal)
@@ -49,6 +51,7 @@ async function loadCourse(): Promise<void> {
     if (error instanceof ApiError && error.status === 401) {
       emit('session-expired')
     } else if (error instanceof ApiError && (error.status === 403 || (!course && error.status === 422))) {
+      emit('verified', false)
       view.value = { kind: 'unavailable' }
     } else if (course) {
       view.value = { kind: 'course', course, videos: null, videoError: true }
@@ -77,7 +80,7 @@ onBeforeUnmount(() => requests.abort())
 <template>
   <section class="courses" aria-labelledby="student-course-title">
     <a class="link back" href="./">返回我的课程</a>
-    <h2 id="student-course-title">{{ view.kind === 'course' ? view.course.title : '课程视频' }}</h2>
+    <h1 id="student-course-title">{{ view.kind === 'course' ? view.course.title : '课程视频' }}</h1>
 
     <p v-if="view.kind === 'loading'" role="status">正在加载课程…</p>
     <p v-else-if="view.kind === 'unavailable'" role="alert">此课程当前不可访问。</p>
@@ -119,9 +122,9 @@ onBeforeUnmount(() => requests.abort())
 
 <style scoped>
 .back { display: inline-block; margin-bottom: 1rem; }
-h2 { margin: 0 0 1.25rem; overflow-wrap: anywhere; }
+h1 { margin: 0 0 1.25rem; overflow-wrap: anywhere; }
 h3 { margin: .8rem 0; }
 .duration { color: var(--muted); font-variant-numeric: tabular-nums; }
 .player { margin-top: 1.5rem; }
-video { display: block; width: 100%; max-width: 56rem; background: #15181f; }
+video { display: block; width: 100%; max-width: 56rem; background: var(--ink); border-radius: var(--radius); }
 </style>
