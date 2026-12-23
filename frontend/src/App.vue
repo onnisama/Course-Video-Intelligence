@@ -481,6 +481,10 @@ onBeforeUnmount(() => {
   padding: var(--s3);
   font-size: var(--text-sm);
 }
+.course-notice span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 900px) {
   .login { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .showcase { min-height: auto; border: none; padding: var(--s6) 7vw; }
