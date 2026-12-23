@@ -72,6 +72,15 @@ def test_seed_rejects_invalid_configuration(engine):
             engine, course_title="合成课程", password="fixture-password",
             accounts={CourseRole.TEACHER: ("",), CourseRole.TA: (), CourseRole.STUDENT: ()},
         )
+    with pytest.raises(ValueError, match="账号名"):
+        seed_course_roles.seed(
+            engine, course_title="合成课程", password="fixture-password",
+            accounts={CourseRole.TEACHER: ("bad\x00user",), CourseRole.TA: (), CourseRole.STUDENT: ()},
+        )
+    with pytest.raises(ValueError, match="课程名称"):
+        seed_course_roles.seed(
+            engine, course_title="A\x00B", password="fixture-password",
+        )
     with pytest.raises(ValueError, match="至少需要一个教师账号"):
         seed_course_roles.seed(
             engine, course_title="合成课程", password="fixture-password",

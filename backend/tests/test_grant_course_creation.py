@@ -1,6 +1,7 @@
 """创建课程权限管理命令的测试。"""
 
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -50,3 +51,16 @@ def test_grant_cli_rejects_unknown_account_and_conflicting_flags(file_engine, mo
     monkeypatch.setattr(sys, "argv", ["grant_course_creation", "--list", "cli-teacher"])
     with pytest.raises(SystemExit, match="--list"):
         grant_course_creation.main()
+
+
+def test_grant_cli_and_find_account_reject_nul_without_querying_db(monkeypatch):
+    engine = Mock()
+    engine.connect.side_effect = AssertionError("不应在账号名含 NUL 时查询数据库")
+
+    assert grant_course_creation.find_account(engine, "bad\x00user") is None
+
+    monkeypatch.setattr(grant_course_creation, "create_database_engine", lambda: engine)
+    monkeypatch.setattr(sys, "argv", ["grant_course_creation", "bad\x00user"])
+    with pytest.raises(SystemExit, match="账号不存在"):
+        grant_course_creation.main()
+    engine.dispose.assert_called_once()

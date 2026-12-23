@@ -1292,7 +1292,7 @@ components:
           type: string
           minLength: 1
           maxLength: 128
-          description: 长度限制应用于去除首尾空白后的账号。
+          description: 长度限制应用于去除首尾空白后的账号，不能包含空字节（NUL）。
         password:
           type: string
           format: password
@@ -1393,7 +1393,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          description: 去除首尾空白后不能为空。
+          description: 去除首尾空白后不能为空，且不能包含空字节（NUL）。
     Course:
       type: object
       required: [id, title, created_at, updated_at]

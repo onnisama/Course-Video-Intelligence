@@ -27,6 +27,18 @@ class UserIdentity(BaseModel):
     username: str
 
 
+def normalize_username(username: str) -> str:
+    """校验并规范化账号名，供登录、成员查找和测试账号初始化共用。"""
+    if not isinstance(username, str):
+        raise ValueError("账号名必须是字符串。")
+    normalized = username.strip()
+    if not 1 <= len(normalized) <= USERNAME_MAX_LENGTH:
+        raise ValueError(f"账号名长度应在 1 到 {USERNAME_MAX_LENGTH} 个字符之间。")
+    if "\x00" in normalized:
+        raise ValueError("账号名包含非法字符。")
+    return normalized
+
+
 def create_account(engine: Engine, username: str, password: str) -> UserIdentity:
     """创建账号，用于受控的本地测试数据初始化。"""
     with engine.begin() as connection:
@@ -35,7 +47,8 @@ def create_account(engine: Engine, username: str, password: str) -> UserIdentity
 
 def _create_account(connection: sa.Connection, username: str, password: str) -> UserIdentity:
     """在调用方的事务中创建账号，供需要原子提交的初始化流程使用。"""
-    identity = UserIdentity(id=uuid4(), username=username)
+    normalized = normalize_username(username)
+    identity = UserIdentity(id=uuid4(), username=normalized)
     password_hash = _password_hasher.hash(password)
     connection.execute(
         users.insert().values(**identity.model_dump(), password_hash=password_hash, is_active=True)
@@ -55,6 +68,9 @@ def _verify_password(password_hash: str, password: str) -> bool:
 
 
 def start_session(engine: Engine, username: str, password: str) -> tuple[UserIdentity, str] | None:
+    if "\x00" in username:
+        _verify_password(_dummy_hash, password)
+        return None
     with engine.connect() as connection:
         account = connection.execute(sa.select(users).where(users.c.username == username)).one_or_none()
 

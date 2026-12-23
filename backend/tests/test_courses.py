@@ -142,7 +142,7 @@ def test_granted_teacher_can_create_course_with_membership(engine):
     assert roles == [CourseRole.TEACHER.value]
 
 
-@pytest.mark.parametrize("title", ["", "   ", "长" * 201])
+@pytest.mark.parametrize("title", ["", "   ", "长" * 201, "A\x00B", "\x00"])
 def test_create_course_rejects_invalid_title(engine, title):
     teacher = add_user(engine, "fixture-teacher", can_create_course=True)
 
@@ -150,6 +150,17 @@ def test_create_course_rejects_invalid_title(engine, title):
         courses.create_course(engine, teacher.id, title)
     with engine.connect() as connection:
         assert connection.execute(sa.select(sa.func.count()).select_from(models.courses)).scalar_one() == 0
+
+
+@pytest.mark.parametrize("title", ["", "   ", "长" * 201, "A\x00B", "\x00"])
+def test_rename_course_rejects_invalid_title(engine, title):
+    teacher = add_user(engine, "fixture-teacher", can_create_course=True)
+    course_id = add_course(engine, teacher)
+    original_title = courses.get_course(engine, course_id).title
+
+    with pytest.raises(ValueError, match="课程名称"):
+        courses.rename_course(engine, course_id, title)
+    assert courses.get_course(engine, course_id).title == original_title
 
 
 def test_grant_updates_existing_membership_instead_of_duplicating(engine):

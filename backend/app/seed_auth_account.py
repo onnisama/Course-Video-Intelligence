@@ -6,16 +6,17 @@ import sys
 
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from app.auth import PASSWORD_MAX_LENGTH, USERNAME_MAX_LENGTH, create_account
+from app.auth import PASSWORD_MAX_LENGTH, create_account, normalize_username
 from app.database import create_database_engine
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="在隔离的开发数据库创建测试账号")
     parser.add_argument("username", help="合成测试账号名")
-    username = parser.parse_args().username.strip()
-    if not 1 <= len(username) <= USERNAME_MAX_LENGTH:
-        raise SystemExit(f"测试账号名长度应在 1 到 {USERNAME_MAX_LENGTH} 个字符之间。")
+    try:
+        username = normalize_username(parser.parse_args().username)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
     if not sys.stdin.isatty():
         raise SystemExit("请在交互终端中创建测试账号。")
 
