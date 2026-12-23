@@ -21,7 +21,7 @@ import CourseLibrary from './components/CourseLibrary.vue'
 import CourseVideos from './CourseVideos.vue'
 import StudentCourses from './StudentCourses.vue'
 import CourseMembersPanel from './components/CourseMembersPanel.vue'
-import { recoverCourseAccess, useCourseList, useSelectedCourse } from './courseList'
+import { recoverCourseAccess, useCourseList, useCourseTitleDraft, useSelectedCourse } from './courseList'
 import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
 import { publishSessionChange, SESSION_REVISION_KEY, useSessionRecovery } from './sessionRecovery'
 
@@ -58,6 +58,7 @@ const {
   coursesRefreshing,
   coursesError,
   coursesRefreshError,
+  refreshErrorForCourse,
   loadCourses,
   refreshCourses,
   upsertCreatedCourse,
@@ -66,21 +67,27 @@ const {
 } = useCourseList(
   listCourses, isCurrentSession, handleCourseSessionError,
 )
-const courseListError = computed(() => coursesRefreshError.value || coursesError.value)
 let courseSessionId = 0
 const createError = ref('')
 const createdId = ref<string | null>(null)
 const creating = ref(false)
 const renameError = ref('')
-const editingTitle = ref('')
 const savingId = ref<string | null>(null)
 const {
   selectedCourseId, selectedCourse, openCourse: selectCourse,
   closeCourse: closeSelectedCourse, refreshAfterAccessDenied,
 } = useSelectedCourse(courses, loadCourses, () => {
   renameError.value = ''
-  editingTitle.value = ''
 })
+const {
+  editingTitle,
+  titleChangedNotice,
+  openDraft: openTitleDraft,
+  resetDraft: resetTitleDraft,
+  applySavedTitle,
+  adoptLatestTitle,
+} = useCourseTitleDraft(selectedCourse)
+const courseListError = computed(() => refreshErrorForCourse(selectedCourseId.value) || coursesError.value)
 
 const studentVerified = ref(false)
 const currentRole = computed(() => studentVerified.value ? 'student' : selectedCourse.value?.role)
@@ -206,7 +213,7 @@ async function submitCreate(title: string): Promise<void> {
     if (session !== courseSessionId || !isCurrentSession()) return
     upsertCreatedCourse(created)
     createdId.value = created.id
-    await refreshCourses('create')
+    await refreshCourses({ reason: 'create', courseId: created.id })
   } catch (failure) {
     if (session !== courseSessionId || !isCurrentSession()) return
     if (handleCourseSessionError(failure)) return
@@ -222,13 +229,13 @@ async function submitCreate(title: string): Promise<void> {
 
 function openCourse(course: CourseListItem): void {
   selectCourse(course)
-  editingTitle.value = course.title
+  openTitleDraft(course)
 }
 
 function closeCourse(): void {
   closeSelectedCourse()
   renameError.value = ''
-  editingTitle.value = ''
+  resetTitleDraft()
 }
 
 async function handleCourseAccessDenied(): Promise<void> {
@@ -257,9 +264,9 @@ async function submitRename(course: CourseListItem): Promise<void> {
   try {
     const updated = await renameCourse(course.id, title)
     if (session !== courseSessionId || !isCurrentSession()) return
+    applySavedTitle(course.id, updated.title)
     applyRenamedCourse(updated)
-    if (selectedCourseId.value === course.id) editingTitle.value = updated.title
-    await refreshCourses('rename')
+    await refreshCourses({ reason: 'rename', courseId: course.id })
   } catch (failure) {
     if (session !== courseSessionId || !isCurrentSession()) return
     if (handleCourseSessionError(failure)) return
@@ -357,7 +364,13 @@ onBeforeUnmount(() => {
             {{ savingId ? '保存中…' : '保存' }}
           </button>
         </form>
-        <div v-if="renameError || courseListError" class="course-feedback">
+        <div v-if="renameError || courseListError || (selectedCourse.role === 'teacher' && titleChangedNotice)" class="course-feedback">
+          <div v-if="selectedCourse.role === 'teacher' && titleChangedNotice" class="course-notice" role="status">
+            <span>{{ titleChangedNotice }}</span>
+            <button class="link" type="button" :disabled="!!savingId" @click="adoptLatestTitle">
+              采用最新名称
+            </button>
+          </div>
           <p v-if="renameError" class="error" role="alert">{{ renameError }}</p>
           <div v-if="courseListError" class="error course-retry" role="alert">
             <span>{{ courseListError }}</span>
@@ -454,12 +467,19 @@ onBeforeUnmount(() => {
 .workspace .error { margin-block: var(--s4); }
 .course-feedback { display: grid; gap: var(--s3); margin-block: var(--s4); }
 .course-feedback .error { margin-block: 0; }
-.course-retry {
+.course-retry, .course-notice {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--s3);
+}
+.course-notice {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-radius: var(--radius);
+  padding: var(--s3);
+  font-size: var(--text-sm);
 }
 @media (max-width: 900px) {
   .login { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }

@@ -1,15 +1,26 @@
-import { computed, ref, type Ref } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 
 import type { Course, CourseListItem, CourseRole, UserIdentity } from './api'
 
 export type CourseRefreshReason = 'create' | 'rename'
 
-const DEFAULT_LOAD_ERROR = '暂时无法加载课程列表，请稍后重试。'
+export interface CourseRefreshContext {
+  reason: CourseRefreshReason
+  courseId: string
+}
 
-function formatRefreshError(reason: CourseRefreshReason | null): string {
-  if (reason === 'create') return '课程已创建，但暂时无法同步最新课程列表，请稍后重试。'
-  if (reason === 'rename') return '课程名称已保存，但暂时无法同步最新课程列表，请稍后重试。'
-  return DEFAULT_LOAD_ERROR
+const DEFAULT_LOAD_ERROR = '暂时无法加载课程列表，请稍后重试。'
+const DEFAULT_REFRESH_ERROR = '暂时无法同步最新课程列表，请稍后重试。'
+
+export function formatCourseRefreshError(
+  context: CourseRefreshContext | null,
+  activeCourseId: string | null = null,
+): string {
+  if (context === null) return DEFAULT_LOAD_ERROR
+  const matchesScope = activeCourseId === null || activeCourseId === context.courseId
+  if (!matchesScope) return DEFAULT_REFRESH_ERROR
+  if (context.reason === 'create') return '课程已创建，但暂时无法同步最新课程列表，请稍后重试。'
+  return '课程名称已保存，但暂时无法同步最新课程列表，请稍后重试。'
 }
 
 const ROLE_LABELS: Record<CourseRole, string> = { teacher: '教师', ta: '助教', student: '学生' }
@@ -32,9 +43,16 @@ export function useCourseList(
   const coursesLoading = ref(false)
   const coursesRefreshing = ref(false)
   const coursesError = ref('')
-  const coursesRefreshError = ref('')
+  const hasRefreshError = ref(false)
+  const refreshContext = ref<CourseRefreshContext | null>(null)
+  const coursesRefreshError = computed(() =>
+    hasRefreshError.value ? formatCourseRefreshError(refreshContext.value, null) : '',
+  )
   let requestId = 0
-  let pendingRefreshReason: CourseRefreshReason | null = null
+
+  function refreshErrorForCourse(courseId: string | null): string {
+    return hasRefreshError.value ? formatCourseRefreshError(refreshContext.value, courseId) : ''
+  }
 
   function invalidatePendingRequests(): void {
     requestId++
@@ -45,11 +63,11 @@ export function useCourseList(
   async function loadCourses(): Promise<boolean> {
     if (!isCurrentSession()) return false
     const currentRequest = ++requestId
-    pendingRefreshReason = null
+    refreshContext.value = null
+    hasRefreshError.value = false
     coursesLoading.value = true
     coursesRefreshing.value = false
     coursesError.value = ''
-    coursesRefreshError.value = ''
     try {
       const result = await fetchCourses()
       if (currentRequest !== requestId || !isCurrentSession()) return false
@@ -67,10 +85,10 @@ export function useCourseList(
     }
   }
 
-  async function refreshCourses(reason?: CourseRefreshReason): Promise<boolean> {
+  async function refreshCourses(context?: CourseRefreshContext): Promise<boolean> {
     if (!isCurrentSession()) return false
     const currentRequest = ++requestId
-    if (reason !== undefined) pendingRefreshReason = reason
+    if (context !== undefined) refreshContext.value = context
     coursesLoading.value = false
     coursesRefreshing.value = true
     try {
@@ -78,20 +96,19 @@ export function useCourseList(
       if (currentRequest !== requestId || !isCurrentSession()) return false
       courses.value = result
       hasLoaded.value = true
-      pendingRefreshReason = null
+      hasRefreshError.value = false
+      refreshContext.value = null
       coursesError.value = ''
-      coursesRefreshError.value = ''
       return true
     } catch (failure) {
       if (currentRequest === requestId && isCurrentSession()) {
         if (handleSessionError?.(failure)) return false
-        const message = formatRefreshError(pendingRefreshReason)
         if (hasLoaded.value || courses.value.length > 0) {
           coursesError.value = ''
-          coursesRefreshError.value = message
+          hasRefreshError.value = true
         } else {
-          coursesRefreshError.value = ''
-          coursesError.value = message
+          hasRefreshError.value = false
+          coursesError.value = formatCourseRefreshError(refreshContext.value, null)
         }
       }
       return false
@@ -131,11 +148,11 @@ export function useCourseList(
 
   function resetCourses(): void {
     invalidatePendingRequests()
-    pendingRefreshReason = null
+    refreshContext.value = null
+    hasRefreshError.value = false
     courses.value = []
     hasLoaded.value = false
     coursesError.value = ''
-    coursesRefreshError.value = ''
   }
 
   return {
@@ -145,11 +162,84 @@ export function useCourseList(
     coursesRefreshing,
     coursesError,
     coursesRefreshError,
+    refreshErrorForCourse,
     loadCourses,
     refreshCourses,
     upsertCreatedCourse,
     applyRenamedCourse,
     resetCourses,
+  }
+}
+
+export function useCourseTitleDraft(selectedCourse: Ref<CourseListItem | undefined>) {
+  const editingTitle = ref('')
+  const syncedTitle = ref('')
+  const titleChangedNotice = ref('')
+  let activeCourseId: string | null = null
+
+  function resetDraft(): void {
+    activeCourseId = null
+    editingTitle.value = ''
+    syncedTitle.value = ''
+    titleChangedNotice.value = ''
+  }
+
+  function openDraft(course: CourseListItem): void {
+    activeCourseId = course.id
+    editingTitle.value = course.title
+    syncedTitle.value = course.title
+    titleChangedNotice.value = ''
+  }
+
+  function applySavedTitle(courseId: string, title: string): void {
+    if (activeCourseId !== courseId) return
+    syncedTitle.value = title
+    editingTitle.value = title
+    titleChangedNotice.value = ''
+  }
+
+  function adoptLatestTitle(): void {
+    editingTitle.value = syncedTitle.value
+    titleChangedNotice.value = ''
+  }
+
+  function syncFromCourse(course: CourseListItem | undefined): void {
+    if (!course) {
+      resetDraft()
+      return
+    }
+    if (course.id !== activeCourseId) {
+      openDraft(course)
+      return
+    }
+    if (course.title === syncedTitle.value) return
+
+    const hasUnsavedEdit = editingTitle.value !== syncedTitle.value
+    syncedTitle.value = course.title
+    if (!hasUnsavedEdit || editingTitle.value === course.title) {
+      editingTitle.value = course.title
+      titleChangedNotice.value = ''
+      return
+    }
+    titleChangedNotice.value = `课程名称已更新为「${course.title}」，当前保留了未保存输入，请核对后再保存。`
+  }
+
+  watch(
+    () => selectedCourse.value,
+    (course) => {
+      syncFromCourse(course)
+    },
+    { flush: 'sync' },
+  )
+
+  return {
+    editingTitle,
+    syncedTitle,
+    titleChangedNotice,
+    openDraft,
+    resetDraft,
+    applySavedTitle,
+    adoptLatestTitle,
   }
 }
 
