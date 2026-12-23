@@ -98,10 +98,12 @@ def _now() -> datetime:
 
 
 def normalize_course_title(title: str) -> str:
-    """校验并规范化课程名称，供创建课程和测试数据初始化共用。"""
+    """校验并规范化课程名称，供创建课程、改名和测试数据初始化共用。"""
     normalized = title.strip()
     if not 1 <= len(normalized) <= COURSE_TITLE_MAX_LENGTH:
         raise ValueError(f"课程名称长度应在 1 到 {COURSE_TITLE_MAX_LENGTH} 个字符之间。")
+    if "\x00" in normalized:
+        raise ValueError("课程名称包含非法字符。")
     return normalized
 
 

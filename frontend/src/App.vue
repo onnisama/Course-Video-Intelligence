@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import {
   ApiError,
@@ -17,10 +17,11 @@ import AppHeader from './components/AppHeader.vue'
 import Brand from './components/Brand.vue'
 import LectureSample from './components/LectureSample.vue'
 import { type demoAccounts, useLoginFields } from './demoAccounts'
+import CourseLibrary from './components/CourseLibrary.vue'
 import CourseVideos from './CourseVideos.vue'
 import StudentCourses from './StudentCourses.vue'
 import CourseMembersPanel from './components/CourseMembersPanel.vue'
-import { recoverCourseAccess, roleLabel, useCourseList, useSelectedCourse } from './courseList'
+import { recoverCourseAccess, useCourseList, useCourseTitleDraft, useSelectedCourse } from './courseList'
 import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
 import { publishSessionChange, SESSION_REVISION_KEY, useSessionRecovery } from './sessionRecovery'
 
@@ -50,32 +51,58 @@ const {
   onAuthenticated: handleRestoredSession,
   isLoginPending: () => loggingIn.value,
 })
-const { courses, coursesLoading, coursesError, loadCourses, resetCourses } = useCourseList(listCourses, isCurrentSession)
+const {
+  courses,
+  hasLoaded: coursesLoaded,
+  coursesLoading,
+  coursesRefreshing,
+  coursesError,
+  coursesRefreshError,
+  refreshErrorForCourse,
+  loadCourses,
+  refreshCourses,
+  upsertCreatedCourse,
+  applyRenamedCourse,
+  resetCourses,
+} = useCourseList(
+  listCourses, isCurrentSession, handleCourseSessionError,
+)
 let courseSessionId = 0
-const newTitle = ref('')
+const createError = ref('')
+const createdId = ref<string | null>(null)
 const creating = ref(false)
-const editingTitle = ref('')
+const renameError = ref('')
 const savingId = ref<string | null>(null)
 const {
   selectedCourseId, selectedCourse, openCourse: selectCourse,
   closeCourse: closeSelectedCourse, refreshAfterAccessDenied,
 } = useSelectedCourse(courses, loadCourses, () => {
-  editingTitle.value = ''
+  renameError.value = ''
 })
+const {
+  editingTitle,
+  titleChangedNotice,
+  openDraft: openTitleDraft,
+  resetDraft: resetTitleDraft,
+  applySavedTitle,
+  adoptLatestTitle,
+} = useCourseTitleDraft(selectedCourse)
+const courseListError = computed(() => refreshErrorForCourse(selectedCourseId.value) || coursesError.value)
 
 const studentVerified = ref(false)
 const currentRole = computed(() => studentVerified.value ? 'student' : selectedCourse.value?.role)
 
-function studentCourseLink(courseId: string): string {
-  return `?${new URLSearchParams({ course: courseId })}`
-}
+watch(selectedCourse, (course) => {
+  if (!course && selectedCourseId.value !== null) closeCourse()
+})
 
 function resetCourseSession(): void {
   studentVerified.value = false
   courseSessionId++
   resetDefaultCourseMemberPendingStore()
   resetCourses()
-  newTitle.value = ''
+  createError.value = ''
+  createdId.value = null
   creating.value = false
   savingId.value = null
   closeCourse()
@@ -169,20 +196,28 @@ function handleSessionExpired(): void {
   else void returnToLogin('登录会话已失效，请重新登录。')
 }
 
-async function submitCreate(): Promise<void> {
-  const title = newTitle.value.trim()
+function handleCourseSessionError(failure: unknown): boolean {
+  if (!(failure instanceof ApiError) || failure.status !== 401) return false
+  handleSessionExpired()
+  return true
+}
+
+async function submitCreate(title: string): Promise<void> {
+  title = title.trim()
   if (!user.value || creating.value || !title) return
   const session = courseSessionId
   creating.value = true
-  coursesError.value = ''
+  createError.value = ''
   try {
-    await createCourse(title)
+    const created = await createCourse(title)
     if (session !== courseSessionId || !isCurrentSession()) return
-    newTitle.value = ''
-    await loadCourses()
+    upsertCreatedCourse(created)
+    createdId.value = created.id
+    await refreshCourses({ reason: 'create', courseId: created.id })
   } catch (failure) {
     if (session !== courseSessionId || !isCurrentSession()) return
-    coursesError.value = failure instanceof ApiError && failure.status === 403
+    if (handleCourseSessionError(failure)) return
+    createError.value = failure instanceof ApiError && failure.status === 403
       ? '当前账号没有创建课程的权限。'
       : failure instanceof ApiError && failure.status === 422
         ? '课程名称不能为空，且不超过 200 个字符。'
@@ -194,12 +229,13 @@ async function submitCreate(): Promise<void> {
 
 function openCourse(course: CourseListItem): void {
   selectCourse(course)
-  editingTitle.value = course.title
+  openTitleDraft(course)
 }
 
 function closeCourse(): void {
   closeSelectedCourse()
-  editingTitle.value = ''
+  renameError.value = ''
+  resetTitleDraft()
 }
 
 async function handleCourseAccessDenied(): Promise<void> {
@@ -224,15 +260,18 @@ async function submitRename(course: CourseListItem): Promise<void> {
   if (!user.value || !title || savingId.value) return
   const session = courseSessionId
   savingId.value = course.id
-  coursesError.value = ''
+  renameError.value = ''
   try {
     const updated = await renameCourse(course.id, title)
     if (session !== courseSessionId || !isCurrentSession()) return
-    editingTitle.value = updated.title
-    await loadCourses()
+    applySavedTitle(course.id, updated.title)
+    applyRenamedCourse(updated)
+    await refreshCourses({ reason: 'rename', courseId: course.id })
   } catch (failure) {
     if (session !== courseSessionId || !isCurrentSession()) return
-    coursesError.value = failure instanceof ApiError && failure.status === 403
+    if (handleCourseSessionError(failure)) return
+    if (selectedCourseId.value !== course.id) return
+    renameError.value = failure instanceof ApiError && failure.status === 403
       ? '没有修改该课程的权限。'
       : failure instanceof ApiError && failure.status === 422
         ? '课程名称不能为空，且不超过 200 个字符。'
@@ -240,6 +279,11 @@ async function submitRename(course: CourseListItem): Promise<void> {
   } finally {
     if (session === courseSessionId) savingId.value = null
   }
+}
+
+async function retryCoursesRefresh(): Promise<void> {
+  if (coursesRefreshing.value || coursesLoading.value || savingId.value) return
+  await refreshCourses()
 }
 
 onMounted(() => {
@@ -304,9 +348,9 @@ onBeforeUnmount(() => {
     <StudentCourses v-if="studentCourseId !== null"
                     :key="user.id" :course-id="studentCourseId" @verified="studentVerified = $event"
                     @session-expired="handleSessionExpired" />
-    <section v-else class="courses" aria-labelledby="courses-title" :aria-busy="coursesLoading">
-      <header class="courses-head">
-        <h1 id="courses-title">{{ selectedCourse?.title ?? '我的课程' }}</h1>
+    <section v-else class="courses" aria-labelledby="courses-title" :aria-busy="coursesLoading || coursesRefreshing">
+      <header v-if="selectedCourse" class="courses-head">
+        <h1 id="courses-title">{{ selectedCourse.title }}</h1>
       </header>
 
       <section v-if="selectedCourse" class="course-settings" aria-labelledby="course-settings-title">
@@ -323,6 +367,26 @@ onBeforeUnmount(() => {
             {{ savingId ? '保存中…' : '保存' }}
           </button>
         </form>
+        <div v-if="renameError || courseListError || (selectedCourse.role === 'teacher' && titleChangedNotice)" class="course-feedback">
+          <div v-if="selectedCourse.role === 'teacher' && titleChangedNotice" class="course-notice" role="status">
+            <span>{{ titleChangedNotice }}</span>
+            <button class="link" type="button" :disabled="!!savingId" @click="adoptLatestTitle">
+              采用最新名称
+            </button>
+          </div>
+          <p v-if="renameError" class="error" role="alert">{{ renameError }}</p>
+          <div v-if="courseListError" class="error course-retry" role="alert">
+            <span>{{ courseListError }}</span>
+            <button
+              class="link"
+              type="button"
+              :disabled="coursesRefreshing || coursesLoading || !!savingId"
+              @click="retryCoursesRefresh"
+            >
+              {{ coursesRefreshing ? '正在刷新…' : '重试' }}
+            </button>
+          </div>
+        </div>
         <CourseVideos
           :key="`videos-${selectedCourse.id}`"
           :user-id="user.id"
@@ -334,41 +398,11 @@ onBeforeUnmount(() => {
         <CourseMembersPanel v-if="selectedCourse.role === 'teacher'"
                             :key="`members-${selectedCourse.id}`" :course-id="selectedCourse.id" />
       </section>
-      <template v-else>
-        <p v-if="coursesLoading" role="status">正在加载课程…</p>
-        <p v-else-if="courses.length === 0 && !coursesError" class="empty">还没有课程。</p>
-        <ul v-else-if="courses.length" class="course-list">
-          <li v-for="course in courses" :key="course.id" class="course-item">
-            <svg class="course-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-              <rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 17h16M8 8h8M8 12h5"/>
-            </svg>
-            <span class="course-title">{{ course.title }}</span>
-            <span class="badge" :data-role="course.role">{{ roleLabel(course.role) }}</span>
-            <button v-if="course.role === 'teacher'" class="link" type="button"
-                    :aria-label="`管理课程 ${course.title}`" @click="openCourse(course)">
-              管理课程
-            </button>
-            <button v-else-if="course.role === 'ta'" class="link" type="button"
-                    :aria-label="`查看视频 ${course.title}`" @click="openCourse(course)">
-              查看视频
-            </button>
-            <a v-else class="link" :href="studentCourseLink(course.id)" :aria-label="`进入课程 ${course.title}`">
-              进入课程
-            </a>
-          </li>
-        </ul>
-
-        <form class="create-form" @submit.prevent="submitCreate">
-          <label for="new-course">新建课程</label>
-          <input id="new-course" v-model="newTitle" maxlength="200" placeholder="课程名称"
-                 :disabled="creating">
-          <button class="primary compact" type="submit" :disabled="creating || !newTitle.trim()">
-            {{ creating ? '创建中…' : '创建课程' }}
-          </button>
-        </form>
-      </template>
-
-      <p v-if="coursesError" class="error" role="alert">{{ coursesError }}</p>
+      <CourseLibrary v-else :key="courseSessionId" :courses="courses" :has-loaded="coursesLoaded"
+                     :loading="coursesLoading" :refreshing="coursesRefreshing" :error="coursesError"
+                     :refresh-error="coursesRefreshError" :creating="creating" :create-error="createError"
+                     :created-id="createdId" @open="openCourse" @retry="loadCourses"
+                     @retry-refresh="retryCoursesRefresh" @create="submitCreate" @clear-error="createError = ''" />
     </section>
 
   </main>
@@ -432,7 +466,7 @@ onBeforeUnmount(() => {
   padding: 0;
   box-shadow: var(--shadow);
 }
-.course-item, .course-settings-head, .inline-form, .create-form {
+.course-item, .course-settings-head, .inline-form {
   display: flex;
   align-items: center;
   gap: var(--s4);
@@ -442,13 +476,31 @@ onBeforeUnmount(() => {
 .course-item:hover { background: var(--canvas); }
 .course-item .link { margin-left: auto; flex: none; }
 .course-item .link::after { content: ''; display: inline-block; width: 6px; height: 6px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); margin: 0 var(--s1) 2px var(--s2); }
-.course-icon { width: 40px; flex: none; padding: var(--s2); color: var(--accent); background: var(--accent-soft); border-radius: var(--radius); }
 .course-title { overflow-wrap: anywhere; font-weight: 600; }
 .course-settings-head { justify-content: space-between; }
-.create-form { margin-top: var(--s8); }
-.create-form label, .inline-form label { flex: none; }
-.create-form input, .inline-form input { max-width: 360px; }
+.inline-form label { flex: none; }
+.inline-form input { max-width: 360px; }
 .workspace .error { margin-block: var(--s4); }
+.course-feedback { display: grid; gap: var(--s3); margin-block: var(--s4); }
+.course-feedback .error { margin-block: 0; }
+.course-retry, .course-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.course-notice {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-radius: var(--radius);
+  padding: var(--s3);
+  font-size: var(--text-sm);
+}
+.course-notice span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 900px) {
   .login { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .showcase { min-height: auto; border: none; padding: var(--s6) 7vw; }
@@ -461,11 +513,10 @@ onBeforeUnmount(() => {
 @media (max-width: 700px) {
   .workspace { padding-block: var(--s6); }
   .workspace.student-workspace { width: 100%; padding: 0 0 var(--s6); }
-  .course-item, .create-form, .inline-form { flex-wrap: wrap; gap: var(--s2); }
+  .course-item, .inline-form { flex-wrap: wrap; gap: var(--s2); }
   .course-item { padding: var(--s4); }
-  .course-icon { display: none; }
   .course-title { flex: 1 0 100%; }
-  .inline-form label, .create-form label { width: 100%; }
-  .inline-form input, .create-form input { flex: 1; }
+  .inline-form label { width: 100%; }
+  .inline-form input { flex: 1; }
 }
 </style>

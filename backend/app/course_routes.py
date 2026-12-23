@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, StringConstraints
+from pydantic import AfterValidator, BaseModel, StringConstraints
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -41,7 +41,9 @@ class CourseRequestRoute(APIRoute):
 
 
 CourseTitle = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=COURSE_TITLE_MAX_LENGTH),
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=COURSE_TITLE_MAX_LENGTH),
+    AfterValidator(courses.normalize_course_title),
 ]
 
 

@@ -984,6 +984,104 @@ paths:
           $ref: '#/components/responses/VideoReadInvalidRequest'
         '503':
           $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/generation:
+    get:
+      tags: [videos]
+      operationId: getCourseVideoGeneration
+      summary: 查询本课视频当前生成进度
+      description: 返回最新一次尝试及原视频状态；尚无任务时 generation 为 null。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 当前生成状态
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerationStatus'
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/ProcessingAuthorizationForbidden'
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '422':
+          $ref: '#/components/responses/VideoReadInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
+    post:
+      tags: [videos]
+      operationId: startCourseVideoGeneration
+      summary: 受理草稿视频的首次生成
+      description: 视频为草稿、从未发起任务、原视频可读、授权有效且处理器可用时，创建首次尝试。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      responses:
+        '202':
+          description: 已受理
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerationStartedResponse'
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/ProcessingAuthorizationForbidden'
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '409':
+          $ref: '#/components/responses/GenerationConflict'
+        '422':
+          $ref: '#/components/responses/VideoReadInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/generation/retry:
+    post:
+      tags: [videos]
+      operationId: retryCourseVideoGeneration
+      summary: 使用原视频重试失败的生成任务
+      description: 视频为草稿且当前尝试失败时，校验原视频与当前授权，新增一次尝试并保留旧任务。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      responses:
+        '202':
+          description: 已受理
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerationRetryResponse'
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/ProcessingAuthorizationForbidden'
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '409':
+          $ref: '#/components/responses/GenerationConflict'
+        '422':
+          $ref: '#/components/responses/VideoReadInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
 components:
   securitySchemes:
     SessionCookie:
@@ -1067,6 +1165,62 @@ components:
         const: bytes
       example: bytes
   schemas:
+    GenerationAttempt:
+      type: object
+      required: [task_id, attempt_no, progress, failure_reason, started_at, finished_at]
+      properties:
+        task_id:
+          type: string
+          format: uuid
+        attempt_no:
+          type: integer
+          minimum: 1
+        progress:
+          type: string
+          enum: [processing, succeeded, failed]
+        failure_reason:
+          type: [string, 'null']
+          description: 只有失败时返回服务端可展示的失败说明。
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: [string, 'null']
+          format: date-time
+    GenerationStatus:
+      type: object
+      required: [generation, video_status]
+      properties:
+        generation:
+          oneOf:
+            - $ref: '#/components/schemas/GenerationAttempt'
+            - type: 'null'
+        video_status:
+          type: string
+          enum: [draft, pending_review, published]
+    GenerationRetryResponse:
+      type: object
+      required: [task_id, attempt_no]
+      properties:
+        task_id:
+          type: string
+          format: uuid
+        attempt_no:
+          type: integer
+          minimum: 2
+    GenerationStartedResponse:
+      type: object
+      required: [task_id, attempt_no, progress, video_status]
+      properties:
+        task_id:
+          type: string
+          format: uuid
+        attempt_no:
+          const: 1
+        progress:
+          const: processing
+        video_status:
+          const: draft
     ProcessingAuthorizationScope:
       type: object
       required: [services, data_categories, purpose]
@@ -1138,7 +1292,7 @@ components:
           type: string
           minLength: 1
           maxLength: 128
-          description: 长度限制应用于去除首尾空白后的账号。
+          description: 长度限制应用于去除首尾空白后的账号，不能包含空字节（NUL）。
         password:
           type: string
           format: password
@@ -1239,7 +1393,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          description: 去除首尾空白后不能为空。
+          description: 去除首尾空白后不能为空，且不能包含空字节（NUL）。
     Course:
       type: object
       required: [id, title, created_at, updated_at]
@@ -1454,6 +1608,29 @@ components:
           example: 1024
       content:
         video/mp4: {}
+    GenerationConflict:
+      description: 当前任务、原视频或外发授权不满足生成条件。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [detail]
+            properties:
+              detail:
+                type: object
+                required: [code]
+                properties:
+                  code:
+                    type: string
+                    enum:
+                      - TASK_IN_PROGRESS
+                      - TASK_NOT_RETRYABLE
+                      - AUTHORIZATION_MISSING
+                      - AUTHORIZATION_EXPIRED
+                      - AUTHORIZATION_SCOPE_INSUFFICIENT
     ProcessingAuthorizationForbidden:
       description: 缺少目标课程的 video:process 权限，或写请求来源校验失败。
       headers:
