@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 
-from app import models, video_upload
+from app import models, video_upload, videos
 from tests.support import add_course, add_user, mp4_probe_report
 
 # 单元测试用替身模拟探测和解码。真实样片见 test_mp4_packets.py。
@@ -265,3 +265,28 @@ def test_invalid_size_configuration_is_503(storage_settings, mp4_probe, limit):
     assert failure.value.status_code == 503
     assert not Path(storage_settings["VIDEO_STORAGE_DIR"]).exists()
     mp4_probe.assert_not_called()
+
+
+@pytest.mark.parametrize(("title", "idempotency_key"), [("bad\x00title", None), ("正常标题", "bad\x00key")])
+def test_save_course_video_rejects_nul_before_db_or_storage(storage_settings, mp4_probe, title, idempotency_key):
+    engine = Mock()
+    engine.connect.side_effect = AssertionError("不应在参数校验失败前访问数据库")
+    engine.begin.side_effect = AssertionError("不应在参数校验失败前访问数据库")
+
+    with pytest.raises(video_upload.VideoUploadError) as failure:
+        video_upload.save_course_video(
+            engine, uuid4(), uuid4(),
+            original_filename="lecture.mp4", source=BytesIO(_SAMPLE), title=title, idempotency_key=idempotency_key,
+        )
+
+    assert failure.value.status_code == 422
+    assert failure.value.detail == {"code": "INVALID_REQUEST"}
+    assert not Path(storage_settings["VIDEO_STORAGE_DIR"]).exists()
+    mp4_probe.assert_not_called()
+
+
+def test_find_upload_receipt_ignores_nul_idempotency_key_without_db():
+    engine = Mock()
+    engine.connect.side_effect = AssertionError("不应在幂等键含 NUL 时查询数据库")
+
+    assert videos.find_upload_receipt(engine, uuid4(), uuid4(), "bad\x00key") is None

@@ -61,7 +61,7 @@ def find_upload_receipt(
     engine: Engine, course_id: UUID, uploaded_by: UUID, idempotency_key: str | None,
 ) -> dict[str, str | UUID | datetime] | None:
     """按课程、上传人和幂等键查找首次上传的回执。"""
-    if idempotency_key is None:
+    if idempotency_key is None or "\x00" in idempotency_key:
         return None
 
     statement = _VIDEO_SUMMARY.where(

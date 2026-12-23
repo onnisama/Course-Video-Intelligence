@@ -1314,6 +1314,34 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 撤销原草稿自行拆出的 `authorization_scopes` 子表，全面向 A 的外发授权单表与 `generation_task_id` 批次关联方案对齐并补 `(generation_task_id, video_id)` 复合外键；B 确认后清除全部待确认项并补 `(video_id, start_seconds, sequence_no)` 排序索引与 AI 推导口径；按 C 互查意见扩展 `revision_logs` 增加 `action` 与三选一互斥的 `video_id` 以覆盖确认与发布留痕，同步 A 的同事务授权续签口径及第二轮敲定的 `generation_tasks.authorization_id` 非空同视频复合外键约束；编号由 `AI-D-010` 调整为 `AI-D-011` 避免与 `dev` 的 v0.1 验收记录重号。针对 C 反馈 Mermaid 渲染连线密集与后续反馈的顶部穿线/左侧间距问题，曾试画 PlantUML 自动布线版（保留在个人草稿区备选）与带 `v0.*`/中文注释及小字号初版，按成员 D 审核意见拒绝后改用可入库维护的原生 SVG 源文件（蓝色实线/绿色虚线区分已实现与规划、浅灰 `NULL` 标识、去掉表名后缀与图内中文注释、独立左走廊轨道、补充互斥约束图例并全图字号调大 `2px`）并导出高清 PNG 链接至 `§2`。
 
+##### AI-D-013｜课程名与登录账号 NUL 字节校验修复与 PostgreSQL 回归测试（#79）
+
+- **日期：** 2026-12-22
+- **项目阶段：** 缺陷修复与回归测试
+- **AI 工具及模型：** Antigravity（Gemini Neon / Gemini Helium）
+- **使用目的：** 修复 Issue `#79` 中课程名称与登录账号包含 NUL 字节（`\x00`）时在 PostgreSQL 下误报 `503` 的问题，统一收敛后端请求模型与服务/CLI 层 NUL 输入校验，补充 SQLite 单元测试与真实 PostgreSQL 回归测试并接入 CI，整理提交与 PR 创建。
+- **输入内容摘要：** Issue `#79` 问题描述与验收标准、`origin/dev@450288f` 后端认证/课程/成员/视频上传代码与测试、`docs/design/openapi.yaml` 及 `.github/workflows/ci.yml`（不含密钥、隐私数据或共享库凭据）。
+- **AI 产出：** 在 `auth.py` 提取 `normalize_username()` 并接入 `LoginRequest`、`start_session()`、`_create_account()`、`course_members.py` 与账号/权限 CLI 脚本；在 `courses.py` 的 `normalize_course_title()` 拒绝 `\x00` 并接入 `CourseTitle` 请求校验；在 `video_upload.py` 与 `videos.py` 补齐 `title` 及 `idempotency_key` 的服务层 `\x00` 防护；同步更新 `docs/design/openapi.yaml` 字段说明；新增 SQLite 单元测试与基于独立临时 Schema 的真实 PostgreSQL 回归测试 `backend/tests/test_postgres_nul_inputs.py`，并在 `.github/workflows/ci.yml` 接入 `pytest -m postgres` 门禁；整理提交与 PR 正文。
+- **AI 参与比例估计：** 80%
+- **人工审核：** 成员 D 审阅代码改动、评审补充意见（指出 `save_course_video()` 遗漏 `idempotency_key` NUL 检查及部分新增服务/CLI 防护缺少单测）及最终验证结果，并授权登记使用记录、推送分支与创建面向 `dev` 的 PR。编号顺延至 `AI-D-013`，避免与 `docs/detailed-design` 分支已占用的 `AI-D-012` 冲突。
+- **验证方式与结果：** 运行 `python docs/design/check_openapi.py` 通过（`openapi.yaml: OK`）；运行 `python -m pytest -m "not postgres" -q` 全部通过（`309 passed, 4 deselected, 6 subtests passed`）；验证未设置 `TEST_POSTGRES_URL` 时 `test_postgres_nul_inputs.py` 正常跳过（`4 skipped`），不触碰仓库 `.env` 或共享库；真实 PostgreSQL 17.12 回归用例已接入 CI `运行 PostgreSQL 回归测试` 步骤（`REQUIRE_POSTGRES_TESTS=1`）在 PR 检查中自动执行。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 初版仅在 `save_course_video()` 拦截了 `title` 的 NUL 字节，未拦截随后传入 `videos.find_upload_receipt()` 参与 SQL 文本比较的 `idempotency_key`，且 `save_course_video()`、`grant_course_creation.find_account()` 与 `seed_auth_account.main()` 的新增防护缺少回归测试。按评审意见补全 `video_upload.py` 与 `videos.py` 的 `idempotency_key` 校验，并为上述服务/CLI 入口补充了以禁连引擎替身断言不触碰数据库与存储的单元测试。
+
+##### AI-D-015｜建课与改名成功后列表刷新 503 的本地状态同步与重试修复（#81）
+
+- **日期：** 2026-12-23
+- **项目阶段：** 缺陷修复与回归测试
+- **AI 工具及模型：** Antigravity（Gemini Neon）
+- **使用目的：** 修复 Issue `#81` 中建课（`201`）或改名（`200`）成功后紧接 `GET /api/courses` 返回 `503` 时本地列表/页头标题与服务端不一致、缺少显式重试入口的问题，补充修复前浏览器复现、前端单元测试及修复后 Chromium 对抗回归验证。
+- **输入内容摘要：** Issue `#81` / `#74` / `#75` 问题描述与关联上下文、`origin/dev@68bc706` 前端 `courseList.ts`、`CourseLibrary.vue`、`App.vue`、`courseMemberList.ts` 与 `courseList.test.mjs`，以及本地复审与 PR `#94` 评审意见（不含密钥、隐私数据或真实环境凭据）。
+- **AI 产出：** 在 `frontend/src/courseList.ts` 新增 `hasLoaded`、`coursesRefreshing`、`coursesRefreshError`、`refreshErrorForCourse()`、`refreshCourses()`、`upsertCreatedCourse()`、`applyRenamedCourse()`、在途请求作废逻辑及 `useCourseTitleDraft()`；更新 `frontend/src/components/CourseLibrary.vue` 与 `frontend/src/App.vue` 保留本地已更新数据、按课程 ID 隔离刷新提示、在无未保存编辑时自动同步远端最新标题（存在草稿时保留并提示）、提供非阻断显式重试入口，同时修正 `createdHere` 误拼接错误文案的问题；在 `frontend/test/courseList.test.mjs` 新增 11 项回归测试；编写临时 Playwright 脚本完成修复前复现与修复后桌面/窄屏对抗验证；整理提交、PR 正文与评审回复。
+- **AI 参与比例估计：** 80%
+- **人工审核：** 成员 D 审阅代码改动、独立复审与 PR `#94` 评审修订、并发状态边界、浏览器复现与回归验证结果，并授权登记使用记录、推送分支与回复复审。编号顺延至 `AI-D-015`，避免与 `PR #92` 已占用的 `AI-D-014` 冲突。
+- **验证方式与结果：** 运行 `pnpm --dir frontend typecheck`、`pnpm --dir frontend test`（`100/100` 通过）、`pnpm --dir frontend build` 与 `git diff --check` 全部通过；在无头 Chromium（`1366×768` 与 `390×844`）通过隔离静态构建与路由拦截完成修复前复现及修复后全部对抗场景验证（建课/改名 `503` 与重试挂起期间保留禁用态「正在刷新…」反馈、跨标签页改名后重试同步输入框与脏草稿冲突提示、按课程 ID 隔离刷新提示、改名错误与刷新错误共存、慢 `GET` 读-写乱序防护、写后刷新 `401` 退登清数据及窄屏无横向溢出），未触碰共享环境或真实数据库。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** ① 初版中 `upsertCreatedCourse()` 位于 `createdId.value` 赋值之后，调整为先更新本地列表再更新 `createdId`；② 独立复审指出 `refreshCourses()` 开始时立即清空错误字段会导致列表页与详情页错误条及「正在刷新…」按钮瞬间卸载，随即改为成功时再清空错误并补充挂起重试断言；③ 按 PR `#94` 评审意见，补充 `useCourseTitleDraft()` 区分干净态与未保存草稿以防止跨标签页刷新后误覆盖最新课程名，并将刷新失败上下文绑定 `courseId` 避免切入其他课程时残留上一课改名提示。
+
 
 ## 7. 迭代检查与违规处理
 
