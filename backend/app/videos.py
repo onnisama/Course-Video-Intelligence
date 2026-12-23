@@ -30,7 +30,7 @@ def _published_in_course(course_id: UUID) -> sa.ColumnElement[bool]:
 
 def list_published_videos(engine: Engine, course_id: UUID) -> list[RowMapping]:
     """返回本课已发布视频的学生端列表字段。"""
-    statement = sa.select(_COLUMNS.video_id, _COLUMNS.title, _COLUMNS.video_status).where(
+    statement = sa.select(_COLUMNS.video_id, _COLUMNS.title, _COLUMNS.video_status, _COLUMNS.duration_seconds).where(
         _published_in_course(course_id),
     ).order_by(_COLUMNS.uploaded_at.desc(), _COLUMNS.video_id.asc())
     with engine.connect() as connection:

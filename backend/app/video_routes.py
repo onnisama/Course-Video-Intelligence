@@ -367,9 +367,7 @@ def create_video_router(
     def list_published(course_id: UUID, response: Response, session: PublishedVideoSession) -> PublishedCourseVideoList:
         rows = videos.list_published_videos(session.engine, course_id)
         response.headers.update(auth_routes.NO_STORE)
-        return PublishedCourseVideoList(
-            items=[PublishedCourseVideo.model_validate({**row, "duration_seconds": None}) for row in rows],
-        )
+        return PublishedCourseVideoList(items=[PublishedCourseVideo.model_validate(row) for row in rows])
 
     @router.get(
         "/{course_id}/videos/{video_id}/playback",

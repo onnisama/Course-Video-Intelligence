@@ -1,29 +1,21 @@
-"""#86 内部生成步骤。只返回完整的候选内容，写库与任务完成确认由后续步骤执行。"""
+"""#86 媒体处理步骤。后台任务由 generation_runner.run_generation 统一接收。"""
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
-from typing import Annotated, BinaryIO, Literal, Protocol, TypedDict
+from typing import Annotated, BinaryIO, Protocol, TypedDict
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from app.generation_tasks import GenerationRequest
+from app.generation_worker import CheckSend, DispatchAction
 from app.media_tools import AudioTiming, MediaError, extract_audio
+from app.processing_authorization import DataCategory, ProcessingAuthorizationError, Service
 from app.video_playback import VideoMediaUnavailable, open_media
-
-
-@dataclass(frozen=True, kw_only=True)
-class GenerationRequest:
-    task_id: UUID
-    video_id: UUID
-    course_id: UUID
-    storage_key: str = field(repr=False)
-    attempt_no: int
-    authorization_id: UUID
-    services: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -61,6 +53,24 @@ class GenerationError(Exception):
         self.failure_reason = reason
 
 
+class DispatchStopped(Exception):
+    """任务已过期或已有结果，调用方不应把它记成生成失败。"""
+
+    def __init__(self, action: DispatchAction) -> None:
+        super().__init__(action)
+        self.action = action
+
+
+def authorization_failure(error: ProcessingAuthorizationError) -> GenerationError:
+    # 仅允许固定提示进入任务记录，不能回传底层异常或第三方响应。
+    reason = {
+        "AUTHORIZATION_MISSING": "外发授权缺失、已撤销或已被续签替换，请重新确认授权后使用原视频重试。",
+        "AUTHORIZATION_EXPIRED": "外发授权已过期，请续签后使用原视频重试。",
+        "AUTHORIZATION_SCOPE_INSUFFICIENT": "外发授权范围不足，请确认语音识别和章节生成授权后重试。",
+    }.get(error.code, "暂时无法核对外发授权，请稍后重试。")
+    return GenerationError("authorization", reason)
+
+
 class NumberedText(TypedDict):
     sequence_no: int
     text: str
@@ -72,9 +82,6 @@ class SpeechRecognizer(Protocol):
 
 class ChapterGenerator(Protocol):
     def generate_chapters(self, numbered_text: list[NumberedText]) -> object: ...
-
-
-CheckSend = Callable[[GenerationRequest, str, str], None]
 
 
 class _ProviderItem(BaseModel):
@@ -138,14 +145,19 @@ def _chapters(raw: object, segments: tuple[SubtitleSegment, ...]) -> tuple[Chapt
 
 
 def _send(
-    request: GenerationRequest, check_send: CheckSend, service: Literal["asr", "llm"],
+    request: GenerationRequest, check_send: CheckSend, service: Service,
     send: Callable[[], object],
 ) -> object:
-    category, label = ("audio", "语音识别") if service == "asr" else ("subtitle_text", "章节生成")
+    category: DataCategory = "audio" if service == "asr" else "subtitle_text"
+    label = "语音识别" if service == "asr" else "章节生成"
     try:
-        # 约定成功返回 None，拒绝时抛出 PermissionError。未知返回值也不能放行。
+        # A 的校验成功时返回 None。异常或意外返回值一律停止外发。
         if check_send(request, service, category) is not None:
             raise PermissionError
+    except DispatchStopped:
+        raise
+    except ProcessingAuthorizationError as exc:
+        raise authorization_failure(exc) from None
     except PermissionError:
         raise GenerationError("authorization", f"{label}授权不足，请重新确认授权。") from None
     except Exception:

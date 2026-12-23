@@ -273,11 +273,28 @@ ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=25" -f lavfi -i "sine=frequency=
 
 ### 本地验证字幕与章节生成（#86）
 
-安装后端开发依赖并确认 `ffmpeg`、`ffprobe` 在 PATH 中后，在 `backend/` 运行 `python -m pytest -q -rs tests/test_video_generation.py`。缺少媒体工具时，真实媒体用例会跳过。测试使用临时目录，无需数据库或 AI 服务密钥。
+安装后端开发依赖并将 `ffmpeg`、`ffprobe` 加入 PATH，在 `backend/` 运行以下命令。测试使用临时目录和隔离的 SQLite 内存库，无需共享数据库或 AI 服务密钥。缺少媒体工具时，带样片的测试会跳过。
 
-其中 `test_generate_12s_sample` 用 FFmpeg 合成 12 秒的 H.264/AAC 测试图与提示音，实际探测视频时长并提取单声道 16 kHz WAV。[模拟服务](backend/tests/generation_sample.py)返回两条固定字幕（0–5 秒、5–12 秒）和一个章节（0–12 秒）。该样例验证处理顺序与时间换算，无法衡量真实语音识别和摘要质量。
+```bash
+python -m pytest -q -rs tests/test_video_generation.py tests/test_generation_runner.py tests/test_generation_tasks.py tests/test_processing_authorization.py
+```
 
-后端内部入口 [`generate_content`](backend/app/video_generation.py) 在识别和生成章节前分别调用传入的授权校验函数。所有字幕、章节和摘要通过校验后才返回整批候选内容。本阶段尚未接入任务派发、真实外发授权、结果入库或审核状态更新。
+[接口联调测试](backend/tests/test_generation_tasks.py)中的 `test_media_handoff` 将 12 秒合成 MP4 上传到课程，先验证无授权时拒绝创建任务，再确认授权并发起生成。FFmpeg 实际提取单声道 16 kHz 音频。[模拟服务](backend/tests/generation_sample.py)返回两条字幕（0–5 秒、5–12 秒）和一个带摘要的章节（0–12 秒）。任务成功后，视频进入待审核，教师可分段预览原视频。其余场景验证语音识别超时、转写后撤权、原视频重试和回报中断恢复。
+
+**联调配置**
+
+- PostgreSQL 需先应用 [0007 任务迁移](backend/alembic/versions/0007_generation_tasks.py) 和 [0008 内容迁移](backend/alembic/versions/0008_generation_content.py)。旧视频的时长保留为 `NULL`。在独立的本地测试库运行 `python -m alembic upgrade head` 后，用 `python -m alembic current --check-heads` 检查版本。
+- 测试通过 `create_app(generation_processor=partial(run_generation, asr=asr, llm=llm))` 注入模拟服务。默认启动不启用模拟服务。未配置处理器时，满足受理条件的生成请求返回 `503 VIDEO_SERVICE_UNAVAILABLE`，不创建任务。服务商、模型和超时参数仍待团队确认。
+- 首次生成和原视频重试共用 [`run_generation`](backend/app/generation_runner.py)。任务模块在受理事务提交后派发请求，处理器在发送音频、发送字幕前分别核对当前尝试并调用 `check_send`。续签只对新尝试生效。
+
+| 处理器返回值 | 任务模块的处理 |
+|---|---|
+| `GenerationSuccess` | 时长、字幕和章节已整批提交。核对视频、任务、批次、数量和时间范围后，同时将任务标为成功、视频转为待审核。 |
+| `GenerationFailure` | 保存可向教师展示的失败原因，保留草稿和原视频。重试创建新任务。 |
+| `ignored` | 重复或过期的派发直接结束，不改状态。 |
+| `reconcile` | 已有内容或提交结果不确定，由恢复任务核对数据库。恢复前不重发、不开放审核。 |
+
+[处理器测试](backend/tests/test_generation_runner.py)另行验证进程内重复派发、批次约束和事务回滚。联调样片只验证处理流程，真实转写和摘要质量需在服务接入后评估。
 
 ### 持续集成
 

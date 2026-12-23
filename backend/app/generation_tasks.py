@@ -1,6 +1,6 @@
 """首次生成、原视频重试和任务状态的持久化。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID, uuid4
@@ -31,7 +31,7 @@ class GenerationRequest:
     task_id: UUID
     video_id: UUID
     course_id: UUID
-    storage_key: str
+    storage_key: str = field(repr=False)
     attempt_no: int
     authorization_id: UUID
     services: tuple[processing_authorization.Service, ...] = ("asr", "llm")

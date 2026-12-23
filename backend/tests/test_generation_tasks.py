@@ -1,6 +1,8 @@
 """#11、#12 与 #86 的任务受理、进度及回报回归。"""
 
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from shutil import which
 from unittest.mock import Mock
 from uuid import UUID, uuid4
 
@@ -9,7 +11,9 @@ import pytest
 import sqlalchemy as sa
 
 from app import auth, auth_routes, courses, generation_tasks, generation_worker, models, permissions, processing_authorization
+from app.generation_runner import run_generation
 from app.main import create_app
+from tests.generation_sample import SampleASR, SampleLLM, make_sample
 from tests.support import add_course, add_video
 
 _ORIGIN = "http://127.0.0.1:5173"
@@ -23,20 +27,18 @@ _TASKS = models.generation_tasks
 
 
 @pytest.fixture
-def scenario(engine, monkeypatch, tmp_path):
+def teacher_course(engine, monkeypatch, tmp_path):
     monkeypatch.setattr(auth_routes, "_auth_engine", lambda: engine)
     monkeypatch.setattr(generation_worker, "get_engine", lambda: engine)
     monkeypatch.setenv("VIDEO_STORAGE_DIR", str(tmp_path))
-    # 复刻 #86 已约定的只读批次字段，不给正式数据库增加媒体处理表。
-    with engine.begin() as conn:
-        conn.exec_driver_sql("ALTER TABLE videos ADD COLUMN duration_seconds FLOAT")
-        columns = "generation_task_id CHAR(32), video_id CHAR(32), start_seconds FLOAT, end_seconds FLOAT"
-        conn.exec_driver_sql(f"CREATE TABLE subtitle_segments ({columns}, text TEXT)")
-        conn.exec_driver_sql(f"CREATE TABLE chapters ({columns}, title TEXT, summary TEXT)")
-
     teacher = auth.create_account(engine, "generation-teacher", _PASSWORD)
     permissions.grant_course_creation_permission(engine, teacher.id)
-    course_id = add_course(engine, teacher)
+    return teacher, add_course(engine, teacher)
+
+
+@pytest.fixture
+def scenario(engine, teacher_course, tmp_path):
+    teacher, course_id = teacher_course
     video_id = add_video(engine, course_id, teacher.id)
     source = tmp_path / str(course_id) / f"{video_id}.mp4"
     source.parent.mkdir()
@@ -79,19 +81,15 @@ def _attempts(engine):
 
 def _persist_batch(engine, request, *, end=12, summary="合成摘要"):
     with engine.begin() as conn:
-        conn.execute(sa.text("UPDATE videos SET duration_seconds=12 WHERE video_id=:video"), {
-            "video": request.video_id.hex,
-        })
-        for table, values in (
-            ("subtitle_segments", {"text": "合成字幕"}),
-            ("chapters", {"title": "合成章节", "summary": summary}),
-        ):
-            fields = ", ".join(values)
-            placeholders = ", ".join(f":{field}" for field in values)
-            conn.execute(sa.text(
-                f"INSERT INTO {table} (generation_task_id, video_id, start_seconds, end_seconds, {fields})"
-                f" VALUES (:task, :video, 0, :end, {placeholders})"
-            ), {"task": request.task_id.hex, "video": request.video_id.hex, "end": end, **values})
+        conn.execute(models.videos.update().where(models.videos.c.video_id == request.video_id).values(
+            duration_seconds=12,
+        ))
+        common = dict(
+            generation_task_id=request.task_id, video_id=request.video_id, sequence_no=1,
+            start_seconds=0, end_seconds=end, updated_at=datetime.now(UTC),
+        )
+        conn.execute(models.subtitle_segments.insert().values(**common, segment_id=uuid4(), text="合成字幕"))
+        conn.execute(models.chapters.insert().values(**common, chapter_id=uuid4(), title="合成章节", summary=summary))
     return generation_worker.GenerationSuccess(request.task_id, 1, 1, 12)
 
 
@@ -104,6 +102,101 @@ def test_get_without_task_and_unconfigured_processor_does_not_create_task(engine
         _conflict(http.post(url + "/generation", headers=_HEADERS), "VIDEO_SERVICE_UNAVAILABLE", 503)
         _conflict(http.post(url + "/generation/retry", headers=_HEADERS), "TASK_NOT_RETRYABLE")
     assert not _attempts(engine)
+
+
+@pytest.fixture(scope="module")
+def sample_mp4(tmp_path_factory):
+    if not all(which(tool) for tool in ("ffmpeg", "ffprobe")):
+        pytest.skip("合成样片需要 FFmpeg 和 FFprobe")
+    source = tmp_path_factory.mktemp("sample") / "generation.mp4"
+    make_sample(source)
+    return source.read_bytes()
+
+
+@pytest.mark.parametrize("case", ["first", "asr_timeout", "revoked", "lost_callback"])
+def test_media_handoff(engine, teacher_course, tmp_path, sample_mp4, monkeypatch, case):
+    """#86 与 #11/#12 的真实接口交接。仅模拟外部服务及指定故障。"""
+    teacher, course_id = teacher_course
+    asr, llm = Mock(wraps=SampleASR()), Mock(wraps=SampleLLM())
+    processor = partial(run_generation, asr=asr, llm=llm)
+    for name in ("FFMPEG_PATH", "FFPROBE_PATH", "VIDEO_MAX_UPLOAD_BYTES"):
+        monkeypatch.delenv(name, raising=False)
+    with _client(processor) as http:
+        _login(http, teacher)
+        videos = f"/api/courses/{course_id}/videos"
+        upload = http.post(videos, headers=_HEADERS, files={"file": ("test.mp4", sample_mp4, "video/mp4")})
+        assert upload.status_code == 201
+        video_id = UUID(upload.json()["video_id"])
+        url = f"{videos}/{video_id}"
+        generate = url + "/generation"
+        _conflict(http.post(generate, headers=_HEADERS), "AUTHORIZATION_MISSING")
+        assert not _attempts(engine)
+        asr.transcribe.assert_not_called()
+        llm.generate_chapters.assert_not_called()
+        original_auth = _authorize(http, url)
+
+        def revoke_after_asr(audio):
+            lines = SampleASR().transcribe(audio)
+            processing_authorization.revoke_authorization(engine, course_id, video_id, teacher.id)
+            return lines
+
+        if case == "asr_timeout":
+            asr.transcribe.side_effect = TimeoutError()
+        if case == "revoked":
+            asr.transcribe.side_effect = revoke_after_asr
+        with monkeypatch.context() as patch:
+            if case == "lost_callback":
+                lost = Mock(side_effect=sa.exc.SQLAlchemyError("模拟回报中断"))
+                patch.setattr(generation_worker, "record_outcome", lost)
+            first = http.post(generate, headers=_HEADERS)
+        assert first.status_code == 202
+        current = http.get(generate).json()
+        if case == "lost_callback":
+            lost.assert_called_once()
+            assert current["generation"]["progress"] == "processing" and current["video_status"] == "draft"
+            _conflict(http.post(generate + "/retry", headers=_HEADERS), "TASK_IN_PROGRESS")
+            assert http.get(url + "/preview").status_code == 404
+            assert generation_worker.recover_processing_tasks(engine) == 1
+            assert generation_worker.recover_processing_tasks(engine) == 0
+        elif case in ("asr_timeout", "revoked"):
+            assert current["generation"]["progress"] == "failed" and current["video_status"] == "draft"
+            assert ("语音识别超时" if case == "asr_timeout" else "已撤销") in current["generation"]["failure_reason"]
+            llm.generate_chapters.assert_not_called()
+            if case == "revoked":
+                _conflict(http.post(generate + "/retry", headers=_HEADERS), "AUTHORIZATION_MISSING")
+            renewed = _authorize(http, url)
+            asr.transcribe.side_effect = None
+            retry = http.post(generate + "/retry", headers=_HEADERS)
+            assert retry.status_code == 202 and retry.json()["attempt_no"] == 2
+            assert retry.json()["task_id"] != first.json()["task_id"]
+            assert [task.authorization_id for task in _attempts(engine)] == [original_auth, renewed]
+
+        completed = http.get(generate).json()
+        assert completed["generation"]["progress"] == "succeeded" and completed["video_status"] == "pending_review"
+        preview = http.get(url + "/preview", headers={"Range": "bytes=0-31"})
+        assert preview.status_code == 206 and preview.content == sample_mp4[:32]
+        assert preview.headers["content-range"] == f"bytes 0-31/{len(sample_mp4)}"
+        _conflict(http.post(generate + "/retry", headers=_HEADERS), "TASK_NOT_RETRYABLE")
+        assert asr.transcribe.call_count == (2 if case in ("asr_timeout", "revoked") else 1)
+        assert llm.generate_chapters.call_count == 1
+        assert (tmp_path / str(course_id) / f"{video_id}.mp4").read_bytes() == sample_mp4
+        with engine.connect() as db:
+            assert db.scalar(sa.select(models.videos.c.duration_seconds).where(models.videos.c.video_id == video_id)) == 12
+            for table, count in ((models.subtitle_segments, 2), (models.chapters, 1)):
+                entries = db.execute(sa.select(table).where(table.c.video_id == video_id)).all()
+                assert len(entries) == count
+                assert all(row.confirmation == "pending" and row.version == 1
+                           and str(row.generation_task_id) == completed["generation"]["task_id"] for row in entries)
+
+
+def test_unknown_outcome_warns_without_leaking_payload_or_marking_failed(engine, scenario, caplog):
+    with _client(Mock(return_value="private result")) as http:
+        _login(http, scenario[0])
+        url = _url(scenario)
+        _authorize(http, url)
+        assert http.post(url + "/generation", headers=_HEADERS).status_code == 202
+        assert http.get(url + "/generation").json()["generation"]["progress"] == "processing"
+    assert "Unknown generation outcome" in caplog.text and "private result" not in caplog.text
 
 
 def test_start_dispatches_after_commit_and_success_opens_review(engine, scenario):
@@ -310,7 +403,7 @@ def test_recovery_validates_database_batch_and_never_dispatches(engine, scenario
         request = processor.call_args.args[0]
         if batch != "missing":
             _persist_batch(engine, request, end=13 if batch == "bad_end" else 12,
-                           summary="" if batch == "missing_summary" else "合成摘要")
+                           summary="\t" if batch == "missing_summary" else "合成摘要")
         assert generation_worker.recover_processing_tasks(engine, timedelta(0)) == 1
         assert generation_worker.recover_processing_tasks(engine, timedelta(0)) == 0
         status = http.get(url + "/generation").json()
