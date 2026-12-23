@@ -128,6 +128,28 @@ erDiagram
 - 新授权的 `purpose` 存固定用途代码。查询仍可读取历史文本，外发校验只接受符合本次任务的用途。
 - `(authorization_id, video_id)` 唯一，供后续生成任务引用同一视频的授权。 [数据库总体设计 §3.4](数据库总体设计.md#34-外发授权约束) · [Issue #26](https://github.com/onnisama/Course-Video-Intelligence/issues/26)
 
+## 视频生成尝试
+
+```mermaid
+erDiagram
+    videos ||--o{ generation_tasks : "生成尝试"
+    external_processing_authorizations ||--o{ generation_tasks : "本次授权"
+    generation_tasks {
+        uuid task_id PK
+        uuid video_id FK
+        uuid authorization_id FK
+        integer attempt_no
+        text progress
+        text failure_reason "仅失败时填写"
+        timestamptz started_at
+        timestamptz finished_at "结束前为空"
+    }
+```
+
+- [0007 迁移](../../backend/alembic/versions/0007_generation_tasks.py)在授权表之后创建任务表。`(authorization_id, video_id)` 复合外键保证任务与授权属于同一视频。
+- `(video_id, attempt_no)` 唯一，按最大尝试序号查询当前任务。部分唯一索引保证同一视频最多一个 `processing` 任务。
+- `(task_id, video_id)` 唯一，供 #86 的字幕及章节关联同一个任务批次。视频业务状态仍由 `videos.video_status` 保存。
+
 ## 更新方式
 
 新增功能涉及表或关系时，先在对应 Issue 写清变更范围，再更新此图并关联设计评审。实现 PR 引用对应的设计，提交 Alembic 迁移和约束测试。图中使用实现采用的表名与列名。涉及接口变化时，同步更新 [OpenAPI 契约](openapi.yaml)。
