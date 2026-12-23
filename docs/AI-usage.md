@@ -645,7 +645,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 保留 main 与 dev 两套 AI 记录并按成员、编号合并；按 C 的评审意见将 PR 正文的 `Closes` 改为普通关联，待 v0.1 Release 后统一关闭相关 Issue。
 
-##### AI-A-029｜外发授权与生成任务详细设计及迭代计划（#85）
+##### AI-A-032｜外发授权与生成任务详细设计及迭代计划（#85）
 
 - **日期：** 2026-12-20
 - **项目阶段：** v0.2 详细设计与课前准备
@@ -658,7 +658,6 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **验证方式与结果：** 对 34 个 Markdown 文件检查 274 条相对链接，0 条断链、0 条缺失锚点；`git diff --check` 通过；`backend/.venv/Scripts/python.exe docs/design/check_openapi.py` 输出 `openapi.yaml: OK`。本轮仅改文档，未运行后端/前端业务测试，也未修改 GitHub Milestone。
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 将 C 待确认的失败原因口径写为“可展示的安全中文说明，不存原始错误”；与 C/D 对齐 `videos → generation_tasks` 锁顺序；给出候选阈值 `GENERATION_TASK_TIMEOUT_SECONDS=1800`、`GENERATION_RECOVERY_INTERVAL_SECONDS=60`，明确其为待联调校准的初值。未擅自设置 Milestone Due date 或补挂 Issue。
-
 
 #### 成员 B：
 
