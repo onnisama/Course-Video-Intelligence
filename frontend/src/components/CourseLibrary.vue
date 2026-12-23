@@ -6,8 +6,11 @@ import CourseCover from './CourseCover.vue'
 
 const props = defineProps<{
   courses: CourseListItem[]
+  hasLoaded: boolean
   loading: boolean
+  refreshing: boolean
   error: string
+  refreshError: string
   creating: boolean
   createError: string
   createdId: string | null
@@ -15,6 +18,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   open: [course: CourseListItem]
   retry: []
+  'retry-refresh': []
   create: [title: string]
   'clear-error': []
 }>()
@@ -24,6 +28,7 @@ const cards = ref<HTMLUListElement>()
 const ordered = computed(() => newestFirst(props.courses, props.createdId))
 const createdHere = ref(false)
 const expanded = ref(new Set<string>())
+const visibleError = computed(() => props.refreshError || props.error)
 
 function toggleTitle(id: string) {
   if (expanded.value.has(id)) expanded.value.delete(id)
@@ -36,13 +41,10 @@ function openDialog() {
   dialog.value?.showModal()
 }
 
-watch(() => props.createdId, () => {
-  createdHere.value = true
+watch(() => props.createdId, async nextId => {
+  createdHere.value = Boolean(nextId)
+  if (!nextId) return
   dialog.value?.close()
-})
-
-watch(() => props.loading, async loading => {
-  if (loading || !createdHere.value || props.error) return
   await nextTick()
   cards.value?.querySelector<HTMLElement>('[data-created]')?.focus()
 })
@@ -60,48 +62,56 @@ watch(() => props.loading, async loading => {
   </header>
 
   <p v-if="loading" class="state" role="status">正在加载课程…</p>
-  <div v-else-if="error" class="error retry" role="alert">
-    <span>{{ createdHere ? '课程已创建。' : '' }}{{ error }}</span>
-    <button class="link" @click="emit('retry')">重试</button>
+  <div v-else-if="!hasLoaded && !courses.length && visibleError" class="error retry" role="alert">
+    <span>{{ visibleError }}</span>
+    <button class="link" type="button" :disabled="refreshing" @click="emit('retry')">重试</button>
   </div>
-  <div v-else-if="!courses.length" class="blank" role="status">
-    <svg viewBox="0 0 144 96" width="144" fill="var(--paper)" stroke="currentColor" stroke-width="2" aria-hidden="true">
-      <ellipse cx="72" cy="82" rx="65" ry="8" fill="var(--surface)" stroke="none"/>
-      <rect x="34" y="13" width="76" height="60" rx="8" transform="rotate(-12 72 43)" fill="var(--accent-soft)"/>
-      <rect x="38" y="23" width="78" height="58" rx="8"/>
-      <path d="M70 40l18 11-18 11z" fill="currentColor"/>
-    </svg>
-    <h2>暂无课程</h2>
-    <p class="hint">教师可以新建课程。加入课程后，你就能在这里看到它。</p>
-  </div>
-  <ul v-else ref="cards" class="library">
-    <li v-for="course in ordered" :key="course.id" tabindex="-1"
-        :data-created="createdHere && course.id === createdId ? '' : undefined">
-      <CourseCover :title="course.title" />
-      <div class="details">
-        <div class="name">
-          <div>
-            <h2 :class="{ abbreviated: course.title.length > 24 && !expanded.has(course.id) }">{{ course.title }}</h2>
-            <button v-if="course.title.length > 24" class="link" :aria-expanded="expanded.has(course.id)"
-                    @click="toggleTitle(course.id)">
-              {{ expanded.has(course.id) ? '收起' : '查看完整课名' }}
-            </button>
+  <template v-else>
+    <div v-if="visibleError" class="error retry retry-banner" role="alert">
+      <span>{{ visibleError }}</span>
+      <button class="link" type="button" :disabled="refreshing" @click="emit('retry-refresh')">
+        {{ refreshing ? '正在刷新…' : '重试' }}
+      </button>
+    </div>
+    <div v-if="!courses.length" class="blank" role="status">
+      <svg viewBox="0 0 144 96" width="144" fill="var(--paper)" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <ellipse cx="72" cy="82" rx="65" ry="8" fill="var(--surface)" stroke="none"/>
+        <rect x="34" y="13" width="76" height="60" rx="8" transform="rotate(-12 72 43)" fill="var(--accent-soft)"/>
+        <rect x="38" y="23" width="78" height="58" rx="8"/>
+        <path d="M70 40l18 11-18 11z" fill="currentColor"/>
+      </svg>
+      <h2>暂无课程</h2>
+      <p class="hint">教师可以新建课程。加入课程后，你就能在这里看到它。</p>
+    </div>
+    <ul v-else ref="cards" class="library">
+      <li v-for="course in ordered" :key="course.id" tabindex="-1"
+          :data-created="createdHere && course.id === createdId ? '' : undefined">
+        <CourseCover :title="course.title" />
+        <div class="details">
+          <div class="name">
+            <div>
+              <h2 :class="{ abbreviated: course.title.length > 24 && !expanded.has(course.id) }">{{ course.title }}</h2>
+              <button v-if="course.title.length > 24" class="link" type="button" :aria-expanded="expanded.has(course.id)"
+                      @click="toggleTitle(course.id)">
+                {{ expanded.has(course.id) ? '收起' : '查看完整课名' }}
+              </button>
+            </div>
+            <span class="badge" :data-role="course.role">{{ roleLabel(course.role) }}</span>
           </div>
-          <span class="badge" :data-role="course.role">{{ roleLabel(course.role) }}</span>
+          <p class="hint">
+            <span v-if="createdHere && course.id === createdId" role="status">新建成功</span>
+            <time v-if="courseDate(course.createdAt)" :datetime="course.createdAt">{{ courseDate(course.createdAt) }} 创建</time>
+          </p>
+          <a v-if="course.role === 'student'" class="secondary" :href="'?course=' + encodeURIComponent(course.id)"
+             :aria-label="'进入课程 ' + course.title">进入课程</a>
+          <button v-else class="secondary" type="button" :aria-label="(course.role === 'teacher' ? '管理课程 ' : '查看视频 ') + course.title"
+                  @click="emit('open', course)">
+            {{ course.role === 'teacher' ? '管理课程' : '查看视频' }}
+          </button>
         </div>
-        <p class="hint">
-          <span v-if="createdHere && course.id === createdId" role="status">新建成功</span>
-          <time v-if="courseDate(course.createdAt)" :datetime="course.createdAt">{{ courseDate(course.createdAt) }} 创建</time>
-        </p>
-        <a v-if="course.role === 'student'" class="secondary" :href="'?course=' + encodeURIComponent(course.id)"
-           :aria-label="'进入课程 ' + course.title">进入课程</a>
-        <button v-else class="secondary" :aria-label="(course.role === 'teacher' ? '管理课程 ' : '查看视频 ') + course.title"
-                @click="emit('open', course)">
-          {{ course.role === 'teacher' ? '管理课程' : '查看视频' }}
-        </button>
-      </div>
-    </li>
-  </ul>
+      </li>
+    </ul>
+  </template>
 
   <dialog ref="dialog" aria-labelledby="create-heading" @cancel="creating && $event.preventDefault()">
     <CourseCover title="" />
@@ -128,6 +138,8 @@ watch(() => props.loading, async loading => {
   justify-content: space-between;
   gap: var(--s3);
 }
+.retry { flex-wrap: wrap; }
+.retry-banner { margin-bottom: var(--s4); }
 .library-head { margin-bottom: var(--s6); }
 .library {
   display: grid;

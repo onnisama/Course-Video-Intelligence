@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import {
   ApiError,
@@ -51,9 +51,22 @@ const {
   onAuthenticated: handleRestoredSession,
   isLoginPending: () => loggingIn.value,
 })
-const { courses, coursesLoading, coursesError, loadCourses, resetCourses } = useCourseList(
+const {
+  courses,
+  hasLoaded: coursesLoaded,
+  coursesLoading,
+  coursesRefreshing,
+  coursesError,
+  coursesRefreshError,
+  loadCourses,
+  refreshCourses,
+  upsertCreatedCourse,
+  applyRenamedCourse,
+  resetCourses,
+} = useCourseList(
   listCourses, isCurrentSession, handleCourseSessionError,
 )
+const courseListError = computed(() => coursesRefreshError.value || coursesError.value)
 let courseSessionId = 0
 const createError = ref('')
 const createdId = ref<string | null>(null)
@@ -71,6 +84,10 @@ const {
 
 const studentVerified = ref(false)
 const currentRole = computed(() => studentVerified.value ? 'student' : selectedCourse.value?.role)
+
+watch(selectedCourse, (course) => {
+  if (!course && selectedCourseId.value !== null) closeCourse()
+})
 
 function resetCourseSession(): void {
   studentVerified.value = false
@@ -187,8 +204,9 @@ async function submitCreate(title: string): Promise<void> {
   try {
     const created = await createCourse(title)
     if (session !== courseSessionId || !isCurrentSession()) return
+    upsertCreatedCourse(created)
     createdId.value = created.id
-    await loadCourses()
+    await refreshCourses('create')
   } catch (failure) {
     if (session !== courseSessionId || !isCurrentSession()) return
     if (handleCourseSessionError(failure)) return
@@ -236,12 +254,12 @@ async function submitRename(course: CourseListItem): Promise<void> {
   const session = courseSessionId
   savingId.value = course.id
   renameError.value = ''
-  coursesError.value = ''
   try {
     const updated = await renameCourse(course.id, title)
     if (session !== courseSessionId || !isCurrentSession()) return
-    editingTitle.value = updated.title
-    await loadCourses()
+    applyRenamedCourse(updated)
+    if (selectedCourseId.value === course.id) editingTitle.value = updated.title
+    await refreshCourses('rename')
   } catch (failure) {
     if (session !== courseSessionId || !isCurrentSession()) return
     if (handleCourseSessionError(failure)) return
@@ -254,6 +272,11 @@ async function submitRename(course: CourseListItem): Promise<void> {
   } finally {
     if (session === courseSessionId) savingId.value = null
   }
+}
+
+async function retryCoursesRefresh(): Promise<void> {
+  if (coursesRefreshing.value || coursesLoading.value || savingId.value) return
+  await refreshCourses()
 }
 
 onMounted(() => {
@@ -315,7 +338,7 @@ onBeforeUnmount(() => {
     <StudentCourses v-if="studentCourseId !== null"
                     :key="user.id" :course-id="studentCourseId" @verified="studentVerified = $event"
                     @session-expired="handleSessionExpired" />
-    <section v-else class="courses" aria-labelledby="courses-title" :aria-busy="coursesLoading">
+    <section v-else class="courses" aria-labelledby="courses-title" :aria-busy="coursesLoading || coursesRefreshing">
       <header v-if="selectedCourse" class="courses-head">
         <h1 id="courses-title">{{ selectedCourse.title }}</h1>
       </header>
@@ -334,6 +357,20 @@ onBeforeUnmount(() => {
             {{ savingId ? '保存中…' : '保存' }}
           </button>
         </form>
+        <div v-if="renameError || courseListError" class="course-feedback">
+          <p v-if="renameError" class="error" role="alert">{{ renameError }}</p>
+          <div v-if="courseListError" class="error course-retry" role="alert">
+            <span>{{ courseListError }}</span>
+            <button
+              class="link"
+              type="button"
+              :disabled="coursesRefreshing || coursesLoading || !!savingId"
+              @click="retryCoursesRefresh"
+            >
+              {{ coursesRefreshing ? '正在刷新…' : '重试' }}
+            </button>
+          </div>
+        </div>
         <CourseVideos
           :key="`videos-${selectedCourse.id}`"
           :user-id="user.id"
@@ -345,10 +382,11 @@ onBeforeUnmount(() => {
         <CourseMembersPanel v-if="selectedCourse.role === 'teacher'"
                             :key="`members-${selectedCourse.id}`" :course-id="selectedCourse.id" />
       </section>
-      <CourseLibrary v-else :key="courseSessionId" :courses="courses" :loading="coursesLoading"
-                     :error="coursesError" :creating="creating" :create-error="createError" :created-id="createdId"
-                     @open="openCourse" @retry="loadCourses" @create="submitCreate" @clear-error="createError = ''" />
-      <p v-if="selectedCourse && (renameError || coursesError)" class="error" role="alert">{{ renameError || coursesError }}</p>
+      <CourseLibrary v-else :key="courseSessionId" :courses="courses" :has-loaded="coursesLoaded"
+                     :loading="coursesLoading" :refreshing="coursesRefreshing" :error="coursesError"
+                     :refresh-error="coursesRefreshError" :creating="creating" :create-error="createError"
+                     :created-id="createdId" @open="openCourse" @retry="loadCourses"
+                     @retry-refresh="retryCoursesRefresh" @create="submitCreate" @clear-error="createError = ''" />
     </section>
 
   </main>
@@ -414,6 +452,15 @@ onBeforeUnmount(() => {
 .inline-form label { flex: none; }
 .inline-form input { max-width: 360px; }
 .workspace .error { margin-block: var(--s4); }
+.course-feedback { display: grid; gap: var(--s3); margin-block: var(--s4); }
+.course-feedback .error { margin-block: 0; }
+.course-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
 @media (max-width: 900px) {
   .login { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .showcase { min-height: auto; border: none; padding: var(--s6) 7vw; }

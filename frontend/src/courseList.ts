@@ -1,6 +1,16 @@
 import { computed, ref, type Ref } from 'vue'
 
-import type { CourseListItem, CourseRole, UserIdentity } from './api'
+import type { Course, CourseListItem, CourseRole, UserIdentity } from './api'
+
+export type CourseRefreshReason = 'create' | 'rename'
+
+const DEFAULT_LOAD_ERROR = '暂时无法加载课程列表，请稍后重试。'
+
+function formatRefreshError(reason: CourseRefreshReason | null): string {
+  if (reason === 'create') return '课程已创建，但暂时无法同步最新课程列表，请稍后重试。'
+  if (reason === 'rename') return '课程名称已保存，但暂时无法同步最新课程列表，请稍后重试。'
+  return DEFAULT_LOAD_ERROR
+}
 
 const ROLE_LABELS: Record<CourseRole, string> = { teacher: '教师', ta: '助教', student: '学生' }
 
@@ -18,24 +28,38 @@ export function useCourseList(
   handleSessionError?: (failure: unknown) => boolean,
 ) {
   const courses = ref<CourseListItem[]>([])
+  const hasLoaded = ref(false)
   const coursesLoading = ref(false)
+  const coursesRefreshing = ref(false)
   const coursesError = ref('')
+  const coursesRefreshError = ref('')
   let requestId = 0
+  let pendingRefreshReason: CourseRefreshReason | null = null
+
+  function invalidatePendingRequests(): void {
+    requestId++
+    coursesLoading.value = false
+    coursesRefreshing.value = false
+  }
 
   async function loadCourses(): Promise<boolean> {
     if (!isCurrentSession()) return false
     const currentRequest = ++requestId
+    pendingRefreshReason = null
     coursesLoading.value = true
+    coursesRefreshing.value = false
     coursesError.value = ''
+    coursesRefreshError.value = ''
     try {
       const result = await fetchCourses()
       if (currentRequest !== requestId || !isCurrentSession()) return false
       courses.value = result
+      hasLoaded.value = true
       return true
     } catch (failure) {
       if (currentRequest === requestId && isCurrentSession()) {
         if (handleSessionError?.(failure)) return false
-        coursesError.value = '暂时无法加载课程列表，请稍后重试。'
+        coursesError.value = DEFAULT_LOAD_ERROR
       }
       return false
     } finally {
@@ -43,14 +67,90 @@ export function useCourseList(
     }
   }
 
-  function resetCourses(): void {
-    requestId++
-    courses.value = []
-    coursesError.value = ''
+  async function refreshCourses(reason?: CourseRefreshReason): Promise<boolean> {
+    if (!isCurrentSession()) return false
+    const currentRequest = ++requestId
+    if (reason !== undefined) pendingRefreshReason = reason
     coursesLoading.value = false
+    coursesRefreshing.value = true
+    try {
+      const result = await fetchCourses()
+      if (currentRequest !== requestId || !isCurrentSession()) return false
+      courses.value = result
+      hasLoaded.value = true
+      pendingRefreshReason = null
+      coursesError.value = ''
+      coursesRefreshError.value = ''
+      return true
+    } catch (failure) {
+      if (currentRequest === requestId && isCurrentSession()) {
+        if (handleSessionError?.(failure)) return false
+        const message = formatRefreshError(pendingRefreshReason)
+        if (hasLoaded.value || courses.value.length > 0) {
+          coursesError.value = ''
+          coursesRefreshError.value = message
+        } else {
+          coursesRefreshError.value = ''
+          coursesError.value = message
+        }
+      }
+      return false
+    } finally {
+      if (currentRequest === requestId) coursesRefreshing.value = false
+    }
   }
 
-  return { courses, coursesLoading, coursesError, loadCourses, resetCourses }
+  function upsertCreatedCourse(course: Course): void {
+    // Invalidate any in-flight list fetch so a stale response cannot drop the newly created course.
+    invalidatePendingRequests()
+    const createdItem: CourseListItem = { ...course, role: 'teacher' }
+    const existingIndex = courses.value.findIndex(item => item.id === course.id)
+    if (existingIndex !== -1) {
+      const next = [...courses.value]
+      next[existingIndex] = createdItem
+      courses.value = next
+      return
+    }
+    courses.value = [createdItem, ...courses.value]
+  }
+
+  function applyRenamedCourse(course: Course): void {
+    // Invalidate any in-flight list fetch so a stale response cannot revert the renamed title.
+    invalidatePendingRequests()
+    const existingIndex = courses.value.findIndex(item => item.id === course.id)
+    if (existingIndex === -1) return
+    const current = courses.value[existingIndex]
+    const next = [...courses.value]
+    next[existingIndex] = {
+      ...current,
+      title: course.title,
+      updatedAt: course.updatedAt || current.updatedAt,
+    }
+    courses.value = next
+  }
+
+  function resetCourses(): void {
+    invalidatePendingRequests()
+    pendingRefreshReason = null
+    courses.value = []
+    hasLoaded.value = false
+    coursesError.value = ''
+    coursesRefreshError.value = ''
+  }
+
+  return {
+    courses,
+    hasLoaded,
+    coursesLoading,
+    coursesRefreshing,
+    coursesError,
+    coursesRefreshError,
+    loadCourses,
+    refreshCourses,
+    upsertCreatedCourse,
+    applyRenamedCourse,
+    resetCourses,
+  }
 }
 
 export function useSelectedCourse(

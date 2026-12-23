@@ -424,3 +424,250 @@ test('旧请求及其他标签页切换身份前发出的请求返回 401 时不
   assert.equal(calls, 0)
   assert.deepEqual(state.courses.value, studentCourses)
 })
+
+test('建课成功后列表刷新 503 时保留本地新课并提供可恢复的重试状态', async () => {
+  const existing = {
+    id: 'course-1',
+    title: '软件工程基础',
+    role: 'teacher',
+    createdAt: '2026-09-01T08:00:00Z',
+    updatedAt: '2026-09-01T08:00:00Z',
+  }
+  const created = {
+    id: 'course-2',
+    title: '计算机网络',
+    createdAt: '2026-09-02T09:00:00Z',
+    updatedAt: '2026-09-02T09:00:00Z',
+  }
+  let calls = 0
+  const state = useCourseList(async () => {
+    calls++
+    if (calls === 1) return [existing]
+    if (calls === 2 || calls === 3) throw new ApiError(503, 'COURSE_UNAVAILABLE')
+    if (calls === 4) return [existing, { ...created, role: 'teacher' }]
+    throw new ApiError(503, 'COURSE_UNAVAILABLE')
+  })
+
+  assert.equal(await state.loadCourses(), true)
+  state.upsertCreatedCourse(created)
+  assert.deepEqual(state.courses.value.map(item => item.id), ['course-2', 'course-1'])
+  assert.equal(state.courses.value[0].role, 'teacher')
+
+  assert.equal(await state.refreshCourses('create'), false)
+  assert.equal(state.coursesLoading.value, false)
+  assert.equal(state.coursesRefreshing.value, false)
+  assert.equal(state.coursesError.value, '')
+  assert.match(state.coursesRefreshError.value, /课程已创建.*暂时无法同步/)
+  assert.deepEqual(state.courses.value.map(item => item.id), ['course-2', 'course-1'])
+
+  // 再次手动重试仍返回 503 时保留建课未同步上下文且不丢本地新课
+  assert.equal(await state.refreshCourses(), false)
+  assert.match(state.coursesRefreshError.value, /课程已创建.*暂时无法同步/)
+  assert.equal(state.courses.value.length, 2)
+
+  // 重试恢复成功后清空错误与建课未同步标记
+  assert.equal(await state.refreshCourses(), true)
+  assert.equal(state.coursesRefreshError.value, '')
+  assert.deepEqual(state.courses.value.map(item => item.id), ['course-1', 'course-2'])
+
+  // 后续无关刷新失败不再误提示“课程已创建”
+  assert.equal(await state.refreshCourses(), false)
+  assert.doesNotMatch(state.coursesRefreshError.value, /课程已创建/)
+  assert.match(state.coursesRefreshError.value, /暂时无法加载课程列表/)
+})
+
+test('改名成功后列表刷新 503 时同步本地标题与选中课程标题，并支持重试恢复', async () => {
+  const initial = {
+    id: 'course-1',
+    title: '旧课程名',
+    role: 'teacher',
+    createdAt: '2026-09-01T08:00:00Z',
+    updatedAt: '2026-09-01T08:00:00Z',
+  }
+  const renamed = {
+    id: 'course-1',
+    title: '新课程名',
+    createdAt: '2026-09-01T08:00:00Z',
+    updatedAt: '2026-09-03T10:00:00Z',
+  }
+  let calls = 0
+  const state = useCourseList(async () => {
+    calls++
+    if (calls === 1) return [initial]
+    if (calls === 2) throw new ApiError(503, 'COURSE_UNAVAILABLE')
+    return [{ ...renamed, role: 'teacher' }]
+  })
+
+  assert.equal(await state.loadCourses(), true)
+  const selected = useSelectedCourse(state.courses, state.loadCourses)
+  selected.openCourse(initial)
+
+  state.applyRenamedCourse(renamed)
+  assert.equal(selected.selectedCourse.value?.title, '新课程名')
+  assert.equal(selected.selectedCourse.value?.role, 'teacher')
+  assert.equal(state.courses.value[0].createdAt, initial.createdAt)
+  assert.equal(state.courses.value[0].updatedAt, renamed.updatedAt)
+
+  assert.equal(await state.refreshCourses('rename'), false)
+  assert.equal(selected.selectedCourse.value?.title, '新课程名')
+  assert.equal(state.coursesError.value, '')
+  assert.match(state.coursesRefreshError.value, /课程名称已保存.*暂时无法同步/)
+
+  assert.equal(await state.refreshCourses(), true)
+  assert.equal(state.coursesRefreshError.value, '')
+  assert.equal(selected.selectedCourse.value?.title, '新课程名')
+})
+
+test('早于建课或改名发出的慢速列表响应晚到时不能覆写本地新状态，也不卡死加载态', async () => {
+  const staleLoad = Promise.withResolvers()
+  const staleRefresh = Promise.withResolvers()
+  const responses = [staleLoad.promise, staleRefresh.promise]
+  const state = useCourseList(() => responses.shift())
+
+  const pendingLoad = state.loadCourses()
+  assert.equal(state.coursesLoading.value, true)
+
+  const created = {
+    id: 'course-new',
+    title: '新创建课程',
+    createdAt: '2026-09-02T09:00:00Z',
+    updatedAt: '2026-09-02T09:00:00Z',
+  }
+  state.upsertCreatedCourse(created)
+  assert.equal(state.coursesLoading.value, false)
+
+  staleLoad.resolve([{ id: 'course-old', title: '旧课程', role: 'teacher', createdAt: '', updatedAt: '' }])
+  assert.equal(await pendingLoad, false)
+  assert.deepEqual(state.courses.value.map(item => item.id), ['course-new'])
+
+  const pendingRefresh = state.refreshCourses()
+  assert.equal(state.coursesRefreshing.value, true)
+
+  state.applyRenamedCourse({ ...created, title: '改名后课程', updatedAt: '2026-09-03T10:00:00Z' })
+  assert.equal(state.coursesRefreshing.value, false)
+
+  staleRefresh.resolve([{ ...created, title: '旧标题', role: 'teacher' }])
+  assert.equal(await pendingRefresh, false)
+  assert.equal(state.courses.value[0].title, '改名后课程')
+})
+
+test('首次加载失败后建课成功且紧接刷新 503 时仍展示本地新课，重试成功后补齐完整列表', async () => {
+  const created = {
+    id: 'course-2',
+    title: '新课',
+    createdAt: '2026-09-02T09:00:00Z',
+    updatedAt: '2026-09-02T09:00:00Z',
+  }
+  const serverAll = [
+    { id: 'course-1', title: '历史课程', role: 'student', createdAt: '', updatedAt: '' },
+    { ...created, role: 'teacher' },
+  ]
+  let calls = 0
+  const state = useCourseList(async () => {
+    calls++
+    if (calls <= 2) throw new ApiError(503, 'COURSE_UNAVAILABLE')
+    return serverAll
+  })
+
+  assert.equal(await state.loadCourses(), false)
+  assert.equal(state.hasLoaded.value, false)
+  assert.match(state.coursesError.value, /暂时无法加载/)
+
+  state.upsertCreatedCourse(created)
+  assert.equal(await state.refreshCourses('create'), false)
+  assert.equal(state.coursesError.value, '')
+  assert.match(state.coursesRefreshError.value, /课程已创建/)
+  assert.deepEqual(state.courses.value.map(item => item.id), ['course-2'])
+
+  assert.equal(await state.refreshCourses(), true)
+  assert.equal(state.hasLoaded.value, true)
+  assert.equal(state.coursesRefreshError.value, '')
+  assert.deepEqual(state.courses.value.map(item => item.id), ['course-1', 'course-2'])
+})
+
+test('写后刷新收到 401 时交由会话处理清空本地课程，不保留受限数据', async () => {
+  let expiredCalls = 0
+  const state = useCourseList(
+    async () => { throw new ApiError(401, 'AUTH_REQUIRED') },
+    () => true,
+    failure => {
+      if (failure instanceof ApiError && failure.status === 401) {
+        expiredCalls++
+        state.resetCourses()
+        return true
+      }
+      return false
+    },
+  )
+
+  state.upsertCreatedCourse({
+    id: 'course-1',
+    title: '刚建的课',
+    createdAt: '2026-09-01T00:00:00Z',
+    updatedAt: '2026-09-01T00:00:00Z',
+  })
+  assert.equal(await state.refreshCourses('create'), false)
+  assert.equal(expiredCalls, 1)
+  assert.deepEqual(state.courses.value, [])
+  assert.equal(state.coursesRefreshError.value, '')
+  assert.equal(state.coursesError.value, '')
+})
+
+test('会话重置后迟到的写后刷新成功或失败均不影响新会话', async () => {
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const requests = [first.promise, second.promise]
+  const state = useCourseList(() => requests.shift())
+
+  const staleOk = state.refreshCourses('create')
+  state.resetCourses()
+  const staleFail = state.refreshCourses('rename')
+  state.resetCourses()
+
+  first.resolve(teacherCourses)
+  second.reject(new ApiError(503, 'COURSE_UNAVAILABLE'))
+  assert.equal(await staleOk, false)
+  assert.equal(await staleFail, false)
+  assert.deepEqual(state.courses.value, [])
+  assert.equal(state.coursesRefreshError.value, '')
+  assert.equal(state.coursesError.value, '')
+})
+
+test('点击重试刷新进行中保持错误提示可见以便展示禁用中的正在刷新状态，成功后再清空', async () => {
+  const existing = {
+    id: 'course-1',
+    title: '软件工程基础',
+    role: 'teacher',
+    createdAt: '2026-09-01T08:00:00Z',
+    updatedAt: '2026-09-01T08:00:00Z',
+  }
+  const renamed = {
+    id: 'course-1',
+    title: '软件工程进阶',
+    createdAt: '2026-09-01T08:00:00Z',
+    updatedAt: '2026-09-02T08:00:00Z',
+  }
+  const retryPending = Promise.withResolvers()
+  let calls = 0
+  const state = useCourseList(async () => {
+    calls++
+    if (calls === 1) return [existing]
+    if (calls === 2) throw new ApiError(503, 'COURSE_UNAVAILABLE')
+    return retryPending.promise
+  })
+
+  assert.equal(await state.loadCourses(), true)
+  state.applyRenamedCourse(renamed)
+  assert.equal(await state.refreshCourses('rename'), false)
+  assert.match(state.coursesRefreshError.value, /课程名称已保存/)
+
+  const retrying = state.refreshCourses()
+  assert.equal(state.coursesRefreshing.value, true)
+  assert.match(state.coursesRefreshError.value, /课程名称已保存/)
+
+  retryPending.resolve([{ ...renamed, role: 'teacher' }])
+  assert.equal(await retrying, true)
+  assert.equal(state.coursesRefreshing.value, false)
+  assert.equal(state.coursesRefreshError.value, '')
+  assert.equal(state.coursesError.value, '')
+})
