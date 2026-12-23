@@ -43,6 +43,23 @@ export interface PublishedCourseVideo {
   durationSeconds: number | null
 }
 
+export type ProcessingPurpose = 'subtitle_generation' | 'subtitle_and_chapter_generation'
+
+export interface ProcessingAuthorizationInput {
+  services: ('asr' | 'llm')[]
+  data_categories: ('audio' | 'subtitle_text')[]
+  purpose: ProcessingPurpose
+  valid_until: string | null
+}
+
+export interface ProcessingAuthorization extends Omit<ProcessingAuthorizationInput, 'purpose'> {
+  authorization_id: string
+  confirmed_by: string
+  confirmed_at: string
+  revoked_at: null
+  purpose: string
+}
+
 export class ApiError extends Error {
   readonly status: number
   readonly detail: Readonly<Record<string, unknown>>
@@ -241,6 +258,50 @@ export async function checkHealth(): Promise<void> {
   if (typeof data !== 'object' || data === null || !('status' in data) || data.status !== 'ok') {
     throw new Error('服务状态响应不符合约定')
   }
+}
+
+function processingAuthorizationPath(courseId: string, videoId: string): string {
+  return `/courses/${encodeURIComponent(courseId)}/videos/${encodeURIComponent(videoId)}/processing-authorization`
+}
+
+const pendingAuthorizationWrites = new Map<string, Promise<Response>>()
+
+async function writeProcessingAuthorization(path: string, options: RequestInit): Promise<Response> {
+  const previous = pendingAuthorizationWrites.get(path)
+  const write = (previous?.catch(() => undefined) ?? Promise.resolve()).then(() => request(path, options))
+  pendingAuthorizationWrites.set(path, write)
+  try {
+    return await write
+  } finally {
+    if (pendingAuthorizationWrites.get(path) === write) pendingAuthorizationWrites.delete(path)
+  }
+}
+
+export async function getProcessingAuthorization(
+  courseId: string, videoId: string, signal?: AbortSignal,
+): Promise<ProcessingAuthorization | null> {
+  const path = processingAuthorizationPath(courseId, videoId)
+  // A reopened panel must read the result of writes sent before the old panel closed.
+  await pendingAuthorizationWrites.get(path)?.catch(() => undefined)
+  signal?.throwIfAborted()
+  const response = await request(path, { signal })
+  const result: ProcessingAuthorization | { authorization: null } = await response.json()
+  return 'authorization' in result ? result.authorization : result
+}
+
+export async function confirmProcessingAuthorization(
+  courseId: string, videoId: string, scope: ProcessingAuthorizationInput, signal?: AbortSignal,
+): Promise<ProcessingAuthorization> {
+  const response = await writeProcessingAuthorization(processingAuthorizationPath(courseId, videoId), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(scope), signal,
+  })
+  return response.json()
+}
+
+export async function revokeProcessingAuthorization(
+  courseId: string, videoId: string, signal?: AbortSignal,
+): Promise<void> {
+  await writeProcessingAuthorization(processingAuthorizationPath(courseId, videoId), { method: 'DELETE', signal })
 }
 
 function isCourseRole(value: unknown): value is CourseRole {

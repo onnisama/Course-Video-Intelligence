@@ -5,9 +5,10 @@ import {
   ApiError, listUploadedVideos, uploadCourseVideo, type CourseVideo, type VideoStatus,
 } from './api'
 import { createVideoUploader } from './videoUpload'
+import ProcessingAuthorizationPanel from './components/ProcessingAuthorizationPanel.vue'
 
 const props = defineProps<{ userId: string; courseId: string; canUpload: boolean }>()
-const emit = defineEmits<{ sessionExpired: [] }>()
+const emit = defineEmits<{ sessionExpired: []; accessDenied: [] }>()
 
 const STATUS_LABELS: Record<VideoStatus, string> = {
   draft: '草稿',
@@ -27,6 +28,12 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
 const uploadError = ref('')
 const uploadSuccess = ref('')
+const authorizationVideo = ref<CourseVideo | null>(null)
+
+function handleAccessDenied(): void {
+  authorizationVideo.value = null
+  emit('accessDenied')
+}
 
 async function refreshVideos(): Promise<void> {
   loading.value = true
@@ -42,6 +49,7 @@ async function refreshVideos(): Promise<void> {
       return
     }
     accessDenied.value = failure instanceof ApiError && failure.status === 403
+    if (accessDenied.value) handleAccessDenied()
     listError.value = accessDenied.value
       ? '当前账号没有查看本课视频的权限。'
       : '暂时无法加载视频列表，请重试。'
@@ -161,6 +169,7 @@ onBeforeUnmount(() => requests.abort())
               <th scope="col">原文件名</th>
               <th scope="col">上传时间</th>
               <th scope="col">状态</th>
+              <th v-if="canUpload" scope="col">外发授权</th>
             </tr>
           </thead>
           <tbody>
@@ -168,19 +177,28 @@ onBeforeUnmount(() => requests.abort())
               <th scope="row">{{ video.title }}</th>
               <td>{{ video.originalFilename }}</td>
               <td><time :datetime="video.uploadedAt">{{ uploadTime.format(new Date(video.uploadedAt)) }}</time></td>
-              <td><span class="video-status" :data-status="video.status">{{ STATUS_LABELS[video.status] }}</span></td>
+              <td><span class="badge" :data-status="video.status">{{ STATUS_LABELS[video.status] }}</span></td>
+              <td v-if="canUpload">
+                <button class="link" type="button" :aria-label="`管理外发授权：${video.title}`"
+                        @click="authorizationVideo = video">管理授权</button>
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
+      <ProcessingAuthorizationPanel v-if="canUpload && authorizationVideo"
+                                    :key="authorizationVideo.id" :video="authorizationVideo"
+                                    @close="authorizationVideo = null" @session-expired="emit('sessionExpired')"
+                                    @access-denied="handleAccessDenied" />
     </section>
   </div>
 </template>
 
 <style scoped>
 .course-videos { display: grid; gap: 1.4rem; margin-block-start: 1.4rem; min-width: 0; }
-.course-videos h4 { margin: 0; font-size: 1rem; }
-.video-upload { padding: 1rem; background: var(--surface); border: 1px solid var(--rule); }
+.course-videos h4 { margin: 0; font-size: var(--text-base); }
+.video-upload, .video-table-wrap { border-radius: var(--radius); }
+.video-upload { padding: 1rem; background: var(--surface); border: var(--border); }
 .upload-fields {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) auto;
@@ -190,22 +208,19 @@ onBeforeUnmount(() => requests.abort())
 }
 .upload-fields input { min-width: 0; min-height: 2.5rem; padding: .45rem .65rem; }
 .upload-fields input[type='file'] { overflow: hidden; }
-.feedback-error, .feedback-success { margin: .65rem 0 0; font-size: .9rem; overflow-wrap: anywhere; }
-.feedback-error { color: #94232d; }
-.feedback-success { color: #176447; }
+.feedback-error, .feedback-success { margin: .65rem 0 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.feedback-error { color: var(--error); }
+.feedback-success { color: var(--success); }
 .video-list { display: grid; gap: .7rem; min-width: 0; }
 .video-list-head { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
 .refresh-list { min-height: 2rem; white-space: nowrap; }
 .refresh-list:disabled { opacity: .55; }
-.video-table-wrap { overflow-x: auto; border: 1px solid var(--rule); }
-.video-table { width: 100%; min-width: 31rem; border-collapse: collapse; text-align: left; font-size: .92rem; }
+.video-table-wrap { overflow-x: auto; border: var(--border); }
+.video-table { width: 100%; min-width: 31rem; border-collapse: collapse; text-align: left; font-size: var(--text-sm); }
 .video-table th, .video-table td { padding: .65rem .75rem; vertical-align: top; overflow-wrap: anywhere; }
 .video-table thead { background: var(--surface); }
-.video-table tbody tr { border-block-start: 1px solid var(--rule); }
+.video-table tbody tr { border-block-start: var(--border); }
 .video-table time { white-space: nowrap; }
-.video-status { display: inline-block; padding: .13rem .45rem; background: var(--surface); white-space: nowrap; }
-.video-status[data-status='pending_review'] { background: #fbf1db; color: #704a0f; }
-.video-status[data-status='published'] { background: #e9f4ee; color: #176447; }
 @media (max-width: 46rem) {
   .upload-fields { grid-template-columns: 1fr; }
   .upload-fields button { justify-self: start; }

@@ -22,6 +22,10 @@ class VideoMediaUnavailable(Exception):
     """授权后无法从配置的存储读取此视频。"""
 
 
+class VideoMediaMissing(VideoMediaUnavailable):
+    """存储可用，但指定的原视频不存在或不是可用文件。"""
+
+
 @dataclass(frozen=True)
 class VideoMedia:
     file: BinaryIO
@@ -36,10 +40,17 @@ def open_media(storage_key: str) -> Iterator[VideoMedia]:
         raise VideoMediaUnavailable()
     try:
         root = Path(storage_dir).resolve(strict=True)
+        if not root.is_dir():
+            raise VideoMediaUnavailable()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise VideoMediaUnavailable() from exc
+    try:
         path = (root / storage_key).resolve(strict=True)
         if not path.is_relative_to(root) or not path.is_file():
-            raise VideoMediaUnavailable()
+            raise VideoMediaMissing()
         video_file = path.open("rb")
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise VideoMediaMissing() from exc
     except (OSError, RuntimeError, ValueError) as exc:
         raise VideoMediaUnavailable() from exc
 
@@ -49,7 +60,7 @@ def open_media(storage_key: str) -> Iterator[VideoMedia]:
         except OSError as exc:
             raise VideoMediaUnavailable() from exc
         if size_bytes < 1:
-            raise VideoMediaUnavailable()
+            raise VideoMediaMissing()
         yield VideoMedia(video_file, size_bytes)
 
 
