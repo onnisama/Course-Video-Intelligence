@@ -4,6 +4,9 @@
 ' 对照 AI视频处理.md §2–§5、接口设计说明 §3.1–3.2、ADR-001 §6.2–6.4。
 ' 以 C-01、C-04、C-05 为三条互斥路径。T1 / T2 是同一视频的两次任务。
 ' A、C 在同一个 FastAPI 进程内交接。FFmpeg 在后端本地运行。
+' 按 ADR-001 §7.1，学校 Whisper 仅返回分段转写文本。后端按 25 秒音频分段和字数比例估算句级时间戳。
+' 逐段调用 Whisper，汇总并编号后暂按两次调用 DeepSeek 绘制。
+' 校正与分章共用同一条 DeepSeek 生命线。每次发送或重发都要按本次用途检查任务绑定的授权。
 ' 导出：java -jar plantuml.jar -charset UTF-8 -tpng AI视频处理-顺序图.puml
 !pragma teoz true
 skinparam backgroundColor #FFFFFF
@@ -15,13 +18,16 @@ skinparam titleFontStyle bold
 skinparam titleFontColor #172F49
 skinparam shadowing false
 skinparam roundCorner 7
-skinparam dpi 156
+skinparam dpi 150
 skinparam sequenceMessageAlign center
 skinparam NoteBackgroundColor #F3F7FB
 skinparam NoteBorderColor #B8CBDC
 skinparam NoteFontColor #294660
 skinparam NoteFontSize 14
 skinparam sequence {
+    BoxBorderColor #D9D6EB
+    BoxFontColor #584788
+    BoxFontSize 15
     ParticipantBackgroundColor #EAF3FC
     ParticipantBorderColor #719BBE
     ParticipantFontStyle bold
@@ -73,10 +79,12 @@ participant "教师处理页" as UI #EAF3FC
 participant "生成任务管理" as Task #EAF3FC
 participant "AI 视频处理" as Media #DCF2EB
 participant "PostgreSQL" as DB #EEF3F7
-participant "语音识别 ASR" as ASR #EFEAFA
-participant "章节生成 LLM" as LLM #EFEAFA
+box "同济大学人工智能服务平台" #FAF9FE
+    participant "Whisper API" as ASR #EFEAFA
+    participant "DeepSeek API" as LLM #EFEAFA
+end box
 
-== 任务受理与内容生成 ==
+== 任务受理与语音转写 ==
 
 UI -> Task : 首次发起生成
 Task -> DB : 校验教师权限、原视频和外发授权后，创建任务 T1
@@ -84,19 +92,34 @@ DB --> Task : T1 已提交，任务处理中，视频保持草稿
 Task ->> Media : 派发 T1，附视频标识、存储键和授权标识
 Task --> UI : 202 已受理，返回 T1
 Media -> Media : 只读原视频，用 FFmpeg 提取音频和时长
-Media -> Task : 复核 T1 绑定的音频外发授权
-Task --> Media : 允许发送音频
-Media -> ASR : 仅发送获准的音频
-ASR --> Media : 返回字幕文本和起止时间
-Media -> Media : 校验字幕和时间戳，按起点排序并编号
-Media -> Task : 再次验权，核对字幕能否外发
+loop 按 25 秒分段，逐段转写
+    Media -> Task : 复核 T1 绑定的音频外发授权
+    Task --> Media : 允许发送本段音频
+    Media -> ASR : 发送本段音频，请求转写
+    ASR --> Media : 返回本段转写文本，不含句级时间戳
+end
+Media -> Media : 按分段位置和字数比例估算每句起止时间\n换算到原视频时间轴，校验、排序并编号
+
+== 字幕校正与章节生成 ==
+
+Media -> Task : 复核字幕外发授权，用于校正
 & rnote over ASR, LLM #F2EFFB
-    <color:#5C4891>**每次外发前都要验权**</color>
-    转写后若撤销或续签原授权，
-    跳过 LLM，向任务管理回报失败。
+    <color:#5C4891>**每次发送或重发前都要验权**</color>
+    原授权被撤销、续签或失效时，
+    停止后续外发，回报失败。
 end rnote
-Task --> Media : 允许发送字幕
-Media -> LLM : 发送带编号的字幕文本和必要参数
+Task --> Media : 允许发送原始字幕文本
+Media -[#5C4891]> LLM : <color:#5C4891>**第 1 次调用 · 字幕校正**</color>　发送带序号的原始字幕文本
+LLM --> Media : 按原序号返回校正后的字幕文本
+Media -> Media : 核对序号和文本，按原序号关联时间戳
+& rnote over UI, Task #EDF5FC
+    <color:#255D9A>**只校正文字，沿用后端估算的时间戳**</color>
+    序号无法一一对应或文本为空时，
+    停止分章，回报失败。
+end rnote
+Media -> Task : 再次复核字幕外发授权，用于分章和摘要
+Task --> Media : 允许发送校正后的字幕文本
+Media -[#5C4891]> LLM : <color:#5C4891>**第 2 次调用 · 分章与摘要**</color>　发送带序号的校正字幕文本
 LLM --> Media : 返回各章标题、摘要和首尾字幕序号
 Media -> Media : 校验章节内容和序号，计算章节起止时间
 & rnote over UI, Task #EDF5FC
@@ -104,7 +127,7 @@ Media -> Media : 校验章节内容和序号，计算章节起止时间
     两条字幕分别为 0–5 秒、5–12 秒。
     包含两条字幕的章节范围为 0–12 秒。
 end rnote
-Media -> DB : 先锁视频，再锁任务，核对当前尝试\n整批写入时长、字幕、章节和摘要
+Media -> DB : 先锁视频，再锁任务，核对当前尝试\n整批写入时长、校正后的字幕、章节和摘要
 
 ' 以下分支互斥。回报中断不等于写入失败。
 alt#E1F3EB #F5FBF9 <color:#12684F>01　正常交付</color>　整批提交成功，回报送达
@@ -136,7 +159,7 @@ else #FFF8F3 <color:#A6531D>02　失败重试</color>　章节写入失败，已
     DB --> Task : T2 已提交，尝试序号加 1，绑定本次有效授权
     Task ->> Media : 派发新任务 T2
     Task --> UI : 202 已受理，返回 T2
-    ref over Task, LLM : T2 从原视频重新提取音频，逐次验权并重新生成。成功后按路径 01 交付。
+    ref over Task, LLM : T2 从原视频重新提取音频，逐次验权后完成转写、校正和分章。成功后按路径 01 交付。
 
 else #F5F9FF <color:#255D9A>03　回报恢复</color>　整批已提交，成功回报中断
     DB --> Media : T1 整批提交成功
@@ -147,7 +170,7 @@ else #F5F9FF <color:#255D9A>03　回报恢复</color>　整批已提交，成功
     Task -> DB : 先锁视频，再锁任务，按视频编号和 T1 核对同批结果
     & rnote over ASR, LLM #E6F0FC
         <color:#255D9A>**复用完整批次**</color>
-        不重复调用 ASR 或 LLM。
+        不再调用 Whisper 或 DeepSeek。
         不重复写入字幕和章节。
     end rnote
     DB --> Task : T1 仍在处理，结果完整

@@ -4,13 +4,14 @@ digraph CourseVideoDeployment {
     // 核对入口：deploy/README.md「自动发布到组员联调环境」、docker-compose.prod.yml 和 deploy/nginx.conf。
     // 组员联调用 loopback.yaml 将生产模板的 80:80 覆盖为 127.0.0.1:18081:80，通过 SSH 转发访问。
     // 依据 ADR-001，v0.2 的生成任务仍在后端进程内调度，FFmpeg 在 backend 容器内运行。
+    // #85 选型更新：后端通过 HTTPS 访问同济平台。连线表示网络通道，DeepSeek 的两次请求共用同一 API。
     // 与系统架构图使用同一套 PlantUML + Graphviz 布局。导出前将 GRAPHVIZ_DOT 指向支持 nop2 的 dot 可执行文件。
     // java "-Dfile.encoding=UTF-8" -jar plantuml.jar -charset UTF-8 -tpng 部署图.puml
     graph [layout=nop2, charset="UTF-8", bgcolor="white", dpi=152, pad=0, margin=0, outputorder=nodesfirst];
     node [fontname="Microsoft YaHei", fontcolor="#172F49", shape=plain];
     edge [fontname="Microsoft YaHei", fontsize=14, color="#195B97", penwidth=1.65, arrowsize=0.80];
     SW [pos="0,0!",shape=point,width=0,height=0,style=invis];
-    NE [pos="1380,804!",shape=point,width=0,height=0,style=invis];
+    NE [pos="1430,804!",shape=point,width=0,height=0,style=invis];
 
     // 过程参数按左上角原点传入，单位为点。面板用左上角坐标，文字用中心坐标。
     // Graphviz 的宽高单位为英寸，$inch 按 72 点/英寸换算并保留 5 位小数。
@@ -33,13 +34,13 @@ digraph CourseVideoDeployment {
 !procedure $bar($id,$x,$y,$w,$h,$col)
     $box($id,$x,$y,$w,$h,$col,$col,"filled","box","0")
 !endprocedure
-!procedure $head($id,$x,$y,$w,$name,$remark,$primary="#195B97",$tint="#F1F6FA")
+!procedure $head($id,$x,$y,$w,$name,$remark,$primary="#195B97",$tint="#F1F6FA",$size=18)
     !$cx = $x + ($w / 2)
     !$cy = $y + 17
     !$inner = $w - 32
     $bar($id + "Header",$x,$y,$w,34,$tint)
     $bar($id + "Bar",$x,$y,4,34,$primary)
-    $text($id + "Title",$cx,$cy,18,"#172F49","<B>"+$name+"</B>","LEFT",$inner)
+    $text($id + "Title",$cx,$cy,$size,"#172F49","<B>"+$name+"</B>","LEFT",$inner)
     !if ($remark != "")
         $text($id + "Tag",$cx,$cy,14,$primary,"<B>"+$remark+"</B>","RIGHT",$inner)
     !endif
@@ -137,30 +138,33 @@ digraph CourseVideoDeployment {
     // 共用后端存储和网络，外发仅包含获授权的音频或字幕文本及必要参数。
     $box("Generation",420,422,590,146,$greenEdge,$greenBG,"filled,dashed")
     $text("TaskName",568,447,16,$green,"<B>进程内后台任务</B>")
-    $text("Transcode",568,478,14,$navy,"FFmpeg 提取临时音频")
+    $text("Transcode",568,478,14,$navy,"FFmpeg 提取音频，按 25 秒分段")
     $text("Consent",568,505,14,$navy,"每次外发前复核授权")
     $text("Save",568,532,14,$navy,"整批写入结果并回报批次")
     $bar("AdapterSep",715,437,1,116,"#A3D4C7")
     $bar("AdapterRule",733,495,260,1,"#A3D4C7")
-    $text("SpeechAdapter",863,459,16,$green,"<B>语音识别适配器</B>")
-    $text("ChapterAdapter",863,531,16,$green,"<B>章节生成适配器</B>")
+    $text("SpeechAdapter",863,443,16,$green,"<B>语音识别适配器</B>")
+    $text("SpeechWork",863,470,14,$navy,"按分段位置和字数比例估算时间戳")
+    $text("LlmAdapter",863,521,16,$green,"<B>大语言模型适配器</B>")
+    $text("LlmWork",863,548,14,$navy,"先请求字幕校正，再请求分章与摘要")
 
     // 第三方服务在主机边界以外。ASR 使用学校平台 Whisper，LLM 使用学校平台 DeepSeek-V4.1-Flash（见 ADR-001 §7.1）。
-    $box("External",1164,374,192,208,$greenEdge,"#FFFFFF","dashed")
-    $head("External",1165,375,190,"外部 AI 服务","",$green,"#E7F7F1")
-    $text("AsrName",1260,443,18,$green,"<B>ASR</B>")
-    $text("AsrRole",1260,471,14,$navy,"第三方语音识别")
-    $bar("ProviderRule",1177,495,166,1,$light)
-    $text("LlmName",1260,521,18,$green,"<B>LLM</B>")
-    $text("LlmRole",1260,549,14,$navy,"第三方大语言模型")
+    // 两项服务均由同济平台提供，只有后端访问。Whisper 接收音频，DeepSeek 接收带序号的字幕文本。
+    $box("External",1164,374,242,208,$greenEdge,"#FFFFFF","dashed")
+    $head("External",1165,375,240,"同济大学人工智能服务平台","",$green,"#E7F7F1",17)
+    $text("AsrName",1285,443,18,$green,"<B>Whisper API</B>")
+    $text("AsrModel",1285,471,14,$navy,"whisper-large-v3-turbo")
+    $bar("ProviderRule",1180,495,210,1,$light)
+    $text("LlmName",1285,521,18,$green,"<B>DeepSeek API</B>")
+    $text("LlmRole",1285,549,14,$navy,"字幕校正、分章与摘要生成")
     $link("SpeechAdapter","AsrName",1011,445,1163,445,"forward",$green)
-    $text("Audio",1104,431,14,$green,"<B>音频</B>")
+    $text("Audio",1106,431,14,$green,"<B>HTTPS · 音频</B>")
     $link("AsrName","SpeechAdapter",1163,469,1011,469,"forward",$green)
-    $text("Transcript",1104,483,14,$green,"<B>字幕与时间戳</B>")
-    $link("ChapterAdapter","LlmName",1011,524,1163,524,"forward",$green)
-    $text("CaptionText",1104,509,14,$green,"<B>字幕文本</B>")
-    $link("LlmName","ChapterAdapter",1163,548,1011,548,"forward",$green)
-    $text("Outline",1104,562,14,$green,"<B>章节与摘要</B>")
+    $text("Transcript",1106,483,14,$green,"<B>分段转写文本</B>")
+    $link("LlmAdapter","LlmName",1011,524,1163,524,"forward",$green)
+    $text("CaptionText",1106,509,14,$green,"<B>HTTPS · 字幕</B>")
+    $link("LlmName","LlmAdapter",1163,548,1011,548,"forward",$green)
+    $text("LlmResponse",1106,562,14,$green,"<B>校正与分章结果</B>")
 
     // 04 db 只加入 database 内部网络。两份数据分别通过不同的 Docker 命名卷持久化。
     $link("Backend","Db",98,583,98,643,"both")
@@ -186,22 +190,22 @@ digraph CourseVideoDeployment {
     $text("VideoMount",912,613,15,$blue,"<B>挂载并读写原视频</B>")
 
     // 图例与入口配置。左图采用组员联调端口，个人预览属于另一套环境。
-    $text("KeyTitle",1219,87,18,$navy,"<B>迭代范围</B>","LEFT",274)
-    $bar("V1",1082,114,274,56,$blueBG)
-    $text("V1Label",1219,142,16,$blue,"<B>v0.1   基础平台</B>","LEFT",246)
-    $text("V1State",1219,142,14,$blue,"已实现","RIGHT",246)
-    $box("V2",1082,188,274,56,$greenEdge,$greenBG,"filled,dashed")
-    $text("V2Label",1219,216,16,$green,"<B>v0.2   生成与审核</B>","LEFT",246)
-    $text("V2State",1219,216,14,$green,"规划","RIGHT",246)
-    $box("V3",1082,262,274,56,$purpleEdge,$purpleBG,"filled,dashed")
-    $text("V3Label",1219,290,16,$purple,"<B>v0.3   检索与反馈</B>","LEFT",246)
-    $text("V3State",1219,290,14,$purple,"规划","RIGHT",246)
+    $text("KeyTitle",1244,87,18,$navy,"<B>迭代范围</B>","LEFT",324)
+    $bar("V1",1082,114,324,56,$blueBG)
+    $text("V1Label",1244,142,16,$blue,"<B>v0.1   基础平台</B>","LEFT",296)
+    $text("V1State",1244,142,14,$blue,"已实现","RIGHT",296)
+    $box("V2",1082,188,324,56,$greenEdge,$greenBG,"filled,dashed")
+    $text("V2Label",1244,216,16,$green,"<B>v0.2   生成与审核</B>","LEFT",296)
+    $text("V2State",1244,216,14,$green,"规划","RIGHT",296)
+    $box("V3",1082,262,324,56,$purpleEdge,$purpleBG,"filled,dashed")
+    $text("V3Label",1244,290,16,$purple,"<B>v0.3   检索与反馈</B>","LEFT",296)
+    $text("V3State",1244,290,14,$purple,"规划","RIGHT",296)
 
-    $bar("SideRule",1082,618,274,1,$light)
-    $text("Ports",1219,645,17,$navy,"<B>Web 入口映射</B>","LEFT",274)
-    $text("TeamPort",1219,679,14,$blue,"<B>组员联调（主图）</B>","LEFT",274)
-    $text("TeamValue",1219,702,14,$muted,"127.0.0.1:18081    →    web:80","LEFT",274)
-    $text("ProdPort",1219,737,14,$blue,"<B>生产模板</B>","LEFT",274)
-    $text("ProdValue",1219,760,14,$muted,"宿主机 80    →    web:80","LEFT",274)
+    $bar("SideRule",1082,618,324,1,$light)
+    $text("Ports",1244,645,17,$navy,"<B>Web 入口映射</B>","LEFT",324)
+    $text("TeamPort",1244,679,14,$blue,"<B>组员联调（主图）</B>","LEFT",324)
+    $text("TeamValue",1244,702,14,$muted,"127.0.0.1:18081    →    web:80","LEFT",324)
+    $text("ProdPort",1244,737,14,$blue,"<B>生产模板</B>","LEFT",324)
+    $text("ProdValue",1244,760,14,$muted,"宿主机 80    →    web:80","LEFT",324)
 }
 @enddot
