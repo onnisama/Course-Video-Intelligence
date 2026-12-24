@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { entryId, type Entry, type Kind } from '../reviewApi'
-import { indexTimeline, sourceLabel, timecode } from '../review'
+import { indexTimeline, reviewBadges, timecode } from '../review'
+import { computeScrollAdjustment } from '../studentPlayer'
 
 const props = defineProps<{
   rows: Entry[]; kind: Kind; time: number; editing?: string; locked: boolean; published: boolean
@@ -40,29 +41,54 @@ function follow() {
 
 function seek(item: Entry) {
   preferred.value = entryId(item)
+  // 定位完成后把空格交回播放器，焦点不留在会重复触发 seek 的按钮上。
+  manual.value = false
+  viewport.value?.focus({ preventScroll: true })
   emit('seek', item)
+  void nextTick(() => center())
 }
 
 // 仅用户的滚动、键盘导航和编辑暂停跟随。程序滚动产生的 scroll 只更新可视窗口。
 function browse() {
+  const el = viewport.value
+  // 接手时中止未结束的平滑跟随，避免滚动动画继续把键盘焦点移出可视区。
+  if (following.value && el) el.scrollTo({ top: el.scrollTop, behavior: 'instant' })
   manual.value = true
+}
+
+function focusRow(event: FocusEvent) {
+  const target = event.target
+  if (!(target instanceof HTMLElement) || target === viewport.value) return
+  if (!target.matches('.stamp') || target.matches(':focus-visible')) browse()
+}
+
+function reveal(button: HTMLButtonElement) {
+  button.focus({ preventScroll: true })
+  const bounds = button.getBoundingClientRect()
+  const delta = computeScrollAdjustment(bounds.top, bounds.bottom, window.innerHeight)
+  if (delta) window.scrollBy({ top: delta, behavior: 'instant' })
 }
 
 async function navigate(event: KeyboardEvent) {
   if (!['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) return
   browse()
   const row = (event.target as HTMLElement).closest<HTMLElement>('[data-index]')
-  if (!row || !viewport.value) return
+  if (!props.rows.length || !viewport.value) return
   event.preventDefault()
   const page = Math.max(1, Math.floor(height.value / rowHeight))
   const steps: Record<string, number> = { ArrowUp: -1, ArrowDown: 1, PageUp: -page, PageDown: page }
   const last = props.rows.length - 1
+  const from = row ? Number(row.dataset.index) : primary.value ?? Math.floor(offset.value / rowHeight)
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? last
-    : Math.max(0, Math.min(last, Number(row.dataset.index) + steps[event.key]))
-  viewport.value.scrollTop = Math.max(0, next * rowHeight - rowHeight)
-  offset.value = viewport.value.scrollTop
+    : Math.max(0, Math.min(last, from + steps[event.key]))
+  const el = viewport.value
+  const top = next * rowHeight - el.scrollTop
+  const delta = computeScrollAdjustment(top, top + rowHeight, el.clientHeight, 0)
+  if (delta) el.scrollBy({ top: delta, behavior: 'instant' })
+  offset.value = el.scrollTop
   await nextTick()
-  viewport.value?.querySelector<HTMLButtonElement>(`[data-index="${next}"] .stamp`)?.focus({ preventScroll: true })
+  const button = el.querySelector<HTMLButtonElement>(`[data-index="${next}"] .stamp`)
+  if (button) reveal(button)
 }
 
 watch(primary, () => center(), { flush: 'post' })
@@ -94,7 +120,7 @@ onBeforeUnmount(() => observer?.disconnect())
     </div>
     <div ref="viewport" class="viewport" tabindex="0" role="region" :aria-label="subtitle ? '字幕时间轴' : '章节时间轴'"
          @scroll="offset = viewport?.scrollTop ?? 0" @wheel.passive="browse" @touchmove.passive="browse"
-         @pointerdown.self="browse" @keydown="navigate" @focusin="($event.target !== viewport) && browse()">
+         @pointerdown.self="browse" @keydown="navigate" @focusin="focusRow">
       <p v-if="!rows.length" class="empty">暂无{{ subtitle ? '字幕' : '章节摘要' }}。</p>
       <div role="list" :style="{ height: rows.length * rowHeight + 'px' }">
         <article v-for="(item, i) in visible" :key="entryId(item)" role="listitem" :data-index="first + i"
@@ -114,7 +140,11 @@ onBeforeUnmount(() => observer?.disconnect())
           <p v-if="'text' in item" class="copy" :title="item.text">{{ item.text }}</p>
           <p v-else class="copy" :title="item.summary"><b>{{ item.title }}</b> · {{ item.summary }}</p>
           <div class="row-foot">
-            <span>{{ sourceLabel(item) }}</span>
+            <div class="badges">
+              <span v-for="badge in reviewBadges(item)" :key="badge.status" class="badge" :data-status="badge.status">
+                {{ badge.label }}
+              </span>
+            </div>
             <button class="link" type="button" :disabled="locked" @click="emit('edit', item)">
               {{ editing === entryId(item) ? '正在编辑' : subtitle ? '校对' : '查看与编辑' }}
             </button>
@@ -126,6 +156,9 @@ onBeforeUnmount(() => observer?.disconnect())
 </template>
 
 <style scoped>
+.badges { display: flex; gap: var(--s1); }
+.badges .badge { padding: 1px 6px; }
+.row-foot button { white-space: nowrap; }
 .timeline { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .toolbar, .row-head, .row-foot { display: flex; gap: var(--s2); align-items: center; justify-content: space-between; }
 .toolbar, .row-foot { color: var(--muted); font-size: var(--text-xs); }
@@ -150,6 +183,8 @@ input[type="checkbox"] { min-height: 0; width: 16px; height: 16px; margin: 0 0 0
 @media (max-width: 440px) {
   article { padding-inline: var(--s2); }
   .stamp { font-size: .75rem; }
-  .row-head { gap: var(--s1); }
+  .row-head, .row-foot { gap: var(--s1); }
+  .badges .badge { font-size: .75rem; padding-inline: var(--s1); }
+  .row-foot button { font-size: var(--text-xs); }
 }
 </style>

@@ -53,7 +53,7 @@ class Segment(BaseModel):
     @field_validator("updated_at")
     @classmethod
     def normalize_time(cls, value: datetime) -> datetime:
-        return value if value.tzinfo else value.replace(tzinfo=UTC)
+        return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 class Unconfirmed(BaseModel):

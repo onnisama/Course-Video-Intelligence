@@ -7,6 +7,7 @@ defineProps<{
   username: string
   role?: CourseRole
   studentPage: boolean
+  reviewPage?: boolean
   loggingOut: boolean
   saving: boolean
 }>()
@@ -14,7 +15,7 @@ const emit = defineEmits<{ back: []; logout: [] }>()
 </script>
 
 <template>
-  <header class="topbar" :class="{ 'student-topbar': studentPage }">
+  <header class="topbar" :class="{ 'compact-topbar': studentPage || reviewPage, 'review-topbar': reviewPage }">
     <div class="bar-inner">
       <Brand />
       <nav aria-label="主导航">
@@ -26,9 +27,10 @@ const emit = defineEmits<{ back: []; logout: [] }>()
         </a>
         <button v-else-if="role" :disabled="saving" @click="emit('back')">我的课程</button>
         <span v-else aria-current="page">我的课程</span>
-        <span v-if="studentPage || role" aria-current="page" class="path">
+        <span v-if="studentPage || role" :aria-current="reviewPage ? undefined : 'page'" class="path">
           {{ studentPage ? '课程视频' : role === 'teacher' ? '管理课程' : '查看视频' }}
         </span>
+        <span v-if="reviewPage" aria-current="page" class="path review-path">视频审核</span>
       </nav>
       <div class="identity" aria-label="当前账号">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -37,7 +39,7 @@ const emit = defineEmits<{ back: []; logout: [] }>()
         <span tabindex="0" :data-name="username">{{ username }}</span>
         <strong v-if="role">{{ roleLabel(role) }}</strong>
       </div>
-      <button class="logout" :disabled="loggingOut" @click="emit('logout')">
+      <button class="logout" :disabled="loggingOut || (reviewPage && saving)" @click="emit('logout')">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
           <path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/>
         </svg>
@@ -100,19 +102,24 @@ const emit = defineEmits<{ back: []; logout: [] }>()
   .bar-inner .brand { font-size: var(--text-lg); }
   .logout svg, .identity svg { display: none; }
   .identity { padding-inline: var(--s2); }
-  .student-topbar .bar-inner {
+  .compact-topbar .bar-inner {
     width: 100%;
     min-height: 48px;
     flex-wrap: nowrap;
     gap: var(--s2);
     padding: var(--s2) var(--s3);
   }
-  .student-topbar .brand { display: none; }
-  .student-topbar .bar-inner nav { order: 0; width: auto; flex: none; }
-  .student-topbar .nav-back { color: var(--ink); font-weight: 600; }
-  .student-topbar .back-chevron { display: inline-block; }
-  .student-topbar .path { display: none; }
-  .student-topbar .identity span { max-width: 28vw; }
-  .student-topbar .logout { flex: none; white-space: nowrap; }
+  .compact-topbar .brand { display: none; }
+  .compact-topbar .bar-inner nav { order: 0; width: auto; flex: none; }
+  .compact-topbar .nav-back { color: var(--ink); font-weight: 600; }
+  .compact-topbar .back-chevron { display: inline-block; }
+  .compact-topbar .path { display: none; }
+  .review-topbar .review-path { display: inline; }
+  .review-topbar .identity span { max-width: 15vw; }
+  .compact-topbar:not(.review-topbar) .identity span { max-width: 28vw; }
+  .compact-topbar .logout { flex: none; white-space: nowrap; }
+}
+@media (max-width: 360px) {
+  .review-topbar .identity span { display: none; }
 }
 </style>

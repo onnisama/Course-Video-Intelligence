@@ -92,13 +92,22 @@ const {
 const courseListError = computed(() => refreshErrorForCourse(selectedCourseId.value) || coursesError.value)
 
 const reviewVideo = ref<CourseVideo>()
+const reviewNotice = ref<'' | 'missing' | 'denied'>('')
+const checkingAccess = ref(false)
+let recoveryId = 0
+
+function openReview(video: CourseVideo) {
+  reviewNotice.value = ''
+  reviewVideo.value = video
+}
+
 const reviewPanel = ref<InstanceType<typeof ReviewWorkspace>>()
 function returnToCourses() {
   if (!reviewPanel.value || reviewPanel.value.canLeave()) closeCourse()
 }
 function closeReview(missing = false) {
   reviewVideo.value = undefined
-  error.value = missing ? '视频已不可用，已重新读取视频列表。' : ''
+  reviewNotice.value = missing ? 'missing' : ''
 }
 const studentVerified = ref(false)
 const currentRole = computed(() => studentVerified.value ? 'student' : selectedCourse.value?.role)
@@ -239,36 +248,50 @@ async function submitCreate(title: string): Promise<void> {
 }
 
 function openCourse(course: CourseListItem): void {
+  reviewNotice.value = ''
   selectCourse(course)
   openTitleDraft(course)
 }
 
 function closeCourse(): void {
-  reviewVideo.value = undefined
+  recoveryId++
+  checkingAccess.value = false
+  closeReview()
   closeSelectedCourse()
   renameError.value = ''
   resetTitleDraft()
 }
 
 async function handleCourseAccessDenied(): Promise<void> {
-  if (reviewVideo.value) {
-    reviewVideo.value = undefined
-    error.value = '当前账号已无权审核该视频。'
-  }
   const courseId = selectedCourseId.value
-  if (!courseId) return
+  if (!courseId || checkingAccess.value) return
+  const ticket = ++recoveryId
+  checkingAccess.value = true
+  const fromReview = !!reviewVideo.value
   const sessionId = sessionVersion()
-  const isCurrent = () => !loggingOut.value && isCurrentSession(sessionId)
-  const result = await recoverCourseAccess({
-    courseId,
-    currentUserId: user.value?.id ?? null,
-    isCurrentSession: isCurrent,
-    readCurrentUser: currentUser,
-    refreshRole: refreshAfterAccessDenied,
-    switchIdentity: applyIdentity,
-    sessionExpired: handleSessionExpired,
-  })
-  if (result === 'unavailable' && isCurrent()) coursesError.value = '暂时无法确认当前账号，请稍后重试。'
+  const isCurrent = () => ticket === recoveryId && selectedCourseId.value === courseId &&
+    !loggingOut.value && isCurrentSession(sessionId)
+  try {
+    // 审核稿已清空。等角色复核完毕再挂载列表，避免同时触发第二次 403。
+    const result = await recoverCourseAccess({
+      courseId,
+      currentUserId: user.value?.id ?? null,
+      isCurrentSession: isCurrent,
+      readCurrentUser: currentUser,
+      refreshRole: refreshAfterAccessDenied,
+      switchIdentity: applyIdentity,
+      sessionExpired: handleSessionExpired,
+    })
+    if (result === 'unavailable' && isCurrent()) coursesError.value = '暂时无法确认当前账号，请稍后重试。'
+  } finally {
+    if (ticket === recoveryId) {
+      checkingAccess.value = false
+      if (fromReview) {
+        reviewVideo.value = undefined
+        if (selectedCourseId.value === courseId) reviewNotice.value = 'denied'
+      }
+    }
+  }
 }
 
 async function submitRename(course: CourseListItem): Promise<void> {
@@ -318,7 +341,8 @@ onBeforeUnmount(() => {
 <template>
   <AppHeader v-if="user" :username="user.username" :role="currentRole"
              :student-page="studentCourseId !== null"
-             :saving="!!savingId" :logging-out="loggingOut" @back="returnToCourses" @logout="submitLogout" />
+             :review-page="!!reviewVideo" :saving="!!savingId || !!reviewPanel?.saving || checkingAccess"
+             :logging-out="loggingOut" @back="returnToCourses" @logout="submitLogout" />
 
   <main v-if="!user && sessionLoading" class="session-check" aria-busy="true">
     <p role="status" class="state">正在检查登录状态…</p>
@@ -364,6 +388,7 @@ onBeforeUnmount(() => {
     <StudentCourses v-if="studentCourseId !== null"
                     :key="user.id" :course-id="studentCourseId" @verified="studentVerified = $event"
                     @session-expired="handleSessionExpired" />
+    <p v-else-if="checkingAccess && reviewVideo" role="status" class="state">正在核对课程权限…</p>
     <ReviewWorkspace v-else-if="reviewVideo && selectedCourse && (currentRole === 'teacher' || currentRole === 'ta')"
       ref="reviewPanel" :key="reviewVideo.id" :video="reviewVideo" :teacher="currentRole === 'teacher'"
       @close="closeReview()" @missing="closeReview(true)" @access-denied="handleCourseAccessDenied"
@@ -407,12 +432,16 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </div>
+        <p v-if="reviewNotice" role="alert" class="error">
+          {{ reviewNotice === 'denied' ? '当前账号已无权审核该视频。' : '视频已不可用，已重新读取视频列表。' }}
+        </p>
         <CourseVideos
           :key="`videos-${selectedCourse.id}`"
           :user-id="user.id"
           :course-id="selectedCourse.id"
           :can-upload="selectedCourse.role === 'teacher'"
-          @review="reviewVideo = $event"
+          :role-just-checked="reviewNotice === 'denied'"
+          @review="openReview"
           @session-expired="handleSessionExpired"
           @access-denied="handleCourseAccessDenied"
         />
@@ -540,5 +569,11 @@ onBeforeUnmount(() => {
   .course-title { flex: 1 0 100%; }
   .inline-form label { width: 100%; }
   .inline-form input { flex: 1; }
+}
+@media (max-width: 700px) {
+  .workspace.review-workspace { width: 100%; padding: 0 0 var(--s4); }
+}
+@media (min-width: 961px) and (max-height: 650px) {
+  .workspace.review-workspace { padding-block: var(--s2); }
 }
 </style>

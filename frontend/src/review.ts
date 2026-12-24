@@ -7,9 +7,12 @@ export function timecode(seconds: number): string {
   return (hours ? pad(hours) + ':' : '') + pad(tenths / 600 % 60) + ':' + pad(tenths / 10 % 60) + '.' + tenths % 10
 }
 
-export function sourceLabel(item: Entry) {
-  const source = item.version > 1 ? '人工已修订' : 'AI 自动生成'
-  return source + (item.confirmation === 'confirmed' ? ' · 已确认' : ' · 待审核')
+export function reviewBadges(item: Entry) {
+  return [
+    { status: 'generated', label: 'AI 生成' },
+    ...(item.version > 1 ? [{ status: 'revised', label: '人工已修订' }] : []),
+    { status: item.confirmation, label: item.confirmation === 'confirmed' ? '✓ 已确认' : '待审核' },
+  ]
 }
 
 /** 已排序的时间轴。二分查找最后一个起点，用前缀最大终点跳过已结束的区间，允许重叠和空档。 */

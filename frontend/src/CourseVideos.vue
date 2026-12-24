@@ -7,7 +7,7 @@ import {
 import { createVideoUploader } from './videoUpload'
 import VideoGenerationActions from './components/VideoGenerationActions.vue'
 
-const props = defineProps<{ userId: string; courseId: string; canUpload: boolean }>()
+const props = defineProps<{ userId: string; courseId: string; canUpload: boolean; roleJustChecked?: boolean }>()
 const emit = defineEmits<{ sessionExpired: []; accessDenied: []; review: [video: CourseVideo] }>()
 
 const STATUS_LABELS: Record<VideoStatus, string> = {
@@ -68,7 +68,8 @@ async function refreshVideos(): Promise<void> {
       return
     }
     accessDenied.value = failure instanceof ApiError && failure.status === 403
-    if (accessDenied.value) handleAccessDenied()
+    // 撤权后返回列表前已复核会话与课程。首查仍被拒时显示错误，不再次自动验证。
+    if (accessDenied.value && !(revision === 1 && props.roleJustChecked)) handleAccessDenied()
     listError.value = accessDenied.value
       ? '当前账号没有查看本课视频的权限。'
       : '暂时无法加载视频列表，请重试。'

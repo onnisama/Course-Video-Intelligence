@@ -118,6 +118,11 @@ export function reviewApi(transport: ReturnType<typeof videoTransport>, id: stri
   return {
     preview,
     load: (signal: AbortSignal) => loadManuscript(read, id, signal),
+    async summary(signal: AbortSignal) {
+      const page = await json<ReviewPage>('review?segment_page=1&chapter_page=1&page_size=1', signal)
+      if (page.video.video_id !== id || !Array.isArray(page.revisions)) throw new Error('审核记录不一致')
+      return page
+    },
     subtitle: (id: string, edit: SubtitleEdit, signal: AbortSignal) =>
       json<SaveResult & { segment: Subtitle & { updated_at: string } }>(
         'subtitle-segments/' + encodeURIComponent(id), signal, 'PATCH', edit),

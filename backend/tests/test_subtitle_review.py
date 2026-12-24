@@ -1,7 +1,7 @@
 """#15、#16。隔离的审核表契约夹具不注册到生产模型，不接管 C、D 的迁移。"""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from threading import Barrier
 from types import SimpleNamespace
 from uuid import uuid4
@@ -225,3 +225,25 @@ def test_two_reviewers_cannot_overwrite_same_version(postgres_engine):
     winner = read(c, "subtitle_segments")[0]
     assert winner["version"] == 3 and sorted(results) == sorted(["CONTENT_CONFLICT", winner["text"]])
     assert len(read(c, "revision_logs")) == 1 and read(c, "videos")[0]["content_version"] == 8
+
+
+def test_segment_timestamp_converts_offset_to_utc():
+    at = datetime(2026, 12, 24, 10, 30, tzinfo=timezone(timedelta(hours=8)))
+    item = review.Segment(
+        segment_id=uuid4(), sequence_no=1, text="时间示例", start_seconds=0, end_seconds=2,
+        version=1, confirmation="pending", updated_at=at,
+    )
+    assert item.model_dump(mode="json")["updated_at"] == "2026-12-24T02:30:00Z"
+
+
+def test_edit_openapi_includes_details_and_no_store():
+    spec = create_app().openapi()
+    path = "/api/courses/{course_id}/videos/{video_id}/subtitle-segments/{segment_id}"
+    responses = spec["paths"][path]["patch"]["responses"]
+    for status in ("200", "401", "403", "404", "409", "422", "503"):
+        assert responses[status]["headers"]["Cache-Control"]["schema"]["const"] == "no-store"
+    for status in ("403", "404", "409", "422"):
+        schema = responses[status]["content"]["application/json"]["schema"]
+        assert schema["$ref"] == "#/components/schemas/SubtitleEditError"
+    detail = spec["components"]["schemas"]["SubtitleEditDetail"]
+    assert {"code", "current", "video_duration_seconds"} <= detail["properties"].keys()

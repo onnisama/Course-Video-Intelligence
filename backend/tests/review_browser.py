@@ -38,7 +38,12 @@ def review_page(case):
         "subtitle_segments": {"items": lines, "page": 1, "page_size": 200, "total": 2},
         "chapters": {"items": chapters, "page": 1, "page_size": 200, "total": 1},
         "unconfirmed": {"subtitle_segment": 2, "chapter": 1},
-        "last_submission": None, "revisions": [],
+        "last_submission": None,
+        "revisions": [
+            {"revision_id": str(log["revision_id"]), "action": "edit", "target_type": "subtitle_segment",
+             "target_id": str(log["segment_id"]), "operator": "demo_ta", "operated_at": log["operated_at"].isoformat()}
+            for log in read(case, "revision_logs")
+        ],
     }
 
 
@@ -51,7 +56,8 @@ def seed(case, folder):
     ], check=True, timeout=30)
     with case.engine.begin() as db:
         db.execute(case.tables["videos"].update().values(
-            title="软件测试示例", video_status="pending_review", content_version=0, duration_seconds=12, published_at=None,
+            title="软件测试示例" + "abc" * 30, video_status="pending_review", content_version=0,
+            duration_seconds=12, published_at=None,
         ))
         table = case.tables["subtitle_segments"]
         db.execute(table.update().values(
@@ -92,17 +98,48 @@ def walk_through(page):
     page.get_by_role("button", name="定位到 5 秒").click()
     page.wait_for_function("Math.abs(document.querySelector('video').currentTime - 5) < 0.1")
     assert page.locator(".active").get_attribute("data-index") == "1"
+    page.get_by_text("正在跟随", exact=True).wait_for()
+    assert page.locator(".viewport").evaluate("el => el === document.activeElement")
+    page.keyboard.press("Space")
+    page.wait_for_function("!document.querySelector('video').paused")
+    page.keyboard.press("Space")
+    page.wait_for_function("document.querySelector('video').paused")
     page.get_by_role("button", name="定位到 0 秒").click()
     page.get_by_role("button", name="校对", exact=True).first.click()
     corrected = "今天我们来介绍软件测试的主要目的。"
     page.get_by_label("字幕文本").fill(corrected)
     page.get_by_text("未保存", exact=True).wait_for()
+    page.get_by_role("button", name="刷新审核稿").click()
+    page.get_by_text("保留了本地输入", exact=False).wait_for()
+    page.get_by_role("button", name="定位到 5 秒").click()
+    page.get_by_role("button", name="重听原声").click()
+    page.wait_for_function("document.querySelector('video').currentTime === 0")
+    page.get_by_role("button", name="正在编辑").click()
+    assert page.get_by_label("字幕文本").input_value() == corrected
     page.get_by_role("button", name="保存修改").click()
-    page.get_by_text("保存成功", exact=False).wait_for()
+    page.get_by_text("保存成功 · 本句第 2 版", exact=True).wait_for()
+    page.get_by_text("审核记录 · 1 条", exact=False).wait_for()
+    assert page.locator("summary").evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
     page.get_by_role("button", name="‹ 视频列表").click()
     page.get_by_role("button", name="校对字幕：软件测试示例").click()
     page.get_by_text(corrected).wait_for()
     page.get_by_text("人工已修订", exact=False).wait_for()
+    assert page.locator(".active .badge").all_text_contents() == ["AI 生成", "人工已修订", "待审核"]
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.locator("video").evaluate("el => el.getBoundingClientRect().top <= 52")
+    assert page.locator(".active").evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator(".title-toggle").click()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator(".title-toggle").click()
+    page.set_viewport_size({"width": 768, "height": 768})
+    page.locator(".viewport").focus()
+    page.keyboard.press("End")
+    page.wait_for_function("""() => {
+        const el = document.activeElement
+        const bounds = el.getBoundingClientRect()
+        return el.closest('[data-index="1"]') && bounds.top >= 0 && bounds.bottom <= innerHeight
+    }""")
     page.get_by_role("button", name="章节摘要").click()
     page.get_by_text("软件测试与边界值", exact=False).first.wait_for()
     assert not page.get_by_role("button", name="发布视频").count()
@@ -128,7 +165,7 @@ def run():
                 walk_through(page)
                 browser.close()
                 assert len(read(case, "revision_logs")) == 1
-                print("定位、保存、重读及章节切换通过。")
+                print("定位、空格播放、草稿重读、保存、审核记录、窄屏布局和键盘导航通过。")
     finally:
         engine.dispose()
 

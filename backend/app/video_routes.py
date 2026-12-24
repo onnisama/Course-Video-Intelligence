@@ -209,6 +209,19 @@ class UnsupportedVideoFormatResponse(BaseModel):
     detail: UnsupportedVideoFormatDetail
 
 
+class SubtitleEditDetail(BaseModel):
+    code: Literal[
+        "FORBIDDEN", "ORIGIN_FORBIDDEN", "VIDEO_NOT_FOUND", "SEGMENT_NOT_FOUND", "CONTENT_NOT_READY",
+        "ACCESS_SUSPENSION_NOT_ACKNOWLEDGED", "CONTENT_CONFLICT", "INVALID_REQUEST",
+    ]
+    current: subtitle_review.Segment | None = None
+    video_duration_seconds: Annotated[float | None, Field(ge=0)] = None
+
+
+class SubtitleEditError(BaseModel):
+    detail: SubtitleEditDetail
+
+
 class CourseVideoRoute(APIRoute):
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
         handler = super().get_route_handler()
@@ -295,10 +308,16 @@ def create_video_router(
         openapi_extra=_ORIGIN_OPENAPI,
         responses={
             **_VIDEO_READ_ERRORS,
-            403: {"description": "请求来源或审核权限校验未通过"},
-            404: {"description": "视频或字幕不存在"},
-            409: {"description": "内容尚未就绪、未同意暂停访问或版本冲突"},
-            422: {"description": "字幕参数或时间范围不合法"},
+            200: {"headers": _NO_STORE_OPENAPI},
+            **{
+                status: {"description": description, "model": SubtitleEditError, "headers": _NO_STORE_OPENAPI}
+                for status, description in (
+                    (403, "请求来源或审核权限校验未通过"),
+                    (404, "视频或字幕不存在"),
+                    (409, "内容尚未就绪、未同意暂停访问或版本冲突"),
+                    (422, "字幕参数或时间范围不合法"),
+                )
+            },
         },
     )
     def edit_subtitle(
