@@ -14,11 +14,16 @@ const emit = defineEmits<{ back: []; logout: [] }>()
 </script>
 
 <template>
-  <header class="topbar">
+  <header class="topbar" :class="{ 'student-topbar': studentPage }">
     <div class="bar-inner">
       <Brand />
       <nav aria-label="主导航">
-        <a v-if="studentPage" href="./">我的课程</a>
+        <a v-if="studentPage" class="nav-back" href="./">
+          <svg class="back-chevron" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M12.5 4.5 7 10l5.5 5.5" />
+          </svg>
+          我的课程
+        </a>
         <button v-else-if="role" :disabled="saving" @click="emit('back')">我的课程</button>
         <span v-else aria-current="page">我的课程</span>
         <span v-if="studentPage || role" aria-current="page" class="path">
@@ -44,7 +49,9 @@ const emit = defineEmits<{ back: []; logout: [] }>()
 
 <style scoped>
 .topbar { background: var(--paper); border-bottom: var(--border); }
-.bar-inner { width: var(--content-width); margin: auto; }
+.bar-inner { width: 100%; padding-inline: clamp(var(--s4), 2vw, var(--s6)); margin: auto; }
+.nav-back { display: inline-flex; align-items: center; gap: var(--s1); }
+.back-chevron { display: none; }
 .bar-inner, .bar-inner nav, .logout, .identity {
   display: flex;
   align-items: center;
@@ -65,7 +72,7 @@ const emit = defineEmits<{ back: []; logout: [] }>()
   padding: var(--s1) var(--s3);
   min-width: 0;
 }
-.identity span { max-width: 22vw; white-space: nowrap; overflow-x: auto; scrollbar-width: thin; }
+.identity span { min-width: 0; max-width: 22vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .identity span:is(:hover, :focus-visible)::after {
   content: attr(data-name);
   position: absolute;
@@ -82,7 +89,7 @@ const emit = defineEmits<{ back: []; logout: [] }>()
   box-shadow: var(--shadow);
   z-index: 1;
 }
-.identity strong { font-size: var(--text-xs); color: var(--accent); }
+.identity strong { flex: none; white-space: nowrap; font-size: var(--text-xs); color: var(--accent); }
 @media (max-width: 900px) {
   .bar-inner { gap: var(--s3); }
   .bar-inner nav { padding-left: var(--s3); }
@@ -93,5 +100,19 @@ const emit = defineEmits<{ back: []; logout: [] }>()
   .bar-inner .brand { font-size: var(--text-lg); }
   .logout svg, .identity svg { display: none; }
   .identity { padding-inline: var(--s2); }
+  .student-topbar .bar-inner {
+    width: 100%;
+    min-height: 48px;
+    flex-wrap: nowrap;
+    gap: var(--s2);
+    padding: var(--s2) var(--s3);
+  }
+  .student-topbar .brand { display: none; }
+  .student-topbar .bar-inner nav { order: 0; width: auto; flex: none; }
+  .student-topbar .nav-back { color: var(--ink); font-weight: 600; }
+  .student-topbar .back-chevron { display: inline-block; }
+  .student-topbar .path { display: none; }
+  .student-topbar .identity span { max-width: 28vw; }
+  .student-topbar .logout { flex: none; white-space: nowrap; }
 }
 </style>
