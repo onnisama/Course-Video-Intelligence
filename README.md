@@ -85,7 +85,7 @@
 | 数据访问 | SQLAlchemy Core、Alembic | 数据库访问和迁移 |
 | 关系数据库 | PostgreSQL 17 | 用户、课程、视频元数据、字幕、章节、任务等结构化数据 |
 | 媒体处理 | FFmpeg | 视频信息读取和音频提取 |
-| AI 服务 | 外部 ASR API、LLM API（服务端 Provider Adapter） | 字幕识别、章节与摘要生成 |
+| AI 服务 | 学校平台 Whisper（ASR）、DeepSeek-V4.1-Flash（LLM），经服务端 Provider Adapter 调用 | 字幕识别、章节与摘要生成 |
 | 视频播放 | HTML5 Video、HTTP Range | 视频播放与时间戳定位 |
 | 文件存储 | `video_data` 卷（挂载 `/app/media`） | 保存原视频；数据库只保存 `storage_key` |
 | 容器与部署 | Docker、Docker Compose、GitHub Actions | 统一开发、部署和持续集成 |
@@ -101,7 +101,7 @@
 - **后端业务层**：FastAPI 按业务模块组织，统一校验会话与课程权限，处理课程、视频、生成任务、审核发布、检索定位及反馈。
 - **媒体处理**：在 FastAPI 进程内以后台任务运行，用 FFmpeg 提取音频，经适配器调用 ASR/LLM，校验并保存整批结果。
 - **数据层**：PostgreSQL 保存业务记录，`video_data` 卷保存原视频，数据库通过 `storage_key` 关联文件。
-- **外部服务**：仅通过服务端适配器调用 ASR/LLM，凭据不下发浏览器。
+- **外部服务**：仅通过服务端适配器调用学校平台 Whisper（ASR）与 DeepSeek-V4.1-Flash（LLM），选型依据见 [ADR-001 §7.1](docs/adr/ADR-001-系统架构选型.md)。
 
 视频文件与关系型数据库中的业务元数据分开管理。数据库保存文件标识、存储位置、大小、格式和处理状态等信息，不默认将大体积视频二进制内容直接存入关系数据库。
 

@@ -145,7 +145,7 @@ digraph CourseVideoDeployment {
     $text("SpeechAdapter",863,459,16,$green,"<B>语音识别适配器</B>")
     $text("ChapterAdapter",863,531,16,$green,"<B>章节生成适配器</B>")
 
-    // 第三方服务在主机边界以外。外部服务商和模型在选型后确定。
+    // 第三方服务在主机边界以外。ASR 使用学校平台 Whisper，LLM 使用学校平台 DeepSeek-V4.1-Flash（见 ADR-001 §7.1）。
     $box("External",1164,374,192,208,$greenEdge,"#FFFFFF","dashed")
     $head("External",1165,375,190,"外部 AI 服务","",$green,"#E7F7F1")
     $text("AsrName",1260,443,18,$green,"<B>ASR</B>")
