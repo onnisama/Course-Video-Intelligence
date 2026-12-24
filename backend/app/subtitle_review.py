@@ -121,18 +121,20 @@ def save_subtitle(
         if row is None:
             raise EditError(404, "SEGMENT_NOT_FOUND")
         before = Segment.model_validate(row)
+        if edit.start_seconds is not None and edit.end_seconds is not None:
+            duration = float(video.duration_seconds)
+            if not 0 <= edit.start_seconds < edit.end_seconds <= duration:
+                raise EditError(422, "INVALID_REQUEST", video_duration_seconds=duration)
+
         suspended = video.video_status == "published"
         if suspended and not edit.acknowledge_access_suspension:
             raise EditError(409, "ACCESS_SUSPENSION_NOT_ACKNOWLEDGED")
         if before.version != edit.expected_version:
             raise EditError(409, "CONTENT_CONFLICT", current=before.model_dump(mode="json"))
 
-        changes = edit.model_dump(include={"text", "start_seconds", "end_seconds"}, exclude_none=True)
-        if edit.start_seconds is not None and edit.end_seconds is not None:
-            duration = float(video.duration_seconds)
-            if not 0 <= edit.start_seconds < edit.end_seconds <= duration:
-                raise EditError(422, "INVALID_REQUEST", video_duration_seconds=duration)
-        if all(getattr(before, name) == value for name, value in changes.items()):
+        submitted = edit.model_dump(include={"text", "start_seconds", "end_seconds"}, exclude_none=True)
+        changes = {name: value for name, value in submitted.items() if getattr(before, name) != value}
+        if not changes:
             raise EditError(422, "INVALID_REQUEST")
 
         now = datetime.now(UTC)
@@ -149,9 +151,13 @@ def save_subtitle(
             .values(video_status="pending_review", content_version=videos.c.content_version + 1)
             .returning(videos.c.content_version)
         ).scalar_one()
+        log_fields = {*changes, "version"}
+        if before.confirmation != after.confirmation:
+            log_fields.add("confirmation")
         connection.execute(tables["revision_logs"].insert().values(
-            revision_id=uuid4(), action="edit", segment_id=segment_id, operator_id=operator_id,
-            old_value=before.model_dump(mode="json"), new_value=after.model_dump(mode="json"), operated_at=now,
+            revision_id=uuid4(), action="edit", segment_id=segment_id, operator_id=operator_id, operated_at=now,
+            old_value=before.model_dump(mode="json", include=log_fields),
+            new_value=after.model_dump(mode="json", include=log_fields),
         ))
         return SubtitleSaved(
             segment=after, content_version=version, access_suspended=suspended,

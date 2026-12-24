@@ -133,7 +133,12 @@ def test_published_edit_suspends_access_preserves_id_and_records_original(case):
     c.actor = c.student
     assert c.client.get(f"/api/courses/{c.course}/videos/{c.video}/playback").status_code == 404
     log, = read(c, "revision_logs")
-    assert log["old_value"]["text"] == "偏微分方程" and log["new_value"] == item
+    assert log["old_value"] == {
+        "text": "偏微分方程", "start_seconds": 118, "end_seconds": 120, "version": 2, "confirmation": "confirmed",
+    }
+    assert log["new_value"] == {
+        "text": "偏微分方程式", "start_seconds": 121, "end_seconds": 123.5, "version": 3, "confirmation": "pending",
+    }
     assert log["operator_id"] == c.ta.id and log["operated_at"] and log["action"] == "edit"
     assert log["segment_id"] == c.segment and log["video_id"] is None and log["chapter_id"] is None
 
@@ -150,7 +155,24 @@ def test_teacher_and_ta_edit_pending_and_detect_conflict(case):
     assert second["segment"]["text"] == "偏微分方程式"
     assert not second["access_suspended"] and second["content_version"] == 9
     assert second["unconfirmed"]["subtitle_segment"] == 1
-    assert len(read(c, "revision_logs")) == 2
+    logs = read(c, "revision_logs")
+    assert len(logs) == 2
+    by_version = {log["new_value"]["version"]: log for log in logs}
+    assert by_version[3]["old_value"] == {"text": "偏微分方程", "version": 2, "confirmation": "confirmed"}
+    assert by_version[3]["new_value"] == {"text": "偏微分方程式", "version": 3, "confirmation": "pending"}
+    assert by_version[4]["old_value"] == {"start_seconds": 118, "end_seconds": 120, "version": 3}
+    assert by_version[4]["new_value"] == {"start_seconds": 0, "end_seconds": 3600, "version": 4}
+
+
+@pytest.mark.parametrize(("field", "old", "new"), [("start_seconds", 118, 117.5), ("end_seconds", 120, 121)])
+def test_edit_logs_only_changed_endpoint_and_omits_normalized_text(case, field, old, new):
+    body = {**EDIT, "text": "  偏微分方程  ", "start_seconds": 118, "end_seconds": 120, field: new}
+    response = case.client.patch(case.url, json=body)
+    assert response.status_code == 200
+    assert response.json()["segment"][field] == new
+    log, = read(case, "revision_logs")
+    assert log["old_value"] == {field: old, "version": 2, "confirmation": "confirmed"}
+    assert log["new_value"] == {field: new, "version": 3, "confirmation": "pending"}
 
 
 @pytest.mark.parametrize("change", [
@@ -172,6 +194,37 @@ def test_invalid_time_includes_duration(case, start, end):
     response = case.client.patch(case.url, json={**EDIT, "start_seconds": start, "end_seconds": end})
     assert response.status_code == 422
     assert response.json()["detail"]["video_duration_seconds"] == 3600
+    assert snapshot(case) == before
+
+
+@pytest.mark.parametrize(("version", "acknowledge"), [(2, False), (1, True), (1, False)])
+def test_invalid_time_precedes_suspension_and_version_checks(case, version, acknowledge):
+    before = snapshot(case)
+    response = case.client.patch(case.url, json={
+        "expected_version": version, "acknowledge_access_suspension": acknowledge,
+        "start_seconds": 118, "end_seconds": 3601,
+    })
+    assert response.status_code == 422
+    assert response.json()["detail"] == {"code": "INVALID_REQUEST", "video_duration_seconds": 3600}
+    assert snapshot(case) == before
+
+
+def test_invalid_time_does_not_expose_duration_before_access_and_target_checks(case):
+    before = snapshot(case)
+    invalid_time = {"expected_version": 2, "start_seconds": 118, "end_seconds": 3601}
+    missing = case.client.patch(case.url.replace(str(case.segment), str(uuid4())), json=invalid_time)
+    assert missing.status_code == 404 and missing.json()["detail"] == {"code": "SEGMENT_NOT_FOUND"}
+    case.actor = case.student
+    denied = case.client.patch(case.url, json=invalid_time)
+    assert denied.status_code == 403 and denied.json()["detail"] == {"code": "FORBIDDEN"}
+    assert snapshot(case) == before
+
+
+def test_unchanged_text_does_not_hide_stale_version(case):
+    before = snapshot(case)
+    response = case.client.patch(case.url, json={**EDIT, "expected_version": 1, "text": "偏微分方程"})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "CONTENT_CONFLICT"
     assert snapshot(case) == before
 
 
@@ -224,7 +277,10 @@ def test_two_reviewers_cannot_overwrite_same_version(postgres_engine):
         results = list(pool.map(save, [c.teacher, c.ta]))
     winner = read(c, "subtitle_segments")[0]
     assert winner["version"] == 3 and sorted(results) == sorted(["CONTENT_CONFLICT", winner["text"]])
-    assert len(read(c, "revision_logs")) == 1 and read(c, "videos")[0]["content_version"] == 8
+    assert read(c, "videos")[0]["content_version"] == 8
+    log, = read(c, "revision_logs")
+    assert log["old_value"] == {"text": "偏微分方程", "version": 2, "confirmation": "confirmed"}
+    assert log["new_value"] == {"text": winner["text"], "version": 3, "confirmation": "pending"}
 
 
 def test_segment_timestamp_converts_offset_to_utc():
