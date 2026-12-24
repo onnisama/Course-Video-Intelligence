@@ -5,7 +5,7 @@
 ' 以 C-01、C-04、C-05 为三条互斥路径。T1 / T2 是同一视频的两次任务。
 ' A、C 在同一个 FastAPI 进程内交接。FFmpeg 在后端本地运行。
 ' 按 ADR-001 §7.1，学校 Whisper 仅返回分段转写文本。后端按 25 秒音频分段和字数比例估算句级时间戳。
-' 逐段调用 Whisper，汇总并编号后暂按两次调用 DeepSeek 绘制。
+' 逐段调用 Whisper，汇总并编号后调用 DeepSeek 两次，先校正字幕，再按校正稿分章并生成摘要。
 ' 校正与分章共用同一条 DeepSeek 生命线。每次发送或重发都要按本次用途检查任务绑定的授权。
 ' 导出：java -jar plantuml.jar -charset UTF-8 -tpng AI视频处理-顺序图.puml
 !pragma teoz true

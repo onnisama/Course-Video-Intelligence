@@ -142,7 +142,7 @@ digraph CourseVideoLogicalArchitecture {
     LlmResult [pos="895,78!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">按字幕序号计算章节起止时间</FONT>>];
 
     // #85 选型更新。两个模型均由同济平台提供，服务位于项目系统边界之外。
-    // 同一 DeepSeek API 暂按两次调用设计，先校正带序号的字幕，再根据校正稿生成章节与摘要。
+    // 两次请求使用同一 DeepSeek API，先校正带序号的字幕，再根据校正稿生成章节与摘要。
     Outside [pos="1285,148!", shape=box, fixedsize=true, width=3.36111, height=2.88889, style="filled", label="", fillcolor="#FFFFFF", color="#FFFFFF", penwidth=0];
     OutsideHeader [pos="1285,233.5!", shape=box, fixedsize=true, width=3.33333, height=0.48611, style="filled", label="", fillcolor="#E7F7F1", color="#E7F7F1", penwidth=0];
     OutsideBar [pos="1167,233.5!", shape=box, fixedsize=true, width=0.05556, height=0.48611, style="filled", label="", fillcolor="#006958", color="#006958", penwidth=0];
