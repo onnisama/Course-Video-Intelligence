@@ -13,6 +13,7 @@ import {
   computeSeekTarget,
   formatVideoDuration,
   getPlaybackStatusDisplay,
+  resolveMediaPlaybackStatus,
   useStudentCoursePlayer,
 } from './studentPlayer'
 
@@ -106,19 +107,25 @@ function retrySelectedVideo(): void {
 
 function syncPlaybackStateFromElement(videoEl: HTMLVideoElement): void {
   if (!isActiveVideoElement(videoEl)) return
-  if (videoEl.ended) {
-    setPlaybackStatus('ended')
-  } else if (videoEl.paused) {
-    setPlaybackStatus('paused')
-  } else {
-    setPlaybackStatus('playing')
-  }
+  setPlaybackStatus(resolveMediaPlaybackStatus(videoEl))
 }
 
 function handlePlaybackPlay(event: Event): void {
   const videoEl = getActiveVideo(event)
   if (!videoEl) return
+  setPlaybackStatus(resolveMediaPlaybackStatus(videoEl))
+}
+
+function handlePlaybackPlaying(event: Event): void {
+  const videoEl = getActiveVideo(event)
+  if (!videoEl || videoEl.paused || videoEl.ended) return
   setPlaybackStatus('playing')
+}
+
+function handlePlaybackWaiting(event: Event): void {
+  const videoEl = getActiveVideo(event)
+  if (!videoEl || videoEl.paused || videoEl.ended) return
+  setPlaybackStatus('loading')
 }
 
 function handlePlaybackPause(event: Event): void {
@@ -147,7 +154,9 @@ function handlePlaybackReady(event: Event): void {
     return
   }
   if (!videoEl.paused) {
-    setPlaybackStatus('playing')
+    if (videoEl.readyState >= 3) {
+      setPlaybackStatus('playing')
+    }
     return
   }
   // If browser policy blocks autoplay (including under preload="metadata"), reflect paused instead of staying loading.
@@ -294,7 +303,8 @@ onBeforeUnmount(() => {
                 @loadedmetadata="handlePlaybackReady"
                 @canplay="handlePlaybackReady"
                 @play="handlePlaybackPlay"
-                @playing="handlePlaybackPlay"
+                @playing="handlePlaybackPlaying"
+                @waiting="handlePlaybackWaiting"
                 @pause="handlePlaybackPause"
                 @ended="handlePlaybackEnded"
                 @seeked="handlePlaybackSeeked"

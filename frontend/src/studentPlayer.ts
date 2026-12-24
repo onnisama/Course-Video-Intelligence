@@ -45,6 +45,20 @@ export function formatPlaylistItemAriaLabel(
 }
 
 /**
+ * Derive playback status from media element state without reporting 'playing'
+ * before media frames are ready (HAVE_FUTURE_DATA = 3).
+ */
+export function resolveMediaPlaybackStatus(media: {
+  paused: boolean
+  ended: boolean
+  readyState: number
+}): Exclude<PlaybackStatus, 'idle' | 'failed'> {
+  if (media.ended) return 'ended'
+  if (media.paused) return 'paused'
+  return media.readyState >= 3 ? 'playing' : 'loading'
+}
+
+/**
  * Compute minimal vertical scroll delta to keep an item visible within a container or viewport.
  * Returns 0 when the item is already comfortably inside the visible bounds.
  */

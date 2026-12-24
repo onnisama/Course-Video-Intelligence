@@ -10,6 +10,7 @@ import {
   formatVideoDuration,
   getPlaybackStatusDisplay,
   nextPlaylistIndex,
+  resolveMediaPlaybackStatus,
   useStudentCoursePlayer,
 } from '../src/studentPlayer.ts'
 
@@ -113,6 +114,21 @@ test('播放状态映射与读屏标签覆盖加载、播放、暂停、播完�
   assert.equal(formatPlaylistItemAriaLabel('第一讲', true, 'paused'), '已暂停 第一讲')
   assert.equal(formatPlaylistItemAriaLabel('第一讲', true, 'ended'), '已播完 第一讲')
   assert.equal(formatPlaylistItemAriaLabel('第一讲', true, 'failed'), '播放失败 第一讲，点击重试')
+})
+
+test('媒体首帧未就绪前不提前报告正在播放', () => {
+  // 延迟媒体响应期间：即使 paused 已为 false，readyState < 3 仍保持加载中
+  assert.equal(resolveMediaPlaybackStatus({ paused: false, ended: false, readyState: 0 }), 'loading')
+  assert.equal(resolveMediaPlaybackStatus({ paused: false, ended: false, readyState: 1 }), 'loading')
+  assert.equal(resolveMediaPlaybackStatus({ paused: false, ended: false, readyState: 2 }), 'loading')
+  // 数据就绪（HAVE_FUTURE_DATA / HAVE_ENOUGH_DATA）后才报告播放中
+  assert.equal(resolveMediaPlaybackStatus({ paused: false, ended: false, readyState: 3 }), 'playing')
+  assert.equal(resolveMediaPlaybackStatus({ paused: false, ended: false, readyState: 4 }), 'playing')
+  // 暂停与播完优先于 readyState
+  assert.equal(resolveMediaPlaybackStatus({ paused: true, ended: false, readyState: 0 }), 'paused')
+  assert.equal(resolveMediaPlaybackStatus({ paused: true, ended: false, readyState: 4 }), 'paused')
+  assert.equal(resolveMediaPlaybackStatus({ paused: true, ended: true, readyState: 4 }), 'ended')
+  assert.equal(resolveMediaPlaybackStatus({ paused: false, ended: true, readyState: 4 }), 'ended')
 })
 
 test('播放状态机完整追踪播放/暂停/继续/播完/回拖/失败并忽略失效事件', async () => {
