@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import {
   ApiError, listUploadedVideos, uploadCourseVideo, type CourseVideo, type VideoStatus,
 } from './api'
 import { createVideoUploader } from './videoUpload'
-import ProcessingAuthorizationPanel from './components/ProcessingAuthorizationPanel.vue'
+import VideoGenerationActions from './components/VideoGenerationActions.vue'
 
-const props = defineProps<{ userId: string; courseId: string; canUpload: boolean }>()
-const emit = defineEmits<{ sessionExpired: []; accessDenied: [] }>()
+const props = defineProps<{ userId: string; courseId: string; canUpload: boolean; roleJustChecked?: boolean }>()
+const emit = defineEmits<{ sessionExpired: []; accessDenied: []; review: [video: CourseVideo] }>()
 
 const STATUS_LABELS: Record<VideoStatus, string> = {
   draft: '草稿',
@@ -30,31 +30,51 @@ const uploadError = ref('')
 const uploadSuccess = ref('')
 const authorizationVideo = ref<CourseVideo | null>(null)
 
+const generationPanel = ref<HTMLElement>()
+let listRequest = 0
+
+async function openGeneration(video: CourseVideo) {
+  authorizationVideo.value = video
+  await nextTick()
+  generationPanel.value?.focus()
+}
+
+function generated(event: { courseId: string; videoId: string }) {
+  if (event.courseId === props.courseId && event.videoId === authorizationVideo.value?.id) void refreshVideos()
+}
+
 function handleAccessDenied(): void {
   authorizationVideo.value = null
   emit('accessDenied')
 }
 
 async function refreshVideos(): Promise<void> {
+  const revision = ++listRequest
   loading.value = true
   listError.value = ''
   try {
-    videos.value = await listUploadedVideos(props.courseId, requests.signal)
+    const result = await listUploadedVideos(props.courseId, requests.signal)
+    if (requests.signal.aborted || revision !== listRequest) return
+    videos.value = result
+    if (authorizationVideo.value) {
+      authorizationVideo.value = result.find(video => video.id === authorizationVideo.value?.id) ?? null
+    }
     accessDenied.value = false
   } catch (failure) {
-    if (requests.signal.aborted) return
+    if (requests.signal.aborted || revision !== listRequest) return
     videos.value = []
     if (failure instanceof ApiError && failure.status === 401) {
       emit('sessionExpired')
       return
     }
     accessDenied.value = failure instanceof ApiError && failure.status === 403
-    if (accessDenied.value) handleAccessDenied()
+    // 撤权后返回列表前已复核会话与课程。首查仍被拒时显示错误，不再次自动验证。
+    if (accessDenied.value && !(revision === 1 && props.roleJustChecked)) handleAccessDenied()
     listError.value = accessDenied.value
       ? '当前账号没有查看本课视频的权限。'
       : '暂时无法加载视频列表，请重试。'
   } finally {
-    loading.value = false
+    if (revision === listRequest) loading.value = false
   }
 }
 
@@ -169,7 +189,7 @@ onBeforeUnmount(() => requests.abort())
               <th scope="col">原文件名</th>
               <th scope="col">上传时间</th>
               <th scope="col">状态</th>
-              <th v-if="canUpload" scope="col">外发授权</th>
+              <th scope="col">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -178,23 +198,30 @@ onBeforeUnmount(() => requests.abort())
               <td>{{ video.originalFilename }}</td>
               <td><time :datetime="video.uploadedAt">{{ uploadTime.format(new Date(video.uploadedAt)) }}</time></td>
               <td><span class="badge" :data-status="video.status">{{ STATUS_LABELS[video.status] }}</span></td>
-              <td v-if="canUpload">
-                <button class="link" type="button" :aria-label="`管理外发授权：${video.title}`"
-                        @click="authorizationVideo = video">管理授权</button>
+              <td>
+                <div class="video-actions">
+                  <button v-if="canUpload" class="link" type="button" :aria-label="`授权与生成：${video.title}`"
+                          @click="openGeneration(video)">授权与生成</button>
+                  <button v-if="video.status !== 'draft'" class="link" type="button" :disabled="uploading"
+                          :aria-label="`校对字幕：${video.title}`" @click="emit('review', video)">校对字幕</button>
+                  <span v-else-if="!canUpload" class="hint">尚不可审核</span>
+                </div>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
-      <ProcessingAuthorizationPanel v-if="canUpload && authorizationVideo"
-                                    :key="authorizationVideo.id" :video="authorizationVideo"
-                                    @close="authorizationVideo = null" @session-expired="emit('sessionExpired')"
-                                    @access-denied="handleAccessDenied" />
+      <div v-if="canUpload && authorizationVideo" ref="generationPanel" tabindex="-1">
+        <VideoGenerationActions :key="authorizationVideo.id" :video="authorizationVideo"
+          @generated="generated" @close="authorizationVideo = null" @session-expired="emit('sessionExpired')"
+          @access-denied="handleAccessDenied" />
+      </div>
     </section>
   </div>
 </template>
 
 <style scoped>
+.video-actions { display: flex; gap: var(--s3); flex-wrap: wrap; }
 .course-videos { display: grid; gap: 1.4rem; margin-block-start: 1.4rem; min-width: 0; }
 .course-videos h4 { margin: 0; font-size: var(--text-base); }
 .video-upload, .video-table-wrap { border-radius: var(--radius); }

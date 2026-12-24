@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import {
   ApiError, confirmProcessingAuthorization, getProcessingAuthorization, revokeProcessingAuthorization,
   type CourseVideo, type ProcessingAuthorization, type ProcessingAuthorizationInput, type ProcessingPurpose,
 } from '../api'
 
-const props = defineProps<{ video: CourseVideo }>()
-const emit = defineEmits<{ close: []; sessionExpired: []; accessDenied: [] }>()
+const props = defineProps<{ video: CourseVideo; checking: boolean }>()
+const emit = defineEmits<{ sessionExpired: []; accessDenied: [] }>()
 const requests = new AbortController()
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 const categoryLabels = { audio: '音频', subtitle_text: '字幕文本' }
@@ -15,7 +15,7 @@ const purposeLabels: Record<ProcessingPurpose, string> = {
   subtitle_generation: '仅生成字幕',
   subtitle_and_chapter_generation: '生成字幕、章节和摘要',
 }
-const authorization = ref<ProcessingAuthorization | null>(null)
+const authorization = defineModel<ProcessingAuthorization | null>({ required: true })
 const busy = ref(false)
 const loaded = ref(false)
 const error = ref('')
@@ -42,6 +42,10 @@ function showError(failure: unknown): void {
       emit('sessionExpired')
       return
     }
+    if (failure.status === 403 && failure.code === 'ORIGIN_FORBIDDEN') {
+      error.value = '请求来源校验失败，请从系统入口重新打开页面。'
+      return
+    }
     if (failure.status === 403 && failure.code === 'FORBIDDEN') {
       emit('accessDenied')
       return
@@ -60,6 +64,11 @@ function showError(failure: unknown): void {
   error.value = '外发授权服务暂不可用，请重试。'
 }
 
+defineExpose({ busy })
+watch(() => props.checking, checking => {
+  if (checking) feedback.value = error.value = ''
+})
+
 async function readAuthorization(): Promise<void> {
   busy.value = true
   error.value = ''
@@ -77,7 +86,7 @@ async function readAuthorization(): Promise<void> {
 }
 
 async function submit(): Promise<void> {
-  if (busy.value || !loaded.value || !reviewed.value || scopeError.value || !purpose.value) return
+  if (props.checking || busy.value || !loaded.value || !reviewed.value || scopeError.value || !purpose.value) return
   const deadline = expires.value ? new Date(expires.value) : null
   if (deadline && !(deadline.getTime() > Date.now())) {
     error.value = '截止时间须晚于当前时间。'
@@ -105,7 +114,7 @@ async function submit(): Promise<void> {
 }
 
 async function revoke(): Promise<void> {
-  if (busy.value || !authorization.value) return
+  if (props.checking || busy.value || !authorization.value) return
   busy.value = true
   error.value = ''
   feedback.value = ''
@@ -128,10 +137,7 @@ onBeforeUnmount(() => requests.abort())
 
 <template>
   <section class="authorization-panel" aria-labelledby="processing-authorization-title" :aria-busy="busy">
-    <header>
-      <h4 id="processing-authorization-title">外发授权 · {{ video.title }}</h4>
-      <button class="link" type="button" @click="emit('close')">关闭授权面板</button>
-    </header>
+    <h4 id="processing-authorization-title">外发授权</h4>
     <p v-if="error" class="feedback-error" role="alert">{{ error }}</p>
     <p v-if="feedback" class="feedback-success" role="status">{{ feedback }}</p>
     <template v-if="loaded">
@@ -144,7 +150,7 @@ onBeforeUnmount(() => requests.abort())
       <p v-if="authorization && !savedPurpose">旧授权用途需重新确认后才能用于外发。</p>
       <p v-if="!authorization">当前无有效授权。</p>
       <form @submit.prevent="submit">
-        <fieldset :disabled="busy">
+        <fieldset :disabled="busy || checking">
           <legend>本次外发范围</legend>
           <label class="checkbox-row"><input v-model="allowLlm" type="checkbox"> 同时授权 LLM（默认仅 ASR）</label>
           <label class="checkbox-row"><input v-model="categories" type="checkbox" value="audio"> 允许发送音频</label>
@@ -165,10 +171,10 @@ onBeforeUnmount(() => requests.abort())
         </fieldset>
         <div class="authorization-actions">
           <button class="primary compact" type="submit"
-                  :disabled="busy || !reviewed || !!scopeError || !purpose">
+                  :disabled="busy || checking || !reviewed || !!scopeError || !purpose">
             {{ authorization ? '更新授权' : '确认授权' }}
           </button>
-          <button v-if="authorization" class="link" type="button" :disabled="busy" @click="revoke">撤销授权</button>
+          <button v-if="authorization" class="link" type="button" :disabled="busy || checking" @click="revoke">撤销授权</button>
         </div>
       </form>
     </template>
@@ -179,8 +185,7 @@ onBeforeUnmount(() => requests.abort())
 
 <style scoped>
 .authorization-panel { border: var(--border); border-radius: var(--radius); padding: var(--s4); background: var(--surface); }
-header, .authorization-actions { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: baseline; }
-header { justify-content: space-between; }
+.authorization-actions { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: baseline; }
 h4 { margin: 0; overflow-wrap: anywhere; }
 p { overflow-wrap: anywhere; }
 fieldset { display: grid; gap: var(--s2); padding: var(--s3); border: var(--border); min-width: 0; }

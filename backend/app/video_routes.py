@@ -18,7 +18,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import (
     auth_routes, generation_tasks, generation_worker, permissions, processing_authorization,
-    video_playback, video_upload, videos,
+    subtitle_review, video_playback, video_upload, videos,
 )
 from app.courses import PermissionDenied
 
@@ -209,6 +209,19 @@ class UnsupportedVideoFormatResponse(BaseModel):
     detail: UnsupportedVideoFormatDetail
 
 
+class SubtitleEditDetail(BaseModel):
+    code: Literal[
+        "FORBIDDEN", "ORIGIN_FORBIDDEN", "VIDEO_NOT_FOUND", "SEGMENT_NOT_FOUND", "CONTENT_NOT_READY",
+        "ACCESS_SUSPENSION_NOT_ACKNOWLEDGED", "CONTENT_CONFLICT", "INVALID_REQUEST",
+    ]
+    current: subtitle_review.Segment | None = None
+    video_duration_seconds: Annotated[float | None, Field(ge=0)] = None
+
+
+class SubtitleEditError(BaseModel):
+    detail: SubtitleEditDetail
+
+
 class CourseVideoRoute(APIRoute):
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
         handler = super().get_route_handler()
@@ -222,7 +235,7 @@ class CourseVideoRoute(APIRoute):
                 raise _video_error(403, "FORBIDDEN") from None
             except (processing_authorization.ProcessingAuthorizationError, generation_tasks.GenerationError) as exc:
                 raise _video_error(exc.status_code, exc.code) from None
-            except video_upload.VideoUploadError as exc:
+            except (subtitle_review.EditError, video_upload.VideoUploadError) as exc:
                 raise HTTPException(exc.status_code, detail=exc.detail, headers=auth_routes.NO_STORE) from exc
             except (auth_routes.AuthUnavailable, SQLAlchemyError):
                 raise _video_error(503, "VIDEO_SERVICE_UNAVAILABLE") from None
@@ -280,6 +293,41 @@ def create_video_router(
 
     PlaybackMedia = Annotated[video_playback.VideoMedia, Depends(open_published_video, scope="request")]
     PreviewMedia = Annotated[video_playback.VideoMedia, Depends(open_preview_video, scope="request")]
+
+    def require_reviewer(
+        course_id: UUID, video_id: UUID, segment_id: UUID, session: Session,
+    ) -> auth_routes.AuthenticatedSession:
+        subtitle_review.require_reviewer(session.engine, session.identity, course_id, video_id, segment_id)
+        return session
+
+    @router.patch(
+        "/{course_id}/videos/{video_id}/subtitle-segments/{segment_id}",
+        operation_id="editSubtitleSegment",
+        summary="教师或助教校对一条字幕的文本或时间",
+        dependencies=[Depends(auth_routes.require_same_origin)],
+        openapi_extra=_ORIGIN_OPENAPI,
+        responses={
+            **_VIDEO_READ_ERRORS,
+            200: {"headers": _NO_STORE_OPENAPI},
+            **{
+                status: {"description": description, "model": SubtitleEditError, "headers": _NO_STORE_OPENAPI}
+                for status, description in (
+                    (403, "请求来源或审核权限校验未通过"),
+                    (404, "视频或字幕不存在"),
+                    (409, "内容尚未就绪、未同意暂停访问或版本冲突"),
+                    (422, "字幕参数或时间范围不合法"),
+                )
+            },
+        },
+    )
+    def edit_subtitle(
+        course_id: UUID, video_id: UUID, segment_id: UUID, edit: subtitle_review.SubtitleEdit,
+        session: Annotated[auth_routes.AuthenticatedSession, Depends(require_reviewer)], response: Response,
+    ) -> subtitle_review.SubtitleSaved:
+        response.headers.update(auth_routes.NO_STORE)
+        return subtitle_review.save_subtitle(
+            session.engine, course_id, video_id, segment_id, session.identity.id, edit,
+        )
 
     @router.post(
         "/{course_id}/videos",

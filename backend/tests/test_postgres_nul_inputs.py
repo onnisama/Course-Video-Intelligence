@@ -4,9 +4,7 @@
 在结束后级联清理，绝不读取仓库 .env 或修改共享数据库。
 """
 
-import os
 from secrets import token_urlsafe
-from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
@@ -18,37 +16,6 @@ from app.main import create_app
 pytestmark = pytest.mark.postgres
 
 ORIGIN = "http://127.0.0.1:5173"
-
-
-@pytest.fixture
-def postgres_engine():
-    url = os.environ.get("TEST_POSTGRES_URL")
-    if not url:
-        if os.environ.get("REQUIRE_POSTGRES_TESTS") == "1":
-            pytest.fail("已启用 REQUIRE_POSTGRES_TESTS，但未设置 TEST_POSTGRES_URL。")
-        pytest.skip("未设置 TEST_POSTGRES_URL，跳过真实 PostgreSQL 回归测试。")
-
-    schema = f"test_nul_{uuid4().hex}"
-    admin_engine = sa.create_engine(url, pool_pre_ping=True, connect_args={"connect_timeout": 5})
-    assert admin_engine.dialect.name == "postgresql", "TEST_POSTGRES_URL 必须指向 PostgreSQL 数据库。"
-
-    with admin_engine.begin() as connection:
-        connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
-
-    engine = sa.create_engine(
-        url,
-        pool_pre_ping=True,
-        connect_args={"connect_timeout": 5, "options": f"-c search_path={schema}"},
-    )
-    try:
-        with engine.begin() as connection:
-            models.metadata.create_all(connection)
-        yield engine
-    finally:
-        engine.dispose()
-        with admin_engine.begin() as connection:
-            connection.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
-        admin_engine.dispose()
 
 
 @pytest.fixture
