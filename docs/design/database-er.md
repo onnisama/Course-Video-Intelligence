@@ -92,11 +92,12 @@ erDiagram
         text media_type "服务端校验后的媒体类型"
         text storage_key UK "文件存储相对标识"
         varchar(64) idempotency_key "上传幂等键，可空"
+        numeric duration_seconds "视频时长，单位秒，未知时为空"
     }
 ```
 
 - 每条视频记录归属一门课程，由一个账号上传。`course_id` 引用 `courses.id`，`uploaded_by` 引用 `users.id`，上传人从登录会话取得。
-- `idempotency_key` 可为空，其余字段均为非空，`size_bytes` 大于零。`video_status` 取值为 `draft`、`pending_review`、`published`，新上传时写入 `draft`。
+- `idempotency_key` 和 `duration_seconds` 可为空，其余字段均为非空，`size_bytes` 大于零。`video_status` 取值为 `draft`、`pending_review`、`published`，新上传时写入 `draft`。
 - `(course_id, uploaded_by, idempotency_key)` 唯一。未携带幂等键的记录存为 NULL。
 - 按 `(course_id, uploaded_at)` 建立列表查询索引。上传时间相同时，查询按 `video_id` 固定顺序。
 - 原视频存放在 `VIDEO_STORAGE_DIR` 指定的文件目录。数据库记录元数据和唯一的 `storage_key`，由服务端按课程 ID 和视频 ID 生成。
@@ -149,6 +150,46 @@ erDiagram
 - [0007 迁移](../../backend/alembic/versions/0007_generation_tasks.py)在授权表之后创建任务表。`(authorization_id, video_id)` 复合外键保证任务与授权属于同一视频。
 - `(video_id, attempt_no)` 唯一，按最大尝试序号查询当前任务。部分唯一索引保证同一视频最多一个 `processing` 任务。
 - `(task_id, video_id)` 唯一，供 #86 的字幕及章节关联同一个任务批次。视频业务状态仍由 `videos.video_status` 保存。
+
+## 字幕片段与章节
+
+```mermaid
+erDiagram
+    videos ||--o{ subtitle_segments : "包含字幕"
+    videos ||--o{ chapters : "包含章节"
+    generation_tasks ||--o{ subtitle_segments : "生成批次"
+    generation_tasks ||--o{ chapters : "生成批次"
+    subtitle_segments {
+        uuid segment_id PK
+        uuid video_id FK
+        uuid generation_task_id FK
+        integer sequence_no
+        text text
+        numeric start_seconds
+        numeric end_seconds
+        text confirmation
+        integer version
+        timestamptz updated_at
+    }
+    chapters {
+        uuid chapter_id PK
+        uuid video_id FK
+        uuid generation_task_id FK
+        integer sequence_no
+        text title
+        text summary
+        numeric start_seconds
+        numeric end_seconds
+        text confirmation
+        integer version
+        timestamptz updated_at
+    }
+```
+
+- [0008 迁移](../../backend/alembic/versions/0008_generation_content.py)新增可空的 `videos.duration_seconds` 和两张内容表，保留历史视频。时长有值时为非负有限数。生成成功时，同一事务写入正时长、字幕片段、章节和摘要。
+- 两表均以 `(generation_task_id, video_id)` 引用 `generation_tasks(task_id, video_id)`，阻止任务和视频错配。按 `generation_task_id` 建索引供任务恢复核对。
+- 两表分别从 1 开始编号，`(video_id, sequence_no)` 唯一，另建 `(video_id, start_seconds, sequence_no)` 索引。数据库要求 `0 ≤ start_seconds < end_seconds` 且时间有限，写入事务再校验终点不超过视频时长。
+- 去除首尾空白后，字幕、标题和摘要均须非空。标题最多 200 字，摘要最多 2000 字。新条目初始为 `pending`、版本 1。确认状态只允许 `pending` 和 `confirmed`，版本号至少为 1。
 
 ## 更新方式
 

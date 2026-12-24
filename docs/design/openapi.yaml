@@ -783,7 +783,7 @@ paths:
                 $ref: '#/components/schemas/PublishedCourseVideoList'
               examples:
                 withVideos:
-                  summary: v0.1 已发布视频列表（时长未知）
+                  summary: 已发布视频列表（时长未知）
                   value:
                     items:
                       - video_id: 11111111-1111-4111-8111-111111111111
@@ -791,7 +791,7 @@ paths:
                         video_status: published
                         duration_seconds: null
                 withKnownDuration:
-                  summary: 时长已知时的响应示例（供后续联调参考）
+                  summary: 已发布视频列表（时长已知）
                   value:
                     items:
                       - video_id: 33333333-3333-4333-8333-333333333333
@@ -1498,8 +1498,7 @@ components:
           type: [number, 'null']
           minimum: 0
           description: >-
-            视频时长以秒为单位。v0.1 始终返回 null，前端应隐藏时长。
-            接口模型允许返回非负数值，供后续版本实现视频时长提取后使用。
+            已知时长时返回以秒为单位的非负数值。时长未知的历史视频返回 null，前端隐藏时长。
     PublishedCourseVideoList:
       type: object
       required: [items]
