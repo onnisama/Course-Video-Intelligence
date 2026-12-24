@@ -216,6 +216,31 @@ def test_authorization_changes(engine, tables, job, services, media, change, mes
     assert_empty(engine, tables)
 
 
+@pytest.mark.parametrize("replacement", ["asr_only", "expired"])
+def test_preflight_only_checks_original_authorization(engine, tables, job, services, media, replacement):
+    """续签的新授权范围或有效期不能改变旧任务的失败原因。"""
+    teacher = rows(engine, tables["videos"])[0].uploaded_by
+    if replacement == "asr_only":
+        authz.confirm_authorization(engine, job.course_id, job.video_id, teacher, authz.AuthorizationInput(
+            services=["asr"], data_categories=["audio"], purpose=authz.ProcessingPurpose.SUBTITLE_GENERATION,
+        ))
+    else:
+        renewed = authorize(engine, job.course_id, job.video_id, teacher)
+        now = datetime.now(UTC)
+        grants = models.external_processing_authorizations
+        with engine.begin() as db:
+            db.execute(grants.update().where(grants.c.authorization_id == renewed).values(
+                confirmed_at=now - timedelta(hours=2), valid_until=now - timedelta(hours=1),
+            ))
+
+    failure = run_generation(job, **services)
+    assert isinstance(failure, GenerationFailure) and "续签替换" in failure.failure_reason
+    media.assert_not_called()
+    services["asr"].transcribe.assert_not_called()
+    services["llm"].generate_chapters.assert_not_called()
+    assert_empty(engine, tables)
+
+
 @pytest.mark.parametrize("failure", [
     authz.ProcessingAuthorizationError(409, "AUTHORIZATION_EXPIRED"),
     RuntimeError("private settings"), False,

@@ -129,11 +129,9 @@ def run_generation(
             with _active_lock:
                 if request.task_id in awaiting:
                     return awaiting[request.task_id]
-            # 确认授权仍覆盖整个生成流程，绝不能把旧任务改绑到续签后的授权。
+            # 提取音频前核对原授权的完整范围，每次外发前仍单独复核。
             try:
-                current = authorization.require_generation_authorization(db, request.course_id, request.video_id)
-                if current != request.authorization_id:
-                    raise authorization.ProcessingAuthorizationError(409, "AUTHORIZATION_MISSING")
+                authorization.require_bound_authorization(db, request.video_id, request.authorization_id, {"asr", "llm"})
             except authorization.ProcessingAuthorizationError as exc:
                 raise authorization_failure(exc) from None
 

@@ -121,6 +121,27 @@ def test_translate_delayed_audio_to_original_timeline(job, tmp_path, services):
 
 
 @needs_ffmpeg
+@pytest.mark.parametrize("delay", [0, 2])
+def test_last_audio_sample_fits_video_timeline(job, tmp_path, services, delay):
+    """用实际 WAV 末尾作为识别终点，覆盖 AAC 尾帧和音轨延迟。"""
+    make_sample(tmp_path / job.storage_key, audio_delay=delay)
+
+    def transcribe(audio):
+        with wave.open(audio, "rb") as wav:
+            assert wav.getframerate() == 16000
+            return [line(end=wav.getnframes() / wav.getframerate())]
+
+    services["asr"].transcribe.side_effect = transcribe
+    batch = generate_content(job, **services)
+    segment, = batch.subtitle_segments
+    assert abs(segment.start_seconds - delay) < Decimal("0.05")
+    assert 0 <= batch.duration_seconds - segment.end_seconds < Decimal("0.05")
+    assert batch.chapters[0].end_seconds == segment.end_seconds
+    if delay == 0:
+        assert segment.end_seconds == batch.duration_seconds == 12
+
+
+@needs_ffmpeg
 def test_video_without_audio_stops_before_sending(job, tmp_path, services):
     source = tmp_path / job.storage_key
     make_sample(source, audio_delay=None)
@@ -182,10 +203,35 @@ def test_provider_failure_stops_and_hides_diagnostics(job, services, extracted, 
     with pytest.raises(GenerationError) as failure:
         generate_content(job, **services)
     assert failure.value.kind == ("timeout" if isinstance(error, TimeoutError) else stage)
+    assert_provider_warning(caplog, job, stage, failure.value.kind)
     assert "private details" not in str(failure.value) + caplog.text
     assert services["asr"].transcribe.call_args.args[0].closed
     if stage == "asr":
         services["llm"].generate_chapters.assert_not_called()
+
+
+def assert_provider_warning(caplog, job, stage, kind):
+    warning, = [r for r in caplog.records if r.name == video_generation.__name__]
+    assert warning.levelname == "WARNING" and warning.exc_info is None
+    assert f"task_id={job.task_id}" in warning.message
+    assert f"service={stage}" in warning.message and f"kind={kind}" in warning.message
+    assert "elapsed_ms=" in warning.message
+    assert job.storage_key not in warning.message
+
+
+@pytest.mark.parametrize("field", ["text", "title", "summary"])
+def test_nul_in_provider_output_rejects_batch_without_logging_content(job, services, extracted, field, caplog):
+    stage = "asr" if field == "text" else "llm"
+    response = services["asr"].transcribe if stage == "asr" else services["llm"].generate_chapters
+    response.return_value[0][field] = "private\x00content"
+    with pytest.raises(GenerationError) as failure:
+        generate_content(job, **services)
+    assert failure.value.kind == "validation"
+    assert_provider_warning(caplog, job, stage, "validation")
+    assert "private" not in str(failure.value) + caplog.text
+    if stage == "asr":
+        services["llm"].generate_chapters.assert_not_called()
+        services["check_send"].assert_called_once_with(job, "asr", "audio")
 
 
 def test_overlap_sort_trim_and_limits(job, services, extracted):
@@ -229,10 +275,20 @@ def test_invalid_chapter_rejects_whole_batch(job, services, extracted, raw):
     assert failure.value.kind == "validation"
 
 
+def test_timing_ignores_streams_without_codec_type():
+    report = {
+        "format": {"start_time": "3", "duration": "12"},
+        "streams": [{}, {"codec_type": "video"}, {}, {"codec_type": "audio", "start_time": "3.25"}],
+    }
+    assert media_tools._read_timing(json.dumps(report).encode()) == media_tools.AudioTiming(
+        Decimal(12), Decimal("0.25"),
+    )
+
+
 @pytest.mark.parametrize("fault", [
     "probe-error", "probe-timeout", "bad-json", "zero-duration", "negative-duration", "nan-duration",
-    "infinite-duration", "missing-start", "bad-offset", "decode-error", "decode-diagnostic",
-    "decode-timeout", "missing-tool", "invalid-wave", "empty-wave",
+    "infinite-duration", "missing-start", "bad-offset", "negative-offset", "at-end", "sub-sample",
+    "decode-error", "decode-diagnostic", "decode-timeout", "missing-tool", "invalid-wave", "empty-wave",
 ])
 def test_media_failure_never_calls_providers(job, services, source, monkeypatch, fault):
     """包括程序已经生成部分文件才失败、或仅输出错误诊断的情况。"""
@@ -247,6 +303,10 @@ def test_media_failure_never_calls_providers(job, services, source, monkeypatch,
         del report["streams"][1]["start_time"]
     if fault == "bad-offset":
         report["streams"][1]["start_time"] = "NaN"
+    offsets = {"negative-offset": "0.9", "at-end": "13", "sub-sample": "12.99999"}
+    if fault in offsets:
+        report["format"]["start_time"] = "1"
+        report["streams"][1]["start_time"] = offsets[fault]
 
     def run(cmd, *, timeout, stderr, **kwargs):
         assert cmd[cmd.index("-i") + 1] == str(source)
@@ -260,6 +320,9 @@ def test_media_failure_never_calls_providers(job, services, source, monkeypatch,
             return subprocess.CompletedProcess(cmd, int(fault == "probe-error"), stdout=raw)
 
         assert cmd[0] == "decoder-test"
+        assert fault not in offsets
+        assert cmd.index("-threads") < cmd.index("-i")
+        assert cmd[cmd.index("-threads") + 1] == "1"
         destination = Path(cmd[-1])
         destination.write_bytes(b"incomplete output")
         if fault == "decode-timeout":

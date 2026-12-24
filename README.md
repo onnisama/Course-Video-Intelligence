@@ -163,7 +163,7 @@ python -m alembic upgrade head
 python -m alembic current --check-heads
 ```
 
-连接检查应输出 `1`，迁移状态应显示 `0008 (head)`。迁移创建账号、登录会话、课程、课程成员和视频表，测试账号通过下列命令另行创建。
+连接检查应输出 `1`，迁移状态应显示 `0008 (head)`。前五次迁移建立账号、登录会话、课程、课程成员和视频表，并支持上传幂等校验。`0006` 新增视频外发授权表，`0007` 新增生成任务表，`0008` 新增字幕片段和章节表，并为视频补充时长字段。测试账号通过下列命令另行创建。
 
 在同一个 `backend/` 终端创建本地测试账号。按提示自设测试密码，输入时终端不会显示字符。已有同名测试账号时，可用原密码登录，或换一个测试账号名。
 
@@ -281,11 +281,14 @@ python -m pytest -q -rs tests/test_video_generation.py tests/test_generation_run
 
 [接口联调测试](backend/tests/test_generation_tasks.py)中的 `test_media_handoff` 将 12 秒合成 MP4 上传到课程，先验证无授权时拒绝创建任务，再确认授权并发起生成。FFmpeg 实际提取单声道 16 kHz 音频。[模拟服务](backend/tests/generation_sample.py)返回两条字幕（0–5 秒、5–12 秒）和一个带摘要的章节（0–12 秒）。任务成功后，视频进入待审核，教师可分段预览原视频。其余场景验证语音识别超时、转写后撤权、原视频重试和回报中断恢复。
 
+[音频边界测试](backend/tests/test_video_generation.py)用实际提取的 WAV 时长作为末条字幕终点，覆盖音轨从头开始和延迟 2 秒两种情况。提取时扣除音轨相对视频起点的偏移，按剩余时长裁掉超出视频末尾的 AAC 填充采样。字幕终点仍须在视频时长内。
+
 **联调配置**
 
 - PostgreSQL 需先应用 [0007 任务迁移](backend/alembic/versions/0007_generation_tasks.py) 和 [0008 内容迁移](backend/alembic/versions/0008_generation_content.py)。旧视频的时长保留为 `NULL`。在独立的本地测试库运行 `python -m alembic upgrade head` 后，用 `python -m alembic current --check-heads` 检查版本。
 - 测试通过 `create_app(generation_processor=partial(run_generation, asr=asr, llm=llm))` 注入模拟服务。默认启动不启用模拟服务。未配置处理器时，满足受理条件的生成请求返回 `503 VIDEO_SERVICE_UNAVAILABLE`，不创建任务。服务商、模型和超时参数仍待团队确认。
-- 首次生成和原视频重试共用 [`run_generation`](backend/app/generation_runner.py)。任务模块在受理事务提交后派发请求，处理器在发送音频、发送字幕前分别核对当前尝试并调用 `check_send`。续签只对新尝试生效。
+- 首次生成和原视频重试共用 [`run_generation`](backend/app/generation_runner.py)。任务模块在受理事务提交后派发请求，处理器在提取音频前按任务绑定的授权 ID 核对完整范围，在发送音频、发送字幕前分别核对当前尝试并调用 `check_send`。续签只对新尝试生效。
+- 字幕、章节标题和摘要包含 NUL 字符时，整批结果校验失败。含 NUL 的字幕不会发送给章节生成服务。服务超时、调用异常和结果校验失败时，警告日志仅记录任务 ID、服务类型、失败类别和耗时，不记录课程内容、凭据或原始异常。
 
 | 处理器返回值 | 任务模块的处理 |
 |---|---|

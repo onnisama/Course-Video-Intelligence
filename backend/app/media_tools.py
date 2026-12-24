@@ -12,6 +12,7 @@ from app.database import load_settings
 
 # 上传检查与生成均只读取本地 MP4，禁用容器内的外部数据引用。
 MOV_INPUT = ("-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0", "-protocol_whitelist", "file")
+_SAMPLE_RATE = 16000
 
 
 class MediaError(Exception):
@@ -28,13 +29,13 @@ def _read_timing(report: bytes) -> AudioTiming:
     """FFprobe 的 format.start_time 是原文件的播放起点，音轨可以稍后才开始。"""
     try:
         data = json.loads(report)
-        streams = data["streams"]
+        streams = [s for s in data["streams"] if isinstance(s, dict)]
         if not any(
-            s["codec_type"] == "video" and not s.get("disposition", {}).get("attached_pic")
+            s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")
             for s in streams
         ):
             raise MediaError("未找到视频轨道。")
-        audio = next((s for s in streams if s["codec_type"] == "audio"), None)
+        audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
         if audio is None:
             raise MediaError("原视频缺少音轨。")
         duration = Decimal(data["format"]["duration"])
@@ -44,7 +45,7 @@ def _read_timing(report: bytes) -> AudioTiming:
         raise MediaError("无法读取视频时长或音轨时间。") from exc
     if not duration.is_finite() or duration <= 0:
         raise MediaError("视频时长无效。")
-    if not origin.is_finite() or not start.is_finite() or start - origin >= duration:
+    if not origin.is_finite() or not start.is_finite() or not 0 <= start - origin < duration:
         raise MediaError("音轨起点无效。")
     return AudioTiming(duration, start - origin)
 
@@ -66,11 +67,16 @@ def extract_audio(source: Path, destination: Path) -> AudioTiming:
         if probe.returncode or errors.tell():
             raise MediaError("无法读取原视频。")
         timing = _read_timing(probe.stdout)
+        # AAC 尾帧可能带填充。按重采样后的采样数向下取整，音轨延迟也计入视频时长。
+        max_samples = int((timing.duration_seconds - timing.offset_seconds) * _SAMPLE_RATE)
+        if max_samples < 1:
+            raise MediaError("音轨可用时长不足一个采样。")
         decoded = subprocess.run(
             [
                 ffmpeg, "-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output_stream",
-                *MOV_INPUT, "-err_detect", "explode", "-i", str(source),
-                "-map", "0:a:0", "-map_metadata", "-1", "-ac", "1", "-ar", "16000",
+                "-filter_threads", "1", *MOV_INPUT, "-threads", "1", "-err_detect", "explode", "-i", str(source),
+                "-map", "0:a:0", "-map_metadata", "-1", "-ac", "1",
+                "-af", f"aresample={_SAMPLE_RATE},atrim=end_sample={max_samples}",
                 "-c:a", "pcm_s16le", "-f", "wav", str(destination),
             ],
             stdout=subprocess.DEVNULL, stderr=errors, timeout=300, check=False,
@@ -82,6 +88,8 @@ def extract_audio(source: Path, destination: Path) -> AudioTiming:
         with wave.open(str(destination), "rb") as wav:
             if not wav.readframes(1):
                 raise MediaError("提取的音频为空。")
+            if wav.getframerate() != _SAMPLE_RATE or wav.getnframes() > max_samples:
+                raise MediaError("提取的音频采样率或时长无效。")
     except (wave.Error, EOFError) as exc:
         raise MediaError("提取的音频无效。") from exc
     return timing

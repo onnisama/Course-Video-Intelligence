@@ -3,19 +3,23 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
+import logging
 from pathlib import Path
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
+from time import monotonic
 from typing import Annotated, BinaryIO, Protocol, TypedDict
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
 from app.generation_tasks import GenerationRequest
 from app.generation_worker import CheckSend, DispatchAction
 from app.media_tools import AudioTiming, MediaError, extract_audio
 from app.processing_authorization import DataCategory, ProcessingAuthorizationError, Service
 from app.video_playback import VideoMediaUnavailable, open_media
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -89,6 +93,14 @@ class _ProviderItem(BaseModel):
         strict=True, extra="forbid", allow_inf_nan=False, str_strip_whitespace=True, hide_input_in_errors=True,
     )
 
+    @field_validator("*")
+    @classmethod
+    def reject_nul(cls, value: object) -> object:
+        # PostgreSQL 文本不接受 NUL，识别结果在交给章节生成服务前就应拦截。
+        if isinstance(value, str) and "\x00" in value:
+            raise ValueError("生成文本包含空字符。")
+        return value
+
 
 class _Transcript(_ProviderItem):
     text: str = Field(min_length=1)
@@ -144,10 +156,10 @@ def _chapters(raw: object, segments: tuple[SubtitleSegment, ...]) -> tuple[Chapt
     return tuple(chapters)
 
 
-def _send(
+def _send[Result](
     request: GenerationRequest, check_send: CheckSend, service: Service,
-    send: Callable[[], object],
-) -> object:
+    send: Callable[[], object], validate: Callable[[object], Result],
+) -> Result:
     category: DataCategory = "audio" if service == "asr" else "subtitle_text"
     label = "语音识别" if service == "asr" else "章节生成"
     try:
@@ -162,12 +174,23 @@ def _send(
         raise GenerationError("authorization", f"{label}授权不足，请重新确认授权。") from None
     except Exception:
         raise GenerationError("authorization", f"暂时无法核对{label}授权，请稍后重试。") from None
+
+    started = monotonic()
     try:
-        return send()
-    except TimeoutError:
-        raise GenerationError("timeout", f"{label}超时，请稍后重试。") from None
-    except Exception:
-        raise GenerationError(service, f"{label}服务调用失败，请稍后重试。") from None
+        try:
+            raw = send()
+        except TimeoutError:
+            raise GenerationError("timeout", f"{label}超时，请稍后重试。") from None
+        except Exception:
+            raise GenerationError(service, f"{label}服务调用失败，请稍后重试。") from None
+        return validate(raw)
+    except GenerationError as failure:
+        # 原始响应和异常堆栈可能含课程内容或凭据，仅记录固定分类与调用耗时。
+        _LOGGER.warning(
+            "生成服务失败 task_id=%s service=%s kind=%s elapsed_ms=%.1f",
+            request.task_id, service, failure.kind, (monotonic() - started) * 1000,
+        )
+        raise
 
 
 def generate_content(
@@ -182,7 +205,9 @@ def generate_content(
             with open_media(request.storage_key) as media:
                 timing = extract_audio(Path(media.file.name), wav)
             with wav.open("rb") as audio:
-                raw = _send(request, check_send, "asr", lambda: asr.transcribe(audio))
+                segments = _send(
+                    request, check_send, "asr", lambda: asr.transcribe(audio), lambda raw: _subtitles(raw, timing),
+                )
     except MediaError as exc:
         raise GenerationError("media", str(exc)) from None
     except TimeoutExpired:
@@ -190,8 +215,8 @@ def generate_content(
     except (VideoMediaUnavailable, OSError):
         raise GenerationError("media", "无法读取原视频或处理临时音频，请检查媒体文件和处理环境。") from None
 
-    segments = _subtitles(raw, timing)
     numbered = [NumberedText(sequence_no=item.sequence_no, text=item.text) for item in segments]
-    raw_chapters = _send(request, check_send, "llm", lambda: llm.generate_chapters(numbered))
-    chapters = _chapters(raw_chapters, segments)
+    chapters = _send(
+        request, check_send, "llm", lambda: llm.generate_chapters(numbered), lambda raw: _chapters(raw, segments),
+    )
     return GeneratedContent(request.task_id, request.video_id, timing.duration_seconds, segments, chapters)
