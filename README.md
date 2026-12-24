@@ -163,7 +163,7 @@ python -m alembic upgrade head
 python -m alembic current --check-heads
 ```
 
-连接检查应输出 `1`，迁移状态应显示 `0005 (head)`。迁移创建账号、登录会话、课程、课程成员和视频表，测试账号通过下列命令另行创建。
+连接检查应输出 `1`，迁移状态应显示 `0008 (head)`。前五次迁移建立账号、登录会话、课程、课程成员和视频表，并支持上传幂等校验。`0006` 新增视频外发授权表，`0007` 新增生成任务表，`0008` 新增字幕片段和章节表，并为视频补充时长字段。测试账号通过下列命令另行创建。
 
 在同一个 `backend/` 终端创建本地测试账号。按提示自设测试密码，输入时终端不会显示字符。已有同名测试账号时，可用原密码登录，或换一个测试账号名。
 
@@ -271,11 +271,39 @@ ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=25" -f lavfi -i "sine=frequency=
 
 在 `backend/` 运行 `python -m pytest tests/test_video_preview.py tests/test_student_videos.py tests/test_courses.py` 可复测角色、视频状态和分段响应。参见 [#87](https://github.com/onnisama/Course-Video-Intelligence/issues/87) 和[课程权限说明](docs/design/course-permissions.md)。
 
+### 本地验证字幕与章节生成（#86）
+
+安装后端开发依赖并将 `ffmpeg`、`ffprobe` 加入 PATH，在 `backend/` 运行以下命令。测试使用临时目录和隔离的 SQLite 内存库，无需共享数据库或 AI 服务密钥。缺少媒体工具时，带样片的测试会跳过。
+
+```bash
+python -m pytest -q -rs tests/test_video_generation.py tests/test_generation_runner.py tests/test_generation_tasks.py tests/test_processing_authorization.py
+```
+
+[接口联调测试](backend/tests/test_generation_tasks.py)中的 `test_media_handoff` 将 12 秒合成 MP4 上传到课程，先验证无授权时拒绝创建任务，再确认授权并发起生成。FFmpeg 实际提取单声道 16 kHz 音频。[模拟服务](backend/tests/generation_sample.py)返回两条字幕（0–5 秒、5–12 秒）和一个带摘要的章节（0–12 秒）。任务成功后，视频进入待审核，教师可分段预览原视频。其余场景验证语音识别超时、转写后撤权、原视频重试和回报中断恢复。
+
+[音频边界测试](backend/tests/test_video_generation.py)用实际提取的 WAV 时长作为末条字幕终点，覆盖音轨从头开始和延迟 2 秒两种情况。提取时扣除音轨相对视频起点的偏移，按剩余时长裁掉超出视频末尾的 AAC 填充采样。字幕终点仍须在视频时长内。
+
+**联调配置**
+
+- PostgreSQL 需先应用 [0007 任务迁移](backend/alembic/versions/0007_generation_tasks.py) 和 [0008 内容迁移](backend/alembic/versions/0008_generation_content.py)。旧视频的时长保留为 `NULL`。在独立的本地测试库运行 `python -m alembic upgrade head` 后，用 `python -m alembic current --check-heads` 检查版本。
+- 测试通过 `create_app(generation_processor=partial(run_generation, asr=asr, llm=llm))` 注入模拟服务。默认启动不启用模拟服务。未配置处理器时，满足受理条件的生成请求返回 `503 VIDEO_SERVICE_UNAVAILABLE`，不创建任务。服务商、模型和超时参数仍待团队确认。
+- 首次生成和原视频重试共用 [`run_generation`](backend/app/generation_runner.py)。任务模块在受理事务提交后派发请求，处理器在提取音频前按任务绑定的授权 ID 核对完整范围，在发送音频、发送字幕前分别核对当前尝试并调用 `check_send`。续签只对新尝试生效。
+- 字幕、章节标题和摘要包含 NUL 字符时，整批结果校验失败。含 NUL 的字幕不会发送给章节生成服务。服务超时、调用异常和结果校验失败时，警告日志仅记录任务 ID、服务类型、失败类别和耗时，不记录课程内容、凭据或原始异常。
+
+| 处理器返回值 | 任务模块的处理 |
+|---|---|
+| `GenerationSuccess` | 时长、字幕和章节已整批提交。核对视频、任务、批次、数量和时间范围后，同时将任务标为成功、视频转为待审核。 |
+| `GenerationFailure` | 保存可向教师展示的失败原因，保留草稿和原视频。重试创建新任务。 |
+| `ignored` | 重复或过期的派发直接结束，不改状态。 |
+| `reconcile` | 已有内容或提交结果不确定，由恢复任务核对数据库。恢复前不重发、不开放审核。 |
+
+[处理器测试](backend/tests/test_generation_runner.py)另行验证进程内重复派发、批次约束和事务回滚。联调样片只验证处理流程，真实转写和摘要质量需在服务接入后评估。
+
 ### 9. 验收字幕校对与审核页
 
 教师在「已上传视频」里选择「授权与生成」，核对外发范围后发起处理。教师和助教可从待审核或已发布的视频进入「校对字幕」。点击时间码核对原声，修改文本或时间后保存。修改已发布的内容须同意暂停学生访问，重新确认、发布后才会恢复。
 
-审核页依赖 C 的生成结果表和 D 的审核稿、内容版本及修订日志。未接通时不提供模拟业务响应。可用[隔离走查与验收记录](docs/testing/issue-77/README.md)中的合成样例验证 UI 与字幕保存。
+审核页复用 0008 的生成结果表，另需 D 的审核稿、内容版本及修订日志。未接通时不提供模拟业务响应。可用[隔离走查与验收记录](docs/testing/issue-77/README.md)中的合成样例验证 UI 与字幕保存。
 
 ### 持续集成
 

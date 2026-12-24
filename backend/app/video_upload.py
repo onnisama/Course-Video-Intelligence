@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app import models, videos
 from app.database import load_settings
+from app.media_tools import MOV_INPUT
 
 _CANDIDATE_MAX_UPLOAD_BYTES = 1024**3
 _CANDIDATE_FORMAT = "MP4（H.264 视频、AAC 音频）"
@@ -31,7 +32,6 @@ _MP4_BRANDS = {
 _COPY_CHUNK_BYTES = 1024**2
 _DECODE_TIMEOUT_SECONDS = 300
 _MEDIA_CHECK_SLOTS = BoundedSemaphore(2)
-_MOV_INPUT = ("-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0", "-protocol_whitelist", "file")
 _PROBE_LOG_LEVEL = re.compile(r"\[(warning|error|fatal|panic)\]")
 _MEDIA_RESOURCE_ERROR = re.compile(
     r"\b(?:cannot allocate memory|out of memory|memory allocation failed|resource temporarily unavailable)\b",
@@ -142,7 +142,7 @@ def _check_mp4_packets(path: Path, ffprobe: str) -> None:
     ):
         probe = subprocess.run(
             [
-                ffprobe, "-v", "repeat+level+warning", *_MOV_INPUT,
+                ffprobe, "-v", "repeat+level+warning", *MOV_INPUT,
                 "-count_packets", "-show_packets", "-show_entries",
                 "packet=flags:format_tags=major_brand:"
                 "stream=codec_type,codec_name,nb_read_packets,nb_frames:stream_disposition=attached_pic",
@@ -180,7 +180,7 @@ def _check_mp4_payload(path: Path, ffmpeg: str) -> None:
         decoded = subprocess.run(
             [
                 ffmpeg, "-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output_stream",
-                "-filter_threads", "1", *_MOV_INPUT, "-threads", "2", "-err_detect", "explode",
+                "-filter_threads", "1", *MOV_INPUT, "-threads", "2", "-err_detect", "explode",
                 "-i", str(path), "-map", "0:V", "-map", "0:a", "-f", "null", "-",
             ],
             stdout=subprocess.DEVNULL, stderr=errors, timeout=_DECODE_TIMEOUT_SECONDS, check=False,

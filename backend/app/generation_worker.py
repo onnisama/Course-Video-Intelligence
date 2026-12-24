@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import logging
 from math import isfinite
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from fastapi import FastAPI
@@ -33,16 +33,6 @@ _RECOVERY_INTERVAL = 60
 _GENERATION_TIMEOUT_SECONDS = 1800
 _GENERATION_TIMEOUT = timedelta(seconds=_GENERATION_TIMEOUT_SECONDS)
 
-# 内容表与时长列由 #86 的迁移创建。这里只声明核对所需的读取字段。
-_SUBTITLES = sa.table(
-    "subtitle_segments", sa.column("generation_task_id", sa.Uuid()), sa.column("video_id", sa.Uuid()),
-    sa.column("text"), sa.column("start_seconds"), sa.column("end_seconds"),
-)
-_CHAPTERS = sa.table(
-    "chapters", sa.column("generation_task_id", sa.Uuid()), sa.column("video_id", sa.Uuid()),
-    sa.column("title"), sa.column("summary"), sa.column("start_seconds"), sa.column("end_seconds"),
-)
-
 
 @dataclass(frozen=True)
 class GenerationSuccess:
@@ -59,12 +49,15 @@ class GenerationFailure:
 
 
 CheckSend = Callable[[GenerationRequest, processing_authorization.Service, processing_authorization.DataCategory], None]
+# 重复或过期的派发直接结束，提交结果不确定的批次留给恢复任务核对。
+type DispatchAction = Literal["ignored", "reconcile"]
+type GenerationOutcome = GenerationSuccess | GenerationFailure | DispatchAction
 
 
 class GenerationProcessor(Protocol):
     def __call__(
         self, request: GenerationRequest, *, engine: Engine, check_send: CheckSend,
-    ) -> GenerationSuccess | GenerationFailure: ...
+    ) -> GenerationOutcome: ...
 
 
 def _lock_current(connection: Connection, video_id: UUID, task_id: UUID) -> RowMapping | None:
@@ -79,13 +72,15 @@ def _lock_current(connection: Connection, video_id: UUID, task_id: UUID) -> RowM
 
 def _verify_batch(connection: Connection, video_id: UUID, task_id: UUID) -> GenerationSuccess | None:
     duration = connection.execute(
-        sa.select(sa.literal_column("videos.duration_seconds")).select_from(_VIDEOS).where(_VIDEOS.c.video_id == video_id)
+        sa.select(_VIDEOS.c.duration_seconds).where(_VIDEOS.c.video_id == video_id)
     ).scalar_one()
     if duration is None or not isfinite(duration) or duration <= 0:
         return None
     counts = []
-    for table, fields in ((_SUBTITLES, ("text",)), (_CHAPTERS, ("title", "summary"))):
-        rows = connection.execute(sa.select(table).where(table.c.generation_task_id == task_id)).mappings()
+    for table, fields in ((models.subtitle_segments, ("text",)), (models.chapters, ("title", "summary"))):
+        rows = connection.execute(sa.select(
+            table.c.video_id, table.c.start_seconds, table.c.end_seconds, *(table.c[field] for field in fields),
+        ).where(table.c.generation_task_id == task_id)).mappings()
         count = 0
         for row in rows:
             start, end = row["start_seconds"], row["end_seconds"]
@@ -175,6 +170,8 @@ def dispatch(engine: Engine, request: GenerationRequest, processor: GenerationPr
             return  # 超时或重试已接管此任务。
         if isinstance(outcome, (GenerationSuccess, GenerationFailure)):
             record_outcome(engine, request, outcome)
+        elif outcome not in ("ignored", "reconcile"):
+            _LOG.warning("Unknown generation outcome for task %s", request.task_id)
     except Exception:
         # 处理器异常时可能已提交完整批次，留给恢复核对，避免重发或覆盖成功结果。
         _LOG.warning("Generation processing or callback was interrupted for task %s", request.task_id)

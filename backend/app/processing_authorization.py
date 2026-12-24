@@ -179,13 +179,21 @@ def require_generation_authorization(connection: Connection, course_id: UUID, vi
     return _require_scope(row, {"asr", "llm"}, ProcessingPurpose.SUBTITLE_AND_CHAPTER_GENERATION)
 
 
+def require_bound_authorization(
+    connection: Connection, video_id: UUID, authorization_id: UUID, services: set[Service],
+    *, purpose: ProcessingPurpose = ProcessingPurpose.SUBTITLE_AND_CHAPTER_GENERATION,
+) -> None:
+    """只读核对已受理任务绑定的授权，续签后的新授权不能替代它。"""
+    row = connection.execute(
+        sa.select(_TABLE).where(_unrevoked(video_id), _COLUMNS.authorization_id == authorization_id),
+    ).mappings().one_or_none()
+    _require_scope(row, services, purpose)
+
+
 def require_provider_authorization(
     engine: Engine, video_id: UUID, authorization_id: UUID, service: Service,
     *, purpose: ProcessingPurpose = ProcessingPurpose.SUBTITLE_AND_CHAPTER_GENERATION,
 ) -> None:
     """每次外发前重新查询任务受理时的授权。续签不恢复已经失效的旧任务授权。"""
     with engine.connect() as connection:
-        row = connection.execute(
-            sa.select(_TABLE).where(_unrevoked(video_id), _COLUMNS.authorization_id == authorization_id),
-        ).mappings().one_or_none()
-    _require_scope(row, {service}, purpose)
+        require_bound_authorization(connection, video_id, authorization_id, {service}, purpose=purpose)

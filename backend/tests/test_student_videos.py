@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 from fastapi.testclient import TestClient
 import pytest
 
-from app import auth, auth_routes, course_member_routes, courses, permissions
+from app import auth, auth_routes, course_member_routes, courses, models, permissions
 from app.main import create_app
 from tests.support import add_course, add_video
 
@@ -74,10 +74,16 @@ def _assert_error(response, status, code):
     assert response.headers["cache-control"] == "no-store"
 
 
-def test_student_lists_only_published_videos_in_target_course(engine, student_videos):
+@pytest.mark.parametrize("duration", [None, 12.125])
+def test_student_lists_only_published_videos_in_target_course(engine, student_videos, duration):
     fixture = student_videos
     course_id = fixture.course_id
     published_id = add_video(engine, course_id, fixture.teacher.id, status="published", video_id=UUID(int=1))
+    if duration is not None:
+        with engine.begin() as db:
+            db.execute(models.videos.update().where(models.videos.c.video_id == published_id).values(
+                duration_seconds=duration,
+            ))
     add_video(engine, course_id, fixture.teacher.id, status="draft")
     add_video(engine, course_id, fixture.teacher.id, status="pending_review")
     add_video(engine, fixture.other_course_id, fixture.teacher.id, status="published")
@@ -91,7 +97,7 @@ def test_student_lists_only_published_videos_in_target_course(engine, student_vi
         "video_id": str(published_id),
         "title": "lecture-000001",
         "video_status": "published",
-        "duration_seconds": None,
+        "duration_seconds": duration,
     }]}
 
 

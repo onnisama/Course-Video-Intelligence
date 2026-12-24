@@ -43,7 +43,9 @@ def test_saves_video_metadata_with_draft_status(engine, video_record):
 
 def test_video_columns_and_indexes_support_existing_rows_and_upload_keys(engine):
     inspector = sa.inspect(engine)
-    assert {column["name"] for column in inspector.get_columns("videos") if column["nullable"]} == {"idempotency_key"}
+    assert {column["name"] for column in inspector.get_columns("videos") if column["nullable"]} == {
+        "idempotency_key", "duration_seconds",
+    }
     upload_key_constraints = [
         constraint["column_names"]
         for constraint in inspector.get_unique_constraints("videos")
@@ -68,6 +70,7 @@ def test_accepts_review_and_publish_status(engine, video_record, video_status):
         ("video_status", "processing", "ck_videos_video_status"),
         ("size_bytes", 0, "ck_videos_size_bytes_positive"),
         ("size_bytes", -1, "ck_videos_size_bytes_positive"),
+        ("duration_seconds", -1, "ck_videos_duration"),
     ],
 )
 def test_rejects_invalid_status_or_size(engine, video_record, field, value, constraint):
