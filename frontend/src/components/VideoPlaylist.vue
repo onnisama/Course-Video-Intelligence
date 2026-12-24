@@ -1,13 +1,20 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import type { PublishedCourseVideo } from '../api'
-import { formatVideoDuration, nextPlaylistIndex } from '../studentPlayer'
+import {
+  computeScrollAdjustment,
+  formatPlaylistItemAriaLabel,
+  formatVideoDuration,
+  getPlaybackStatusDisplay,
+  nextPlaylistIndex,
+  type PlaybackStatus,
+} from '../studentPlayer'
 
 const props = defineProps<{
   videos: PublishedCourseVideo[]
   selectedVideoId: string | null
-  playbackFailed?: boolean
+  playbackStatus?: PlaybackStatus
 }>()
 
 const emit = defineEmits<{
@@ -15,6 +22,8 @@ const emit = defineEmits<{
 }>()
 
 const listEl = ref<HTMLOListElement | null>(null)
+const currentStatus = computed<PlaybackStatus>(() => props.playbackStatus ?? 'idle')
+const statusDisplay = computed(() => getPlaybackStatusDisplay(currentStatus.value))
 
 function getItemButtons(): HTMLButtonElement[] {
   if (!listEl.value) return []
@@ -36,11 +45,26 @@ function keepItemVisibleInPanel(target: HTMLElement): void {
   if (!container) return
   const containerRect = container.getBoundingClientRect()
   const itemRect = target.getBoundingClientRect()
-  const padding = 8
-  if (itemRect.top < containerRect.top) {
-    container.scrollTop -= (containerRect.top - itemRect.top) + padding
-  } else if (itemRect.bottom > containerRect.bottom) {
-    container.scrollTop += (itemRect.bottom - containerRect.bottom) + padding
+  const delta = computeScrollAdjustment(
+    itemRect.top - containerRect.top,
+    itemRect.bottom - containerRect.top,
+    containerRect.height,
+    8,
+  )
+  if (delta !== 0) {
+    container.scrollTop += delta
+  }
+}
+
+function keepItemVisibleInViewport(target: HTMLElement): void {
+  const viewportHeight = Math.min(
+    window.innerHeight,
+    document.documentElement.clientHeight || window.innerHeight,
+  )
+  const rect = target.getBoundingClientRect()
+  const delta = computeScrollAdjustment(rect.top, rect.bottom, viewportHeight, 12)
+  if (delta !== 0) {
+    window.scrollBy(0, delta)
   }
 }
 
@@ -52,6 +76,7 @@ function handleKeydown(event: KeyboardEvent, index: number): void {
   if (!button) return
   button.focus({ preventScroll: true })
   keepItemVisibleInPanel(button)
+  keepItemVisibleInViewport(button)
 }
 
 watch(() => props.selectedVideoId, async (videoId) => {
@@ -68,24 +93,30 @@ watch(() => props.selectedVideoId, async (videoId) => {
       <button
         type="button"
         class="playlist-item"
-        :class="{ active: selectedVideoId === video.id, failed: selectedVideoId === video.id && playbackFailed }"
+        :class="{
+          active: selectedVideoId === video.id,
+          failed: selectedVideoId === video.id && currentStatus === 'failed',
+        }"
         :data-video-id="video.id"
         :aria-current="selectedVideoId === video.id ? 'true' : undefined"
-        :aria-label="
-          selectedVideoId === video.id
-            ? (playbackFailed ? `播放失败 ${video.title}，点击重试` : `正在播放 ${video.title}`)
-            : `播放 ${video.title}`
-        "
+        :aria-label="formatPlaylistItemAriaLabel(video.title, selectedVideoId === video.id, currentStatus)"
         @click="emit('select', video)"
         @keydown="handleKeydown($event, index)"
       >
         <span class="item-index" aria-hidden="true">
-          <svg v-if="selectedVideoId === video.id && !playbackFailed" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-            <path d="M4 3.2v9.6L12.5 8 4 3.2z" />
-          </svg>
-          <svg v-else-if="selectedVideoId === video.id && playbackFailed" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+          <svg v-if="selectedVideoId === video.id && currentStatus === 'failed'" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
             <circle cx="8" cy="8" r="6" />
             <path d="M8 5v3.5m0 2.2h.01" />
+          </svg>
+          <svg v-else-if="selectedVideoId === video.id && currentStatus === 'paused'" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+            <rect x="4" y="3.2" width="2.8" height="9.6" rx="0.8" />
+            <rect x="9.2" y="3.2" width="2.8" height="9.6" rx="0.8" />
+          </svg>
+          <svg v-else-if="selectedVideoId === video.id && currentStatus === 'ended'" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3.5 8.5 6.5 11.5 12.5 4.8" />
+          </svg>
+          <svg v-else-if="selectedVideoId === video.id" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+            <path d="M4 3.2v9.6L12.5 8 4 3.2z" />
           </svg>
           <template v-else>{{ String(index + 1).padStart(2, '0') }}</template>
         </span>
@@ -93,9 +124,8 @@ watch(() => props.selectedVideoId, async (videoId) => {
           <span class="item-title">{{ video.title }}</span>
           <span v-if="selectedVideoId === video.id || formatVideoDuration(video.durationSeconds) !== null"
                 class="item-meta">
-            <span v-if="selectedVideoId === video.id" class="badge"
-                  :data-status="playbackFailed ? 'failed' : 'processing'">
-              {{ playbackFailed ? '播放失败' : '播放中' }}
+            <span v-if="selectedVideoId === video.id" class="badge" :data-status="currentStatus">
+              {{ statusDisplay.playlistLabel }}
             </span>
             <span v-if="formatVideoDuration(video.durationSeconds) !== null" class="duration">
               {{ formatVideoDuration(video.durationSeconds) }}
@@ -184,6 +214,20 @@ watch(() => props.selectedVideoId, async (videoId) => {
 }
 .playlist-item.active .badge {
   background: var(--paper);
+}
+.playlist-item.active .badge[data-status="loading"],
+.playlist-item.active .badge[data-status="playing"] {
+  color: var(--processing);
+}
+.playlist-item.active .badge[data-status="paused"] {
+  color: var(--muted);
+}
+.playlist-item.active .badge[data-status="ended"] {
+  color: var(--success);
+  background: var(--success-soft);
+}
+.playlist-item.active .badge[data-status="failed"] {
+  color: var(--error);
 }
 .item-meta {
   display: flex;

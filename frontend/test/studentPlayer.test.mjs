@@ -3,9 +3,12 @@ import test from 'node:test'
 
 import { ApiError } from '../src/api.ts'
 import {
+  computeScrollAdjustment,
   computeSeekStep,
   computeSeekTarget,
+  formatPlaylistItemAriaLabel,
   formatVideoDuration,
+  getPlaybackStatusDisplay,
   nextPlaylistIndex,
   useStudentCoursePlayer,
 } from '../src/studentPlayer.ts'
@@ -59,6 +62,102 @@ test('片单键盘导航在边界处稳定停留且忽略无关按键', () => {
   assert.equal(nextPlaylistIndex(1, 3, 'End'), 2)
   assert.equal(nextPlaylistIndex(1, 3, 'Enter'), null)
   assert.equal(nextPlaylistIndex(0, 0, 'ArrowDown'), null)
+})
+
+test('视口与面板滚动偏移量在元素已可见时返回 0，越界时仅滚动到完整可见位置', () => {
+  // 已处于可见区域内（如 1366x768 桌面端）：零跳动
+  assert.equal(computeScrollAdjustment(690, 740, 768, 12), 0)
+  // 平板 768x768 按 End 焦点落到视口下方：向下滚动最小距离
+  assert.equal(computeScrollAdjustment(964, 1014, 768, 12), 258)
+  // 页面滚到下方后按 Home 焦点落到视口上方：向上滚动最小距离
+  assert.equal(computeScrollAdjustment(-42, 8, 768, 12), -54)
+  // 元素高于容器时：顶部已靠近上沿时不抖动，越界时对齐顶部
+  assert.equal(computeScrollAdjustment(6, 620, 400, 12), 0)
+  assert.equal(computeScrollAdjustment(-30, 580, 400, 12), -30)
+  assert.equal(computeScrollAdjustment(50, 660, 400, 12), 50)
+  // 非法输入安全返回 0
+  assert.equal(computeScrollAdjustment(Number.NaN, 100, 768, 12), 0)
+  assert.equal(computeScrollAdjustment(10, 50, 0, 12), 0)
+})
+
+test('播放状态映射与读屏标签覆盖加载、播放、暂停、播完与失败', () => {
+  assert.deepEqual(getPlaybackStatusDisplay('loading'), {
+    stageLabel: '加载中',
+    playlistLabel: '加载中',
+    ariaPrefix: '正在加载',
+  })
+  assert.deepEqual(getPlaybackStatusDisplay('playing'), {
+    stageLabel: '正在播放',
+    playlistLabel: '播放中',
+    ariaPrefix: '正在播放',
+  })
+  assert.deepEqual(getPlaybackStatusDisplay('paused'), {
+    stageLabel: '已暂停',
+    playlistLabel: '已暂停',
+    ariaPrefix: '已暂停',
+  })
+  assert.deepEqual(getPlaybackStatusDisplay('ended'), {
+    stageLabel: '已播完',
+    playlistLabel: '已播完',
+    ariaPrefix: '已播完',
+  })
+  assert.deepEqual(getPlaybackStatusDisplay('failed'), {
+    stageLabel: '播放失败',
+    playlistLabel: '播放失败',
+    ariaPrefix: '播放失败',
+    ariaSuffix: '，点击重试',
+  })
+
+  assert.equal(formatPlaylistItemAriaLabel('第一讲', false, 'playing'), '播放 第一讲')
+  assert.equal(formatPlaylistItemAriaLabel('第一讲', true, 'playing'), '正在播放 第一讲')
+  assert.equal(formatPlaylistItemAriaLabel('第一讲', true, 'paused'), '已暂停 第一讲')
+  assert.equal(formatPlaylistItemAriaLabel('第一讲', true, 'ended'), '已播完 第一讲')
+  assert.equal(formatPlaylistItemAriaLabel('第一讲', true, 'failed'), '播放失败 第一讲，点击重试')
+})
+
+test('播放状态机完整追踪播放/暂停/继续/播完/回拖/失败并忽略失效事件', async () => {
+  const state = useStudentCoursePlayer({
+    getCourseDetail: async () => studentCourse,
+    listPublishedVideos: async () => [videoA, videoB],
+  })
+
+  await state.loadCourse(courseId)
+  assert.equal(state.playbackStatus.value, 'idle')
+  // 未选片时忽略任何媒体状态事件
+  state.setPlaybackStatus('playing')
+  assert.equal(state.playbackStatus.value, 'idle')
+
+  state.selectVideo(videoA.id)
+  assert.equal(state.playbackStatus.value, 'loading')
+  state.setPlaybackStatus('playing')
+  assert.equal(state.playbackStatus.value, 'playing')
+  state.setPlaybackStatus('paused')
+  assert.equal(state.playbackStatus.value, 'paused')
+  state.setPlaybackStatus('playing')
+  assert.equal(state.playbackStatus.value, 'playing')
+  state.setPlaybackStatus('ended')
+  assert.equal(state.playbackStatus.value, 'ended')
+  // 播完后回拖进度条回到暂停态
+  state.setPlaybackStatus('paused')
+  assert.equal(state.playbackStatus.value, 'paused')
+
+  // 播放失败后忽略迟到的 pause/playing/ended 事件，直到主动重试或切源
+  state.markPlaybackFailed()
+  assert.equal(state.playbackStatus.value, 'failed')
+  assert.equal(state.playbackFailed.value, true)
+  state.setPlaybackStatus('paused')
+  state.setPlaybackStatus('playing')
+  state.setPlaybackStatus('ended')
+  assert.equal(state.playbackStatus.value, 'failed')
+
+  // 切换到另一条视频时重置为加载态
+  state.selectVideo(videoB.id)
+  assert.equal(state.playbackStatus.value, 'loading')
+  assert.equal(state.playbackFailed.value, false)
+
+  // 重载课程后回到空闲态
+  await state.loadCourse(courseId)
+  assert.equal(state.playbackStatus.value, 'idle')
 })
 
 test('加载课程后默认不自动选中视频，可手动切换并重置播放失败状态', async () => {

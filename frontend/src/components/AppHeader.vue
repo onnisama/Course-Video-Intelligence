@@ -72,7 +72,7 @@ const emit = defineEmits<{ back: []; logout: [] }>()
   padding: var(--s1) var(--s3);
   min-width: 0;
 }
-.identity span { max-width: 22vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.identity span { min-width: 0; max-width: 22vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .identity span:is(:hover, :focus-visible)::after {
   content: attr(data-name);
   position: absolute;
@@ -89,7 +89,7 @@ const emit = defineEmits<{ back: []; logout: [] }>()
   box-shadow: var(--shadow);
   z-index: 1;
 }
-.identity strong { font-size: var(--text-xs); color: var(--accent); }
+.identity strong { flex: none; white-space: nowrap; font-size: var(--text-xs); color: var(--accent); }
 @media (max-width: 900px) {
   .bar-inner { gap: var(--s3); }
   .bar-inner nav { padding-left: var(--s3); }

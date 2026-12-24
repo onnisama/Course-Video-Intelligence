@@ -12,6 +12,70 @@ export type StudentCourseView =
   | { kind: 'loading' | 'unavailable' | 'error' }
   | { kind: 'course'; course: CourseListItem; videos: PublishedCourseVideo[] | null; videoError?: boolean }
 
+export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'failed'
+
+export interface PlaybackStatusDisplay {
+  stageLabel: string
+  playlistLabel: string
+  ariaPrefix: string
+  ariaSuffix?: string
+}
+
+const PLAYBACK_STATUS_DISPLAY: Record<Exclude<PlaybackStatus, 'idle'>, PlaybackStatusDisplay> = {
+  loading: { stageLabel: '加载中', playlistLabel: '加载中', ariaPrefix: '正在加载' },
+  playing: { stageLabel: '正在播放', playlistLabel: '播放中', ariaPrefix: '正在播放' },
+  paused: { stageLabel: '已暂停', playlistLabel: '已暂停', ariaPrefix: '已暂停' },
+  ended: { stageLabel: '已播完', playlistLabel: '已播完', ariaPrefix: '已播完' },
+  failed: { stageLabel: '播放失败', playlistLabel: '播放失败', ariaPrefix: '播放失败', ariaSuffix: '，点击重试' },
+}
+
+export function getPlaybackStatusDisplay(status: PlaybackStatus): PlaybackStatusDisplay {
+  if (status === 'idle') return PLAYBACK_STATUS_DISPLAY.loading
+  return PLAYBACK_STATUS_DISPLAY[status]
+}
+
+export function formatPlaylistItemAriaLabel(
+  title: string,
+  selected: boolean,
+  status: PlaybackStatus,
+): string {
+  if (!selected) return `播放 ${title}`
+  const display = getPlaybackStatusDisplay(status)
+  return `${display.ariaPrefix} ${title}${display.ariaSuffix ?? ''}`
+}
+
+/**
+ * Compute minimal vertical scroll delta to keep an item visible within a container or viewport.
+ * Returns 0 when the item is already comfortably inside the visible bounds.
+ */
+export function computeScrollAdjustment(
+  itemTop: number,
+  itemBottom: number,
+  containerSize: number,
+  margin = 8,
+): number {
+  if (
+    !Number.isFinite(itemTop) ||
+    !Number.isFinite(itemBottom) ||
+    !Number.isFinite(containerSize) ||
+    containerSize <= 0
+  ) {
+    return 0
+  }
+  const itemHeight = Math.max(0, itemBottom - itemTop)
+  if (itemHeight >= containerSize) {
+    return itemTop < 0 || itemTop > margin ? itemTop : 0
+  }
+  const safeMargin = Math.max(0, Math.min(margin, (containerSize - itemHeight) / 2))
+  if (itemTop < safeMargin) {
+    return itemTop - safeMargin
+  }
+  if (itemBottom > containerSize - safeMargin) {
+    return itemBottom - (containerSize - safeMargin)
+  }
+  return 0
+}
+
 export interface StudentCoursePlayerOptions {
   getCourseDetail: (courseId: string, signal?: AbortSignal) => Promise<CourseListItem>
   listPublishedVideos: (courseId: string, signal?: AbortSignal) => Promise<PublishedCourseVideo[]>
@@ -80,7 +144,7 @@ export function nextPlaylistIndex(currentIndex: number, total: number, key: stri
 export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
   const view = ref<StudentCourseView>({ kind: 'loading' })
   const selectedVideoId = ref<string | null>(null)
-  const playbackFailed = ref(false)
+  const playbackStatus = ref<PlaybackStatus>('idle')
   const playbackAttempt = ref(0)
 
   let requestId = 0
@@ -100,6 +164,8 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     return videos.value.findIndex(video => video.id === selectedVideoId.value)
   })
 
+  const playbackFailed = computed<boolean>(() => playbackStatus.value === 'failed')
+
   async function loadCourse(courseId: string): Promise<void> {
     activeController?.abort()
     const controller = new AbortController()
@@ -109,7 +175,7 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     options.onVerified?.(false)
     view.value = { kind: 'loading' }
     selectedVideoId.value = null
-    playbackFailed.value = false
+    playbackStatus.value = 'idle'
 
     let course: CourseListItem | undefined
     try {
@@ -135,6 +201,7 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
       } else if (status === 403 || (!course && status === 422)) {
         options.onVerified?.(false)
         selectedVideoId.value = null
+        playbackStatus.value = 'idle'
         view.value = { kind: 'unavailable' }
       } else if (course) {
         view.value = { kind: 'course', course, videos: null, videoError: true }
@@ -151,19 +218,25 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     const target = view.value.videos.find(video => video.id === videoId)
     if (!target) return false
     if (selectedVideoId.value === target.id) {
-      if (!playbackFailed.value) return false
-      playbackFailed.value = false
+      if (playbackStatus.value !== 'failed') return false
+      playbackStatus.value = 'loading'
       playbackAttempt.value++
       return true
     }
     selectedVideoId.value = target.id
-    playbackFailed.value = false
+    playbackStatus.value = 'loading'
     playbackAttempt.value++
     return true
   }
 
+  function setPlaybackStatus(status: Exclude<PlaybackStatus, 'idle'>): void {
+    if (!selectedVideo.value) return
+    if (playbackStatus.value === 'failed' && status !== 'failed') return
+    playbackStatus.value = status
+  }
+
   function markPlaybackFailed(): void {
-    if (selectedVideo.value) playbackFailed.value = true
+    setPlaybackStatus('failed')
   }
 
   function dispose(): void {
@@ -178,10 +251,12 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     selectedVideoId,
     selectedVideo,
     selectedIndex,
+    playbackStatus,
     playbackFailed,
     playbackAttempt,
     loadCourse,
     selectVideo,
+    setPlaybackStatus,
     markPlaybackFailed,
     dispose,
   }

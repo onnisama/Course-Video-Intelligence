@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import {
   getCourseDetail,
@@ -9,7 +9,12 @@ import {
 } from './api'
 import PlayerSidePanel from './components/PlayerSidePanel.vue'
 import VideoPlaylist from './components/VideoPlaylist.vue'
-import { computeSeekTarget, formatVideoDuration, useStudentCoursePlayer } from './studentPlayer'
+import {
+  computeSeekTarget,
+  formatVideoDuration,
+  getPlaybackStatusDisplay,
+  useStudentCoursePlayer,
+} from './studentPlayer'
 
 const props = defineProps<{ courseId: string }>()
 const emit = defineEmits<{ 'session-expired': []; verified: [value: boolean] }>()
@@ -17,6 +22,7 @@ const emit = defineEmits<{ 'session-expired': []; verified: [value: boolean] }>(
 const player = ref<HTMLVideoElement | null>(null)
 const stageColumn = ref<HTMLElement | null>(null)
 const sideColumn = ref<HTMLElement | null>(null)
+const stoppedVideos = new WeakSet<HTMLVideoElement>()
 
 const {
   view,
@@ -24,10 +30,12 @@ const {
   selectedVideoId,
   selectedVideo,
   selectedIndex,
+  playbackStatus,
   playbackFailed,
   playbackAttempt,
   loadCourse,
   selectVideo,
+  setPlaybackStatus,
   markPlaybackFailed,
   dispose,
 } = useStudentCoursePlayer({
@@ -51,6 +59,8 @@ const selectedDuration = computed(() =>
   selectedVideo.value ? formatVideoDuration(selectedVideo.value.durationSeconds) : null,
 )
 
+const stageStatusDisplay = computed(() => getPlaybackStatusDisplay(playbackStatus.value))
+
 const playlistMeta = computed(() => {
   if (!videos.value.length) return ''
   return selectedIndex.value >= 0
@@ -58,9 +68,20 @@ const playlistMeta = computed(() => {
     : `共 ${videos.value.length} 条`
 })
 
+function isActiveVideoElement(videoEl: HTMLVideoElement): boolean {
+  return videoEl === player.value && !stoppedVideos.has(videoEl)
+}
+
+function getActiveVideo(event: Event): HTMLVideoElement | null {
+  const target = event.currentTarget
+  if (!(target instanceof HTMLVideoElement)) return null
+  return isActiveVideoElement(target) ? target : null
+}
+
 function stopCurrentPlayback(): void {
   const videoEl = player.value
   if (!videoEl) return
+  stoppedVideos.add(videoEl)
   videoEl.pause()
   videoEl.removeAttribute('src')
   videoEl.load()
@@ -83,7 +104,62 @@ function retrySelectedVideo(): void {
   selectVideo(selectedVideo.value.id)
 }
 
-function handlePlaybackError(): void {
+function syncPlaybackStateFromElement(videoEl: HTMLVideoElement): void {
+  if (!isActiveVideoElement(videoEl)) return
+  if (videoEl.ended) {
+    setPlaybackStatus('ended')
+  } else if (videoEl.paused) {
+    setPlaybackStatus('paused')
+  } else {
+    setPlaybackStatus('playing')
+  }
+}
+
+function handlePlaybackPlay(event: Event): void {
+  const videoEl = getActiveVideo(event)
+  if (!videoEl) return
+  setPlaybackStatus('playing')
+}
+
+function handlePlaybackPause(event: Event): void {
+  const videoEl = getActiveVideo(event)
+  if (!videoEl) return
+  setPlaybackStatus(videoEl.ended ? 'ended' : 'paused')
+}
+
+function handlePlaybackEnded(event: Event): void {
+  const videoEl = getActiveVideo(event)
+  if (!videoEl) return
+  setPlaybackStatus('ended')
+}
+
+function handlePlaybackSeeked(event: Event): void {
+  const videoEl = getActiveVideo(event)
+  if (!videoEl) return
+  syncPlaybackStateFromElement(videoEl)
+}
+
+function handlePlaybackReady(event: Event): void {
+  const videoEl = getActiveVideo(event)
+  if (!videoEl || playbackStatus.value !== 'loading') return
+  if (videoEl.ended) {
+    setPlaybackStatus('ended')
+    return
+  }
+  if (!videoEl.paused) {
+    setPlaybackStatus('playing')
+    return
+  }
+  // If browser policy blocks autoplay (including under preload="metadata"), reflect paused instead of staying loading.
+  void Promise.resolve(videoEl.play()).catch(() => {
+    if (isActiveVideoElement(videoEl) && playbackStatus.value === 'loading' && videoEl.paused && !videoEl.ended) {
+      setPlaybackStatus('paused')
+    }
+  })
+}
+
+function handlePlaybackError(event: Event): void {
+  if (!getActiveVideo(event)) return
   stopCurrentPlayback()
   markPlaybackFailed()
 }
@@ -108,7 +184,7 @@ function isSeekShortcutTarget(target: EventTarget | null): boolean {
     return false
   }
   if (stageColumn.value?.contains(target)) return tag !== 'BUTTON'
-  if (sideColumn.value?.contains(target)) return target.classList.contains('playlist-item')
+  if (sideColumn.value?.contains(target)) return Boolean(target.closest('button.playlist-item'))
   return false
 }
 
@@ -121,6 +197,10 @@ function handleSeekKeydown(event: KeyboardEvent): void {
     event.preventDefault()
   }
 }
+
+watch(() => props.courseId, () => {
+  reloadCourse()
+})
 
 onMounted(() => {
   reloadCourse()
@@ -211,6 +291,13 @@ onBeforeUnmount(() => {
                 preload="metadata"
                 aria-labelledby="student-video-title"
                 @keydown="handleSeekKeydown"
+                @loadedmetadata="handlePlaybackReady"
+                @canplay="handlePlaybackReady"
+                @play="handlePlaybackPlay"
+                @playing="handlePlaybackPlay"
+                @pause="handlePlaybackPause"
+                @ended="handlePlaybackEnded"
+                @seeked="handlePlaybackSeeked"
                 @error="handlePlaybackError"
               />
               <div v-else class="stage-placeholder stage-error" role="alert">
@@ -241,8 +328,8 @@ onBeforeUnmount(() => {
           <footer class="stage-bar">
             <template v-if="selectedVideo">
               <div class="now-playing">
-                <span class="badge" :data-status="playbackFailed ? 'failed' : 'processing'">
-                  {{ playbackFailed ? '播放失败' : '正在播放' }}
+                <span class="badge" :data-status="playbackStatus">
+                  {{ stageStatusDisplay.stageLabel }}
                 </span>
                 <h2 id="student-video-title" class="video-title">{{ selectedVideo.title }}</h2>
               </div>
@@ -257,7 +344,7 @@ onBeforeUnmount(() => {
             <VideoPlaylist
               :videos="view.videos"
               :selected-video-id="selectedVideoId"
-              :playback-failed="playbackFailed"
+              :playback-status="playbackStatus"
               @select="handleSelectVideo"
             />
           </PlayerSidePanel>
@@ -271,7 +358,6 @@ onBeforeUnmount(() => {
 .student-page {
   min-width: 0;
   flex: 1 1 auto;
-  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -338,43 +424,49 @@ onBeforeUnmount(() => {
 }
 .player-layout {
   flex: 1 1 auto;
-  min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(300px, 22vw, 440px);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(auto, 1fr);
   gap: var(--s3) var(--s5);
   align-items: stretch;
   min-width: 0;
 }
 .stage-column {
   min-width: 0;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--paper);
   border: var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
-  overflow: hidden;
 }
 .stage-frame {
   position: relative;
   flex: 1 1 auto;
-  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+  min-height: clamp(240px, 44svh, 320px);
   width: 100%;
   background: var(--ink);
+  border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
   overflow: hidden;
 }
 .video-player {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
   background: var(--ink);
 }
+.video-player:focus-visible {
+  outline: var(--focus);
+  outline-offset: -3px;
+}
 .stage-placeholder {
   width: 100%;
-  height: 100%;
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -421,6 +513,7 @@ onBeforeUnmount(() => {
   margin-top: var(--s2);
 }
 .stage-bar {
+  flex: none;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -430,13 +523,28 @@ onBeforeUnmount(() => {
   min-height: 60px;
 }
 .now-playing {
+  flex: 1 1 auto;
   display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--s2) var(--s3);
+  align-items: flex-start;
+  gap: var(--s3);
   min-width: 0;
 }
+.now-playing .badge {
+  flex: none;
+  margin-top: 2px;
+}
+.stage-bar .badge[data-status="loading"],
+.stage-bar .badge[data-status="playing"] {
+  color: var(--processing);
+  background: var(--processing-soft);
+}
+.stage-bar .badge[data-status="ended"] {
+  color: var(--success);
+  background: var(--success-soft);
+}
 .video-title {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: var(--text-base);
   font-weight: 700;
   overflow-wrap: anywhere;
@@ -510,6 +618,9 @@ onBeforeUnmount(() => {
     border-inline: 0;
     border-top: 0;
     box-shadow: none;
+  }
+  .stage-frame {
+    border-radius: 0;
   }
   .layout-head {
     padding-inline: var(--s3);

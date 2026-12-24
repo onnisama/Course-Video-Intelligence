@@ -449,12 +449,11 @@ onBeforeUnmount(() => {
   width: 100%;
   padding: var(--s4) clamp(var(--s4), 2vw, var(--s6)) var(--s5);
 }
-@media (min-width: 961px) and (min-height: 560px) {
+@media (min-width: 961px) {
   .workspace.student-workspace {
-    height: calc(100svh - var(--nav-height));
+    min-height: calc(100svh - var(--nav-height));
     display: flex;
     flex-direction: column;
-    overflow: hidden;
   }
 }
 .courses-head, .course-settings-head { margin-bottom: var(--s6); }
@@ -513,6 +512,7 @@ onBeforeUnmount(() => {
 @media (max-width: 700px) {
   .workspace { padding-block: var(--s6); }
   .workspace.student-workspace { width: 100%; padding: 0 0 var(--s6); }
+  .workspace.student-workspace > .error { margin: var(--s3); }
   .course-item, .inline-form { flex-wrap: wrap; gap: var(--s2); }
   .course-item { padding: var(--s4); }
   .course-title { flex: 1 0 100%; }
