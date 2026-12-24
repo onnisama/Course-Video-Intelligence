@@ -271,6 +271,12 @@ ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=25" -f lavfi -i "sine=frequency=
 
 在 `backend/` 运行 `python -m pytest tests/test_video_preview.py tests/test_student_videos.py tests/test_courses.py` 可复测角色、视频状态和分段响应。参见 [#87](https://github.com/onnisama/Course-Video-Intelligence/issues/87) 和[课程权限说明](docs/design/course-permissions.md)。
 
+### 9. 验收字幕校对与审核页
+
+教师在「已上传视频」里选择「授权与生成」，核对外发范围后发起处理。教师和助教可从待审核或已发布的视频进入「校对字幕」。点击时间码核对原声，修改文本或时间后保存。修改已发布的内容须同意暂停学生访问，重新确认、发布后才会恢复。
+
+审核页依赖 C 的生成结果表和 D 的审核稿、内容版本及修订日志。未接通时不提供模拟业务响应。可用[隔离走查与验收记录](docs/testing/issue-77/README.md)中的合成样例验证 UI 与字幕保存。
+
 ### 持续集成
 
 `.github/workflows/ci.yml` 在 push 和 Pull Request 时运行 OpenAPI 契约校验、后端测试、数据库连接与迁移检查、前端类型检查与构建。后端任务使用专用的临时 PostgreSQL 服务，校验连接、执行迁移并检查所有最新版本均已应用。
