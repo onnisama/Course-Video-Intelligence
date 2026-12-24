@@ -28,6 +28,10 @@ class SubtitleEdit(BaseModel):
     def clean_text(cls, value: str | None) -> str:
         if value is None or not value.strip() or "\x00" in value:
             raise ValueError("字幕文本无效")
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("字幕文本无效") from None
         return value.strip()
 
     @model_validator(mode="after")

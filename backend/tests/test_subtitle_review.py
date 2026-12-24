@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
+import json
 from threading import Barrier
 from types import SimpleNamespace
 from uuid import uuid4
@@ -186,6 +187,32 @@ def test_invalid_input_does_not_write(case, change):
     response = case.client.patch(case.url, json={**EDIT, **change})
     assert response.status_code == 422 and response.json()["detail"]["code"] == "INVALID_REQUEST"
     assert snapshot(case) == before
+
+
+def patch_escaped_text(case, text):
+    # 让 JSON 解码器处理代理项，避免 HTTP 客户端在发出请求前就尝试编码非法文本。
+    body = json.dumps({**EDIT, "text": text}, ensure_ascii=True)
+    return case.client.patch(case.url, content=body, headers={"Content-Type": "application/json"})
+
+
+@pytest.mark.parametrize("text", ["\ud800", "字幕\udfff示例"], ids=["lone-high", "lone-low"])
+def test_unpaired_surrogate_rejected_without_writes(case, text):
+    before = snapshot(case)
+    response = patch_escaped_text(case, text)
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "INVALID_REQUEST"}}
+    assert response.headers["cache-control"] == "no-store"
+    assert snapshot(case) == before
+
+
+def test_valid_surrogate_pair_round_trips_in_subtitle_and_revision(case):
+    text = "字幕示例📖"
+    response = patch_escaped_text(case, text)
+    assert response.status_code == 200
+    assert response.json()["segment"]["text"] == text
+    assert read(case, "subtitle_segments")[0]["text"] == text
+    log, = read(case, "revision_logs")
+    assert log["new_value"]["text"] == text
 
 
 @pytest.mark.parametrize(("start", "end"), [(-1, 1), (3, 3), (3, 2), (100, 3600.1)])
