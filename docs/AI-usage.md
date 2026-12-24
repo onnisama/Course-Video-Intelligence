@@ -1429,6 +1429,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** ① 初版中 `upsertCreatedCourse()` 位于 `createdId.value` 赋值之后，调整为先更新本地列表再更新 `createdId`；② 独立复审指出 `refreshCourses()` 开始时立即清空错误字段会导致列表页与详情页错误条及「正在刷新…」按钮瞬间卸载，随即改为成功时再清空错误并补充挂起重试断言；③ 按 PR `#94` 评审意见，补充 `useCourseTitleDraft()` 区分干净态与未保存草稿以防止跨标签页刷新后误覆盖最新课程名，并将刷新失败上下文绑定 `courseId` 避免切入其他课程时残留上一课改名提示。
 
+##### AI-D-016｜章节修订、批量确认、提交审核与教师发布后端及 0009 迁移实现（#17、#18）
+
+- **日期：** 2026-12-24
+- **项目阶段：** v0.2 开发与后端测试
+- **AI 工具及模型：** Antigravity（Gemini Neon）、DeepSeek-flash（独立只读对抗复审）
+- **使用目的：** 在已合入 PR #96 的 `dev@8bb9a06`（`0008` 迁移与字幕校对模块）基础上，完成 `#17`、`#18` 对应的 OpenAPI 3.1 接口契约、`0009` Alembic 迁移、权限扩展、审核与发布后端实现以及 SQLite / PostgreSQL 并发与约束回归测试，并响应三轮独立对抗复审收口输入边界、读改发布数值一致性、并发快照隔离与契约漂移问题。
+- **输入内容摘要：** Issue `#17`/`#18`、SRS v1.0 §4.4/§6.2、《数据库总体设计》、《接口设计说明》、《审核与发布》与《字幕校对》构件详设、`origin/dev@8bb9a06`（含 PR #96 的 `subtitle_review.py`/`reviewApi.ts`/`openapi.yaml`）以及三轮独立复审意见（不含密钥、真实环境凭据或真实课程媒体）。
+- **AI 产出：** 扩展 `backend/app/permissions.py`（补齐 `content:publish`）与 `docs/design/course-permissions.md`；在 `docs/design/openapi.yaml` 补齐 5 个审核发布接口及完整响应示例（复用 `ReviewSubtitle`）；新增 `backend/alembic/versions/0009_review_and_publish.py` 并同步 `backend/app/models.py`、`backend/alembic/env.py`（支持测试传入连接）、`docs/design/database-er.md`、`docs/design/数据库总体设计.md` 与 `README.md`；实现独立模块 `backend/app/content_review.py` 与 `backend/app/review_routes.py`（注册至 `main.py`）；编写 `backend/tests/test_content_review.py`（65 项用例，含与 PR #96 字幕校对的跨模块联调闭环）与 `backend/tests/test_review_postgres.py`（11 项 `@pytest.mark.postgres` 迁移、快照、单连接池属性复位、外键与多线程并发用例），并更新 `backend/tests/test_courses.py` 与 `backend/tests/test_videos.py`。
+- **AI 参与比例估计：** 80%
+- **人工审核：** 成员 D 审阅规划方案，拍板 `PATCH` 7 步校验顺序、A1 差量修订留痕口径、独立 `review_routes.py` 防冲突结构及 `#17`/`#18` 前置变更说明，组织三轮独立对抗复审并要求启用本地隔离 Docker `postgres:17.12-bookworm` 实测全部迁移与 PostgreSQL 用例，待 PR #96 合入 `dev` 后同步基线并核查双边全量验证证据，最终授权登记、提交分支并创建 PR。编号顺延至 `AI-D-016`，与 `main`、`dev`（已用至 `AI-D-015`）及 `docs/detailed-design`（`AI-D-012`）无重号。
+- **验证方式与结果：** 基于 `dev@8bb9a06` 运行 `python docs/design/check_openapi.py` 返回 `openapi.yaml: OK`；运行 `python -m pytest -q -m "not postgres"` 全部 `552 passed`（含新增 `test_content_review.py` `65 passed` 及 PR #96 字幕校对非 PG 用例）；在本地临时隔离 Docker `postgres:17.12-bookworm` 容器中运行 `python -m app.database`（输出 `1`）、`python -m alembic upgrade head`、`python -m alembic current --check-heads`（`0009 (head)`）及 `REQUIRE_POSTGRES_TESTS=1 python -m pytest -v -m postgres`，全部 `16 passed`（含新增 `test_review_postgres.py` `11 passed` 与 PR #96 字幕并发用例）；前端 `pnpm test`（`132 passed`）与 `pnpm run build` 通过；`git diff --check` 通过。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** ① 初版 `ReviewConfirmInput.confirm_all` 采用 `Literal[True]` 导致整数 `1` 被误判为 `True` 放行，改为 `bool | None` 严格校验并补测；② 第一轮独立复审指出 PostgreSQL 并发发布测试串行 `.result()` 导致 `Barrier(2)` 死锁、超大页码引发 SQL `OFFSET` 溢出（500/503）、`get_video_review` 在 PostgreSQL `READ COMMITTED` 下多语句读裂及 `-0.0` 写入留痕，随即改为先提交双线程再取结果、越界页码短路返回空列表、PostgreSQL 读稿启用 `REPEATABLE READ READ ONLY` 事务并规范 `-0.0`；③ 第二轮独立复审实测出孤立 UTF-16 代理项（`\ud800`）绕过文本校验触发未捕获 `UnicodeEncodeError` 500 且缺 `no-store`、极端 `Numeric`（`1e1000`/`1e-1000`）转 `float` 溢出/下溢及高精度假差量、运行时 `/openapi.json` `video_status` 必填与错误码枚举漂移、`数据库总体设计.md` Mermaid 标注残留「规划」及 PG 并发/读写快照测试盲区，逐项补齐严格 UTF-8 校验、路由未预期异常安全兜底与 `no-store`、`float` 往返边界校验、运行时与静态契约对照测试及扩展 PG 回归；④ 第三轮独立复审指出 `GET /review` 读稿路径未拦截极端已存时间导致输出 JSON `null`、批内微秒步进晚于基准时间以及 PG 读快照与连接池复用用例存在概率性，随即在读稿与章节修订序列化前统一复核 `_validated_range_floats`、将批内微秒改为向 `now` 前递推递增，并将 PG 快照与单连接池属性复位测试改为确定性交错与同 `pg_backend_pid()` 校验，最终在本地 Docker `postgres:17.12-bookworm` 上实跑全部通过。
+
 
 ## 7. 迭代检查与违规处理
 
