@@ -7,7 +7,7 @@ import {
 } from '../api'
 
 const props = defineProps<{ video: CourseVideo }>()
-const emit = defineEmits<{ close: []; sessionExpired: []; accessDenied: [] }>()
+const emit = defineEmits<{ close: []; sessionExpired: []; accessDenied: []; scope: [value: ProcessingAuthorization | null] }>()
 const requests = new AbortController()
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 const categoryLabels = { audio: '音频', subtitle_text: '字幕文本' }
@@ -37,6 +37,7 @@ const savedPurpose = computed(() => {
 
 function showError(failure: unknown): void {
   if (requests.signal.aborted) return
+  emit('scope', null)
   if (failure instanceof ApiError) {
     if (failure.status === 401) {
       emit('sessionExpired')
@@ -60,6 +61,11 @@ function showError(failure: unknown): void {
   error.value = '外发授权服务暂不可用，请重试。'
 }
 
+function setScope(value: ProcessingAuthorization | null) {
+  authorization.value = value
+  emit('scope', value)
+}
+
 async function readAuthorization(): Promise<void> {
   busy.value = true
   error.value = ''
@@ -67,7 +73,7 @@ async function readAuthorization(): Promise<void> {
   try {
     const record = await getProcessingAuthorization(props.video.courseId, props.video.id, requests.signal)
     if (requests.signal.aborted) return
-    authorization.value = record
+    setScope(record)
     loaded.value = true
   } catch (failure) {
     showError(failure)
@@ -94,7 +100,7 @@ async function submit(): Promise<void> {
       valid_until: deadline?.toISOString() ?? null,
     })
     if (requests.signal.aborted) return
-    authorization.value = record
+    setScope(record)
     reviewed.value = false
     feedback.value = '已保存外发授权。'
   } catch (failure) {
@@ -112,7 +118,7 @@ async function revoke(): Promise<void> {
   try {
     await revokeProcessingAuthorization(props.video.courseId, props.video.id)
     if (requests.signal.aborted) return
-    authorization.value = null
+    setScope(null)
     reviewed.value = false
     feedback.value = '已撤销外发授权。'
   } catch (failure) {

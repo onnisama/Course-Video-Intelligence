@@ -367,3 +367,19 @@ export async function grantCourseMember(
 export async function revokeCourseMember(courseId: string, userId: string): Promise<void> {
   await request(`${courseMembersPath(courseId)}/${encodeURIComponent(userId)}`, { method: 'DELETE' })
 }
+
+/** 同源审核与生成请求共用登录会话和错误解析。 */
+export function videoTransport(video: Pick<CourseVideo, 'id' | 'courseId'>) {
+  if (!isResourceId(video.courseId) || !isResourceId(video.id)) throw new ApiError(422, 'INVALID_REQUEST')
+  const base = `/courses/${video.courseId}/videos/${video.id}`
+  return {
+    preview: `/api${base}/preview`,
+    async json<T>(path: string, signal: AbortSignal, method = 'GET', body?: unknown): Promise<T> {
+      const response = await request(`${base}/${path}`, {
+        method, cache: 'no-store', signal,
+        ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      })
+      return response.json()
+    },
+  }
+}
