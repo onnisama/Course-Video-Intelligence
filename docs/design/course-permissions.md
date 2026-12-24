@@ -22,6 +22,7 @@
 | `video:view_uploaded` | `teacher`、`ta` | #9 已上传列表、#10 助教核对 |
 | `video:preview` | `teacher`、`ta` | #87 审核预览本课待审核、已发布视频 |
 | `video:process` | `teacher` | #26 确认、查询、续签和撤销本课视频的外发授权。后续生成和重试复用此权限 |
+| `content:review` | `teacher`、`ta` | #15、#16 校对本课待审核或已发布视频的字幕文本与起止时间 |
 | `video:play_published` | `student` | 学生端播放已发布视频 |
 
 审核页使用 `GET /api/courses/{course_id}/videos/{video_id}/preview`，学生端使用同一视频的 `/playback`。每次请求（含 `Range`）先校验会话和本课角色，再查视频归属和状态。未登录或会话失效返回 `401`，无对应权限返回 `403`。权限通过后，视频不存在、属于其他课程或状态不允许访问时统一返回 `404 VIDEO_NOT_FOUND`。

@@ -17,7 +17,7 @@ tags:
   - name: course-members
     description: 课程成员查询、账号精确查找、授予、角色调整与撤销（FR-CRS-04 / #24）
   - name: videos
-    description: 课程视频上传与核对、学生端查询与播放、教师和助教审核预览
+    description: 课程视频上传、处理与核对、学生端查询与播放、教师和助教审核预览及字幕校对
 paths:
   /api/health:
     get:
@@ -1082,6 +1082,95 @@ paths:
           $ref: '#/components/responses/VideoReadInvalidRequest'
         '503':
           $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/subtitle-segments/{segment_id}:
+    patch:
+      tags: [videos]
+      operationId: editSubtitleSegment
+      summary: 教师或助教校对一条字幕的文本或时间
+      description: |
+        校验本课 content:review 权限。按原片段版本保存实际改动，时间须在视频时长内。
+        修改已发布视频须明确同意暂停访问。成功后同一事务重置该项确认状态、递增两级版本并留痕。
+      security:
+        - SessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: '#/components/parameters/SameOrigin'
+        - name: segment_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubtitleEdit'
+            example: {expected_version: 2, start_seconds: 121, end_seconds: 123.5, acknowledge_access_suspension: true}
+      responses:
+        '200':
+          description: 保存成功，未确认数按整个视频统计
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubtitleSaved'
+              example:
+                segment:
+                  segment_id: '55555555-5555-4555-8555-555555555555'
+                  sequence_no: 1
+                  text: 偏微分方程式
+                  start_seconds: 121
+                  end_seconds: 123.5
+                  version: 3
+                  confirmation: pending
+                  updated_at: '2026-12-24T06:00:00Z'
+                video_status: pending_review
+                content_version: 8
+                access_suspended: true
+                unconfirmed: {subtitle_segment: 1, chapter: 0}
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          description: 缺少课程审核权限或写入来源不合法
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubtitleEditError'
+        '404':
+          description: 视频或字幕不存在，或归属不符
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubtitleEditError'
+        '409':
+          description: 生成结果尚未就绪、尚未同意暂停访问或字幕已被他人修改
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubtitleEditError'
+        '422':
+          description: 请求参数或时间范围不合法，时间超界时附实际时长
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubtitleEditError'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
 components:
   securitySchemes:
     SessionCookie:
@@ -1165,6 +1254,64 @@ components:
         const: bytes
       example: bytes
   schemas:
+    SubtitleEdit:
+      type: object
+      additionalProperties: false
+      required: [expected_version]
+      anyOf:
+        - required: [text]
+        - required: [start_seconds, end_seconds]
+      dependentRequired:
+        start_seconds: [end_seconds]
+        end_seconds: [start_seconds]
+      properties:
+        expected_version: {type: integer, minimum: 1}
+        text: {type: string, pattern: '\S', description: 去首尾空白后非空且不含空字符}
+        start_seconds: {type: number, minimum: 0}
+        end_seconds: {type: number, exclusiveMinimum: 0}
+        acknowledge_access_suspension: {type: boolean, default: false}
+    ReviewSubtitle:
+      type: object
+      required: [segment_id, sequence_no, text, start_seconds, end_seconds, confirmation, version, updated_at]
+      properties:
+        segment_id: {type: string, format: uuid}
+        sequence_no: {type: integer, minimum: 1}
+        text: {type: string}
+        start_seconds: {type: number, minimum: 0}
+        end_seconds: {type: number, exclusiveMinimum: 0}
+        confirmation: {type: string, enum: [pending, confirmed]}
+        version: {type: integer, minimum: 1}
+        updated_at: {type: string, format: date-time}
+    SubtitleSaved:
+      type: object
+      required: [segment, video_status, content_version, access_suspended, unconfirmed]
+      properties:
+        segment:
+          $ref: '#/components/schemas/ReviewSubtitle'
+        video_status: {const: pending_review}
+        content_version: {type: integer, minimum: 1}
+        access_suspended: {type: boolean}
+        unconfirmed:
+          type: object
+          required: [subtitle_segment, chapter]
+          properties:
+            subtitle_segment: {type: integer, minimum: 0}
+            chapter: {type: integer, minimum: 0}
+    SubtitleEditError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: object
+          required: [code]
+          properties:
+            code:
+              type: string
+              enum: [FORBIDDEN, ORIGIN_FORBIDDEN, VIDEO_NOT_FOUND, SEGMENT_NOT_FOUND, CONTENT_NOT_READY,
+                     ACCESS_SUSPENSION_NOT_ACKNOWLEDGED, CONTENT_CONFLICT, INVALID_REQUEST]
+            current:
+              $ref: '#/components/schemas/ReviewSubtitle'
+            video_duration_seconds: {type: number, minimum: 0}
     GenerationAttempt:
       type: object
       required: [task_id, attempt_no, progress, failure_reason, started_at, finished_at]
