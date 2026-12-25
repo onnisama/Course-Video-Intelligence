@@ -12,7 +12,7 @@ digraph CourseVideoLogicalArchitecture {
     node [fontname="Microsoft YaHei", fontcolor="#172F49", shape=plain];
     edge [fontname="Microsoft YaHei", fontsize=14, color="#47617B", penwidth=1.65, arrowsize=0.80];
     SW [pos="0,0!", shape=point, width=0, height=0, style=invis];
-    NE [pos="1380,804!", shape=point, width=0, height=0, style=invis];
+    NE [pos="1430,804!", shape=point, width=0, height=0, style=invis];
 
     // 系统边界内涵盖浏览器中的客户端、Web 入口、业务模块、数据存储与媒体处理。
     Title [pos="492,772!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="940" ALIGN="LEFT"><FONT POINT-SIZE="25" COLOR="#172F49"><B>课程视频智能平台</B></FONT><FONT POINT-SIZE="23" COLOR="#96ACBC">  /  </FONT><FONT POINT-SIZE="25" COLOR="#172F49"><B>系统逻辑架构图</B></FONT></TD></TR></TABLE>>];
@@ -22,18 +22,18 @@ digraph CourseVideoLogicalArchitecture {
 
     // 图例位于系统边界外。同一模块跨迭代时，按功能文字颜色区分版本。
     BadgeTitle [pos="1216,715!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="268" ALIGN="LEFT"><FONT POINT-SIZE="18" COLOR="#172F49"><B>迭代范围</B></FONT></TD></TR></TABLE>>];
-    K1 [pos="1219,661!", shape=box, fixedsize=true, width=3.80556, height=0.77778, style="filled", label="", fillcolor="#EAF4FF", color="#EAF4FF", penwidth=0];
+    K1 [pos="1244,661!", shape=box, fixedsize=true, width=4.50000, height=0.77778, style="filled", label="", fillcolor="#EAF4FF", color="#EAF4FF", penwidth=0];
     K1Label [pos="1186,661!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="180" ALIGN="LEFT"><FONT POINT-SIZE="16" COLOR="#195B97"><B>v0.1   基础平台</B></FONT></TD></TR></TABLE>>];
-    K1Status [pos="1302,661!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="80" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#195B97">当前迭代</FONT></TD></TR></TABLE>>];
-    K2 [pos="1219,586!", shape=box, fixedsize=true, width=3.80556, height=0.77778, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
-    K2Outline [pos="1219,586!", shape=box, fixedsize=true, width=3.80556, height=0.77778, style="dashed", label="", color="#81BCAC", penwidth=1];
+    K1Status [pos="1352,661!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="80" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#195B97">已实现</FONT></TD></TR></TABLE>>];
+    K2 [pos="1244,586!", shape=box, fixedsize=true, width=4.50000, height=0.77778, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
+    K2Outline [pos="1244,586!", shape=box, fixedsize=true, width=4.50000, height=0.77778, style="dashed", label="", color="#81BCAC", penwidth=1];
     K2Label [pos="1186,586!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="180" ALIGN="LEFT"><FONT POINT-SIZE="16" COLOR="#006958"><B>v0.2   生成与审核</B></FONT></TD></TR></TABLE>>];
-    K2Status [pos="1302,586!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="80" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#006958">规划</FONT></TD></TR></TABLE>>];
-    K3 [pos="1219,511!", shape=box, fixedsize=true, width=3.80556, height=0.77778, style="filled", label="", fillcolor="#F2ECFC", color="#F2ECFC", penwidth=0];
-    K3Outline [pos="1219,511!", shape=box, fixedsize=true, width=3.80556, height=0.77778, style="dashed", label="", color="#B9A3D4", penwidth=1];
+    K2Status [pos="1352,586!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="80" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#006958">规划</FONT></TD></TR></TABLE>>];
+    K3 [pos="1244,511!", shape=box, fixedsize=true, width=4.50000, height=0.77778, style="filled", label="", fillcolor="#F2ECFC", color="#F2ECFC", penwidth=0];
+    K3Outline [pos="1244,511!", shape=box, fixedsize=true, width=4.50000, height=0.77778, style="dashed", label="", color="#B9A3D4", penwidth=1];
     K3Label [pos="1186,511!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="180" ALIGN="LEFT"><FONT POINT-SIZE="16" COLOR="#62419A"><B>v0.3   检索与反馈</B></FONT></TD></TR></TABLE>>];
-    K3Status [pos="1302,511!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="80" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#62419A">规划</FONT></TD></TR></TABLE>>];
-    KeyLine [pos="1219,455.5!", shape=box, fixedsize=true, width=3.80556, height=0.01389, style="filled", label="", fillcolor="#D4E0E9", color="#D4E0E9", penwidth=0];
+    K3Status [pos="1352,511!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="80" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#62419A">规划</FONT></TD></TR></TABLE>>];
+    KeyLine [pos="1244,455.5!", shape=box, fixedsize=true, width=4.50000, height=0.01389, style="filled", label="", fillcolor="#D4E0E9", color="#D4E0E9", penwidth=0];
     RelationKey [pos="1214.5,426!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="265" ALIGN="LEFT"><FONT POINT-SIZE="17" COLOR="#172F49"><B>连线说明</B></FONT></TD></TR></TABLE>>];
     InvokeKeyA [pos="1083,394!",shape=point,width=0,height=0,style=invis];
     InvokeKeyB [pos="1134,394!",shape=point,width=0,height=0,style=invis];
@@ -131,27 +131,29 @@ digraph CourseVideoLogicalArchitecture {
     MediaRemark [pos="782,234!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="432" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#006958"><B>每次外发前复核授权</B></FONT></TD></TR></TABLE>>];
     Extractor [pos="656,130!", shape=box, fixedsize=true, width=2.55556, height=1.97222, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
     Tool [pos="656,172!", label=<<FONT POINT-SIZE="17" COLOR="#006958"><B>本地处理</B></FONT>>];
-    JobInput [pos="656,140!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">FFmpeg 提取音频</FONT>>];
-    TempAudio [pos="656,114!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">记录时长，保留原视频</FONT>>];
+    JobInput [pos="656,140!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">FFmpeg 提取音频和时长</FONT>>];
+    TempAudio [pos="656,114!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">按 25 秒分段，保留原视频</FONT>>];
     KeepVideo [pos="656,88!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">任务结束清理临时音频</FONT>>];
     AsrCall [pos="895,171.5!", shape=box, fixedsize=true, width=2.91667, height=0.81944, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
     AsrStep [pos="895,184!", label=<<FONT POINT-SIZE="16" COLOR="#006958"><B>语音识别适配器</B></FONT>>];
-    AsrResult [pos="895,160!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">获取带时间戳的字幕</FONT>>];
+    AsrResult [pos="895,160!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">按分段和字数比例估算时间戳</FONT>>];
     LlmCall [pos="895,89.5!", shape=box, fixedsize=true, width=2.91667, height=0.81944, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
     LlmStep [pos="895,102!", label=<<FONT POINT-SIZE="16" COLOR="#006958"><B>大语言模型适配器</B></FONT>>];
-    LlmResult [pos="895,78!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">获取章节与摘要</FONT>>];
+    LlmResult [pos="895,78!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">按字幕序号计算章节起止时间</FONT>>];
 
-    // 系统边界以外的第三方服务。
-    Outside [pos="1260,148!", shape=box, fixedsize=true, width=2.66667, height=2.88889, style="filled", label="", fillcolor="#FFFFFF", color="#FFFFFF", penwidth=0];
-    OutsideHeader [pos="1260,233.5!", shape=box, fixedsize=true, width=2.63889, height=0.48611, style="filled", label="", fillcolor="#E7F7F1", color="#E7F7F1", penwidth=0];
+    // #85 选型更新。两个模型均由同济平台提供，服务位于项目系统边界之外。
+    // 两次请求使用同一 DeepSeek API，先校正带序号的字幕，再根据校正稿生成章节与摘要。
+    Outside [pos="1285,148!", shape=box, fixedsize=true, width=3.36111, height=2.88889, style="filled", label="", fillcolor="#FFFFFF", color="#FFFFFF", penwidth=0];
+    OutsideHeader [pos="1285,233.5!", shape=box, fixedsize=true, width=3.33333, height=0.48611, style="filled", label="", fillcolor="#E7F7F1", color="#E7F7F1", penwidth=0];
     OutsideBar [pos="1167,233.5!", shape=box, fixedsize=true, width=0.05556, height=0.48611, style="filled", label="", fillcolor="#006958", color="#006958", penwidth=0];
-    OutsideFrame [pos="1260,148!", shape=box, fixedsize=true, width=2.66667, height=2.88889, style="dashed", label="", color="#6EAB9D", penwidth=1.15];
-    OutsideTitle [pos="1260,234!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="160" ALIGN="LEFT"><FONT POINT-SIZE="18" COLOR="#172F49"><B>外部 AI 服务</B></FONT></TD></TR></TABLE>>];
-    ASR [pos="1260,184!", label=<<FONT POINT-SIZE="18" COLOR="#006958"><B>ASR</B></FONT>>];
-    ASRDesc [pos="1260,160!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">第三方语音识别</FONT>>];
-    ExternalLine [pos="1260,130.5!", shape=box, fixedsize=true, width=2.30556, height=0.01389, style="filled", label="", fillcolor="#D4E0E9", color="#D4E0E9", penwidth=0];
-    LLM [pos="1260,102!", label=<<FONT POINT-SIZE="18" COLOR="#006958"><B>LLM</B></FONT>>];
-    LLMDesc [pos="1260,78!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">第三方大语言模型</FONT>>];
+    OutsideFrame [pos="1285,148!", shape=box, fixedsize=true, width=3.36111, height=2.88889, style="dashed", label="", color="#6EAB9D", penwidth=1.15];
+    OutsideTitle [pos="1285,234!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="210" ALIGN="LEFT"><FONT POINT-SIZE="17" COLOR="#172F49"><B>同济大学人工智能服务平台</B></FONT></TD></TR></TABLE>>];
+    ASR [pos="1285,184!", label=<<FONT POINT-SIZE="18" COLOR="#006958"><B>Whisper API</B></FONT>>];
+    ASRDesc [pos="1285,158!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">逐段转写音频，返回文本</FONT>>];
+    ExternalLine [pos="1285,130.5!", shape=box, fixedsize=true, width=2.91667, height=0.01389, style="filled", label="", fillcolor="#D4E0E9", color="#D4E0E9", penwidth=0];
+    LLM [pos="1285,108!", label=<<FONT POINT-SIZE="18" COLOR="#006958"><B>DeepSeek API</B></FONT>>];
+    Correction [pos="1285,84!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="172" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#006958"><B>第 1 次</B></FONT><FONT POINT-SIZE="14" COLOR="#172F49">　校正字幕文本</FONT></TD></TR></TABLE>>];
+    Chapters [pos="1285,62!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="172" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#006958"><B>第 2 次</B></FONT><FONT POINT-SIZE="14" COLOR="#172F49">　生成章节与摘要</FONT></TD></TR></TABLE>>];
 
     // 浏览器、统一入口和应用之间的请求与响应。
     Web -> Gateway [color="#195B97", dir=forward, pos="e,121,564 121,603 121,589 121,578 121,572.5"];
@@ -180,16 +182,16 @@ digraph CourseVideoLogicalArchitecture {
     OriginMedia [pos="492,94!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>读取原视频</B></FONT>>];
     ReadMedia [pos="492,56!", label=<<FONT POINT-SIZE="13" COLOR="#006958"><B>open_media</B></FONT>>];
 
-    // 授权后仅外发必要的音频与字幕，不向第三方发送原始视频。
+    // 箭头按服务汇总请求与返回。每次调用前复核授权，只向 Whisper 发送音频，向 DeepSeek 发送编号字幕及必要参数。
     Extractor -> AsrCall [color="#006958", dir=forward, pos="e,789,172 749,172 762,172 773,172 780.5,172"];
     AsrCall -> LlmCall [color="#006958", dir=forward, pos="e,895,120 895,141 895,136 895,131 895,128.5"];
     AsrCall -> ASR [color="#006958", dir=forward, pos="e,1163,187 1001,187 1077.2,187 1114.8,187 1154.5,187"];
-    Audio [pos="1106,201!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>音频</B></FONT>>];
+    Audio [pos="1106,201!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>音频片段</B></FONT>>];
     ASR -> AsrCall [color="#006958", dir=forward, pos="e,1001,158 1163,158 1114.8,158 1077.2,158 1009.5,158"];
-    Subtitles [pos="1106,144!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>字幕与时间戳</B></FONT>>];
+    Subtitles [pos="1106,144!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>分段转写文本</B></FONT>>];
     LlmCall -> LLM [color="#006958", dir=forward, pos="e,1163,105 1001,105 1077.2,105 1114.8,105 1154.5,105"];
-    Text [pos="1106,119!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>字幕文本</B></FONT>>];
+    Text [pos="1106,119!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>带序号的字幕</B></FONT>>];
     LLM -> LlmCall [color="#006958", dir=forward, pos="e,1001,75 1163,75 1114.8,75 1077.2,75 1009.5,75"];
-    Outline [pos="1106,61!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>章节与摘要</B></FONT>>];
+    LlmResponse [pos="1106,61!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>校正与分章结果</B></FONT>>];
 }
 @enddot
