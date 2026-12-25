@@ -505,9 +505,20 @@ def _recent_revisions(connection: Connection, video_id: UUID) -> list[ReviewRevi
     return [ReviewRevisionSummary.model_validate(row) for row in rows]
 
 
+def _row_content_valid(row: RowMapping, *, is_segment: bool, duration: Decimal) -> bool:
+    if not _valid_stored_range(row["start_seconds"], row["end_seconds"], duration):
+        return False
+    if is_segment:
+        return _valid_stored_text(row["text"])
+    return (
+        _valid_stored_text(row["title"], max_length=CHAPTER_TITLE_MAX_LENGTH)
+        and _valid_stored_text(row["summary"], max_length=CHAPTER_SUMMARY_MAX_LENGTH)
+    )
+
+
 def _serialize_segment(row: RowMapping, duration: Decimal) -> ReviewSubtitle:
     bounds = _validated_range_floats(row["start_seconds"], row["end_seconds"], duration)
-    if bounds is None:
+    if bounds is None or not _valid_stored_text(row["text"]):
         raise ReviewError(409, "CONTENT_NOT_READY")
     start_f, end_f = bounds
     return ReviewSubtitle(
@@ -524,7 +535,11 @@ def _serialize_segment(row: RowMapping, duration: Decimal) -> ReviewSubtitle:
 
 def _serialize_chapter(row: RowMapping, duration: Decimal) -> ReviewChapter:
     bounds = _validated_range_floats(row["start_seconds"], row["end_seconds"], duration)
-    if bounds is None:
+    if (
+        bounds is None
+        or not _valid_stored_text(row["title"], max_length=CHAPTER_TITLE_MAX_LENGTH)
+        or not _valid_stored_text(row["summary"], max_length=CHAPTER_SUMMARY_MAX_LENGTH)
+    ):
         raise ReviewError(409, "CONTENT_NOT_READY")
     start_f, end_f = bounds
     return ReviewChapter(
@@ -538,6 +553,145 @@ def _serialize_chapter(row: RowMapping, duration: Decimal) -> ReviewChapter:
         version=row["version"],
         updated_at=row["updated_at"],
     )
+
+
+def _exact_decimal_str(dec: Decimal) -> str:
+    try:
+        normalized = dec.normalize()
+    except InvalidOperation:
+        return str(dec)
+    return str(normalized) if normalized == dec else str(dec)
+
+
+def _stored_time_for_log(raw: object) -> float | str:
+    dec = _as_decimal(raw)
+    if dec is None or not dec.is_finite():
+        return str(raw)
+    projected = _as_json_float(dec)
+    if projected is None or (dec != 0 and projected == 0.0):
+        return _exact_decimal_str(dec)
+    return projected
+
+
+def _serialize_chapter_conflict(row: RowMapping) -> dict[str, Any]:
+    """序列化冲突时的当前章节；允许旧时间超视频时长或空白文本，但拒绝非 UTF-8/NUL 或非有限浮点。"""
+    title = row["title"]
+    summary = row["summary"]
+    if (
+        not isinstance(title, str)
+        or "\x00" in title
+        or not _is_valid_utf8(title)
+        or not isinstance(summary, str)
+        or "\x00" in summary
+        or not _is_valid_utf8(summary)
+    ):
+        raise ReviewError(409, "CONTENT_NOT_READY")
+    start = _as_decimal(row["start_seconds"])
+    end = _as_decimal(row["end_seconds"])
+    if start is None or end is None or not start.is_finite() or not end.is_finite():
+        raise ReviewError(409, "CONTENT_NOT_READY")
+    start_f = _as_json_float(start)
+    end_f = _as_json_float(end)
+    if start_f is None or end_f is None or not 0.0 <= start_f < end_f:
+        raise ReviewError(409, "CONTENT_NOT_READY")
+    return ReviewChapter(
+        chapter_id=row["chapter_id"],
+        sequence_no=row["sequence_no"],
+        title=title,
+        summary=summary,
+        start_seconds=start_f,
+        end_seconds=end_f,
+        confirmation=row["confirmation"],
+        version=row["version"],
+        updated_at=row["updated_at"],
+    ).model_dump(mode="json")
+
+
+def _require_consistent_batch(connection: Connection, video_id: UUID) -> tuple[RowMapping, int, int]:
+    """校验最新生成尝试已成功、无旧批次残留混批，且字幕与章节均非空。"""
+    latest_task = connection.execute(
+        sa.select(
+            _TASKS.c.task_id,
+            _TASKS.c.attempt_no,
+            _TASKS.c.progress,
+            _TASKS.c.failure_reason,
+            _TASKS.c.finished_at,
+        )
+        .where(_TASKS.c.video_id == video_id)
+        .order_by(_TASKS.c.attempt_no.desc())
+        .limit(1)
+    ).mappings().one_or_none()
+    if latest_task is None or latest_task["progress"] != "succeeded":
+        raise ReviewError(409, "CONTENT_NOT_READY")
+
+    latest_task_id = latest_task["task_id"]
+    other_segments = int(
+        connection.scalar(
+            sa.select(sa.func.count())
+            .select_from(_SEGMENTS)
+            .where(_SEGMENTS.c.video_id == video_id, _SEGMENTS.c.generation_task_id != latest_task_id)
+        )
+        or 0
+    )
+    other_chapters = int(
+        connection.scalar(
+            sa.select(sa.func.count())
+            .select_from(_CHAPTERS)
+            .where(_CHAPTERS.c.video_id == video_id, _CHAPTERS.c.generation_task_id != latest_task_id)
+        )
+        or 0
+    )
+    if other_segments > 0 or other_chapters > 0:
+        raise ReviewError(409, "CONTENT_NOT_READY")
+
+    seg_total = int(
+        connection.scalar(
+            sa.select(sa.func.count())
+            .select_from(_SEGMENTS)
+            .where(_SEGMENTS.c.video_id == video_id, _SEGMENTS.c.generation_task_id == latest_task_id)
+        )
+        or 0
+    )
+    chap_total = int(
+        connection.scalar(
+            sa.select(sa.func.count())
+            .select_from(_CHAPTERS)
+            .where(_CHAPTERS.c.video_id == video_id, _CHAPTERS.c.generation_task_id == latest_task_id)
+        )
+        or 0
+    )
+    if seg_total == 0 or chap_total == 0:
+        raise ReviewError(409, "CONTENT_NOT_READY")
+
+    return latest_task, seg_total, chap_total
+
+
+def _require_ready_batch(connection: Connection, video_id: UUID, duration: Decimal) -> UUID:
+    """校验最新生成批次结构完整且全部字幕与章节的文本与时间范围均合规。"""
+    latest_task, _seg_total, _chap_total = _require_consistent_batch(connection, video_id)
+    latest_task_id = latest_task["task_id"]
+
+    seg_rows = connection.execute(
+        sa.select(_SEGMENTS.c.text, _SEGMENTS.c.start_seconds, _SEGMENTS.c.end_seconds).where(
+            _SEGMENTS.c.video_id == video_id,
+            _SEGMENTS.c.generation_task_id == latest_task_id,
+        )
+    ).mappings().all()
+    chap_rows = connection.execute(
+        sa.select(
+            _CHAPTERS.c.title, _CHAPTERS.c.summary, _CHAPTERS.c.start_seconds, _CHAPTERS.c.end_seconds,
+        ).where(
+            _CHAPTERS.c.video_id == video_id,
+            _CHAPTERS.c.generation_task_id == latest_task_id,
+        )
+    ).mappings().all()
+
+    if any(not _row_content_valid(row, is_segment=True, duration=duration) for row in seg_rows) or any(
+        not _row_content_valid(row, is_segment=False, duration=duration) for row in chap_rows
+    ):
+        raise ReviewError(409, "CONTENT_NOT_READY")
+
+    return latest_task_id
 
 
 def get_video_review(
@@ -572,24 +726,8 @@ def get_video_review(
         if video["video_status"] not in ("pending_review", "published") or duration is None:
             raise ReviewError(409, "CONTENT_NOT_READY")
 
-        latest_task = connection.execute(
-            sa.select(
-                _TASKS.c.attempt_no,
-                _TASKS.c.progress,
-                _TASKS.c.failure_reason,
-                _TASKS.c.finished_at,
-            )
-            .where(_TASKS.c.video_id == video_id)
-            .order_by(_TASKS.c.attempt_no.desc())
-            .limit(1)
-        ).mappings().one_or_none()
+        latest_task, seg_total, chap_total = _require_consistent_batch(connection, video_id)
 
-        seg_total = int(
-            connection.scalar(
-                sa.select(sa.func.count()).select_from(_SEGMENTS).where(_SEGMENTS.c.video_id == video_id)
-            )
-            or 0
-        )
         seg_offset = (segment_page - 1) * page_size
         if seg_offset < seg_total:
             seg_rows = connection.execute(
@@ -602,12 +740,6 @@ def get_video_review(
         else:
             seg_rows = []
 
-        chap_total = int(
-            connection.scalar(
-                sa.select(sa.func.count()).select_from(_CHAPTERS).where(_CHAPTERS.c.video_id == video_id)
-            )
-            or 0
-        )
         chap_offset = (chapter_page - 1) * page_size
         if chap_offset < chap_total:
             chap_rows = connection.execute(
@@ -643,7 +775,7 @@ def get_video_review(
             content_version=video["content_version"],
             published_at=video["published_at"],
         ),
-        generation=ReviewGenerationSummary.model_validate(latest_task) if latest_task is not None else None,
+        generation=ReviewGenerationSummary.model_validate(latest_task),
         unconfirmed=unconfirmed,
         subtitle_segments=ReviewSubtitlePage(
             items=[_serialize_segment(row, duration) for row in seg_rows],
@@ -676,6 +808,7 @@ def edit_chapter(
         duration = _valid_duration(video["duration_seconds"])
         if video["video_status"] not in ("pending_review", "published") or duration is None:
             raise ReviewError(409, "CONTENT_NOT_READY")
+        _require_consistent_batch(connection, video_id)
 
         target = sa.and_(_CHAPTERS.c.video_id == video_id, _CHAPTERS.c.chapter_id == chapter_id)
         row = connection.execute(sa.select(_CHAPTERS).where(target).with_for_update()).mappings().one_or_none()
@@ -684,19 +817,32 @@ def edit_chapter(
 
         start_dec: Decimal | None = None
         end_dec: Decimal | None = None
+        new_bounds: tuple[float, float] | None = None
         if edit.start_seconds is not None and edit.end_seconds is not None:
             start_dec = _as_decimal(edit.start_seconds)
             end_dec = _as_decimal(edit.end_seconds)
-            if start_dec is None or end_dec is None or not Decimal(0) <= start_dec < end_dec <= duration:
+            new_bounds = _validated_range_floats(start_dec, end_dec, duration)
+            if start_dec is None or end_dec is None or new_bounds is None:
                 raise ReviewError(422, "INVALID_REQUEST", video_duration_seconds=float(duration))
 
         suspended = video["video_status"] == "published"
         if suspended and not edit.acknowledge_access_suspension:
             raise ReviewError(409, "ACCESS_SUSPENSION_NOT_ACKNOWLEDGED")
 
-        before = _serialize_chapter(row, duration)
-        if before.version != edit.expected_version:
-            raise ReviewError(409, "CONTENT_CONFLICT", current=before.model_dump(mode="json"))
+        if row["version"] != edit.expected_version:
+            raise ReviewError(409, "CONTENT_CONFLICT", current=_serialize_chapter_conflict(row))
+
+        # 校验更新后的最终文本与时间范围，允许用合法新值修复损坏旧值，拒绝未修复的写请求带出非法数据
+        effective_title = edit.title if edit.title is not None else row["title"]
+        effective_summary = edit.summary if edit.summary is not None else row["summary"]
+        effective_start = start_dec if start_dec is not None else row["start_seconds"]
+        effective_end = end_dec if end_dec is not None else row["end_seconds"]
+        if (
+            not _valid_stored_text(effective_title, max_length=CHAPTER_TITLE_MAX_LENGTH)
+            or not _valid_stored_text(effective_summary, max_length=CHAPTER_SUMMARY_MAX_LENGTH)
+            or not _valid_stored_range(effective_start, effective_end, duration)
+        ):
+            raise ReviewError(409, "CONTENT_NOT_READY")
 
         db_updates: dict[str, Any] = {}
         old_delta: dict[str, Any] = {}
@@ -710,19 +856,23 @@ def edit_chapter(
             db_updates["summary"] = edit.summary
             old_delta["summary"] = row["summary"]
             new_delta["summary"] = edit.summary
-        if start_dec is not None and end_dec is not None:
-            new_start_f = _as_json_float(start_dec)
-            new_end_f = _as_json_float(end_dec)
-            if new_start_f is None or new_end_f is None or not 0.0 <= new_start_f < new_end_f:
-                raise ReviewError(422, "INVALID_REQUEST", video_duration_seconds=float(duration))
-            if new_start_f != before.start_seconds:
-                db_updates["start_seconds"] = start_dec
-                old_delta["start_seconds"] = before.start_seconds
-                new_delta["start_seconds"] = new_start_f
-            if new_end_f != before.end_seconds:
-                db_updates["end_seconds"] = end_dec
-                old_delta["end_seconds"] = before.end_seconds
-                new_delta["end_seconds"] = new_end_f
+        if start_dec is not None and end_dec is not None and new_bounds is not None:
+            new_start_f, new_end_f = new_bounds
+            old_range_valid = _valid_stored_range(row["start_seconds"], row["end_seconds"], duration)
+            for field_name, raw_old, new_dec, new_f in (
+                ("start_seconds", row["start_seconds"], start_dec, new_start_f),
+                ("end_seconds", row["end_seconds"], end_dec, new_end_f),
+            ):
+                old_dec = _as_decimal(raw_old)
+                old_log_val = _stored_time_for_log(raw_old)
+                if new_f != old_log_val:
+                    db_updates[field_name] = new_dec
+                    old_delta[field_name] = old_log_val
+                    new_delta[field_name] = new_f
+                elif not old_range_valid and (old_dec is None or old_dec != new_dec):
+                    db_updates[field_name] = new_dec
+                    old_delta[field_name] = _exact_decimal_str(old_dec) if old_dec is not None else str(raw_old)
+                    new_delta[field_name] = new_f
 
         if not db_updates:
             raise ReviewError(422, "INVALID_REQUEST")
@@ -746,7 +896,7 @@ def edit_chapter(
             raise ReviewError(
                 409,
                 "CONTENT_CONFLICT",
-                current=_serialize_chapter(latest, duration).model_dump(mode="json"),
+                current=_serialize_chapter_conflict(latest),
             )
 
         after = _serialize_chapter(updated, duration)
@@ -757,10 +907,10 @@ def edit_chapter(
             .returning(_VIDEOS.c.content_version)
         ).scalar_one()
 
-        old_delta["version"] = before.version
+        old_delta["version"] = row["version"]
         new_delta["version"] = after.version
-        if before.confirmation != "pending":
-            old_delta["confirmation"] = before.confirmation
+        if row["confirmation"] != "pending":
+            old_delta["confirmation"] = row["confirmation"]
             new_delta["confirmation"] = "pending"
 
         connection.execute(
@@ -795,12 +945,19 @@ def confirm_review_items(
         video = _lock_video(connection, course_id, video_id)
         if video["video_status"] == "published":
             raise ReviewError(409, "VIDEO_ALREADY_PUBLISHED")
-        if video["video_status"] != "pending_review" or _valid_duration(video["duration_seconds"]) is None:
+        duration = _valid_duration(video["duration_seconds"])
+        if video["video_status"] != "pending_review" or duration is None:
             raise ReviewError(409, "CONTENT_NOT_READY")
+        latest_task, _seg_total, _chap_total = _require_consistent_batch(connection, video_id)
 
         is_segment = request.target_type == "subtitle_segment"
         table = _SEGMENTS if is_segment else _CHAPTERS
         pk_col = table.c.segment_id if is_segment else table.c.chapter_id
+        content_cols = (
+            (table.c.text, table.c.start_seconds, table.c.end_seconds)
+            if is_segment
+            else (table.c.title, table.c.summary, table.c.start_seconds, table.c.end_seconds)
+        )
         log_fk_name = "segment_id" if is_segment else "chapter_id"
         now = datetime.now(UTC)
 
@@ -808,7 +965,7 @@ def confirm_review_items(
             sorted_targets = sorted(request.targets, key=lambda item: item.id)
             target_ids = [item.id for item in sorted_targets]
             rows = connection.execute(
-                sa.select(pk_col, table.c.version, table.c.confirmation)
+                sa.select(pk_col, table.c.version, table.c.confirmation, *content_cols)
                 .where(table.c.video_id == video_id, pk_col.in_(target_ids))
                 .order_by(pk_col.asc())
                 .with_for_update()
@@ -824,6 +981,8 @@ def confirm_review_items(
             ]
             if conflicts:
                 raise ReviewError(409, "CONTENT_CONFLICT", conflicts=conflicts)
+            if any(not _row_content_valid(row, is_segment=is_segment, duration=duration) for row in rows):
+                raise ReviewError(409, "CONTENT_NOT_READY")
 
             pending_ids = [item.id for item in sorted_targets if row_map[item.id]["confirmation"] == "pending"]
             if pending_ids:
@@ -849,13 +1008,13 @@ def confirm_review_items(
                 )
             confirmed_count = len(pending_ids)
         else:
-            total_rows = int(
-                connection.scalar(
-                    sa.select(sa.func.count()).select_from(table).where(table.c.video_id == video_id)
+            all_rows = connection.execute(
+                sa.select(*content_cols).where(
+                    table.c.video_id == video_id,
+                    table.c.generation_task_id == latest_task["task_id"],
                 )
-                or 0
-            )
-            if total_rows == 0:
+            ).mappings().all()
+            if any(not _row_content_valid(row, is_segment=is_segment, duration=duration) for row in all_rows):
                 raise ReviewError(409, "CONTENT_NOT_READY")
             if video["content_version"] != request.expected_content_version:
                 raise ReviewError(409, "CONTENT_CONFLICT", current_content_version=video["content_version"])
@@ -899,22 +1058,16 @@ def submit_review(
     video_id: UUID,
     actor_id: UUID,
 ) -> ReviewSubmissionResponse:
-    """写入审核提交记录；允许仍有待确认项，视频保持 pending_review。"""
+    """写入审核提交记录；复用发布前批次就绪校验，允许仍有待确认项，视频保持 pending_review。"""
     with engine.begin() as connection:
         video = _lock_video(connection, course_id, video_id)
         if video["video_status"] == "published":
             raise ReviewError(409, "VIDEO_ALREADY_PUBLISHED")
-        if video["video_status"] != "pending_review" or _valid_duration(video["duration_seconds"]) is None:
+        duration = _valid_duration(video["duration_seconds"])
+        if video["video_status"] != "pending_review" or duration is None:
             raise ReviewError(409, "CONTENT_NOT_READY")
 
-        has_segments = bool(
-            connection.scalar(sa.select(sa.exists().where(_SEGMENTS.c.video_id == video_id)))
-        )
-        has_chapters = bool(
-            connection.scalar(sa.select(sa.exists().where(_CHAPTERS.c.video_id == video_id)))
-        )
-        if not has_segments or not has_chapters:
-            raise ReviewError(409, "CONTENT_NOT_READY")
+        _require_ready_batch(connection, video_id, duration)
 
         submission_id = uuid4()
         now = datetime.now(UTC)
@@ -948,65 +1101,10 @@ def publish_video(
             raise ReviewError(409, "CONTENT_NOT_READY")
 
         duration = _valid_duration(video["duration_seconds"])
-        latest_task_id = connection.scalar(
-            sa.select(_TASKS.c.task_id)
-            .where(_TASKS.c.video_id == video_id, _TASKS.c.progress == "succeeded")
-            .order_by(_TASKS.c.attempt_no.desc())
-            .limit(1)
-        )
-        if duration is None or latest_task_id is None:
+        if duration is None:
             raise ReviewError(409, "CONTENT_NOT_READY")
 
-        other_segments = int(
-            connection.scalar(
-                sa.select(sa.func.count())
-                .select_from(_SEGMENTS)
-                .where(_SEGMENTS.c.video_id == video_id, _SEGMENTS.c.generation_task_id != latest_task_id)
-            )
-            or 0
-        )
-        other_chapters = int(
-            connection.scalar(
-                sa.select(sa.func.count())
-                .select_from(_CHAPTERS)
-                .where(_CHAPTERS.c.video_id == video_id, _CHAPTERS.c.generation_task_id != latest_task_id)
-            )
-            or 0
-        )
-        if other_segments > 0 or other_chapters > 0:
-            raise ReviewError(409, "CONTENT_NOT_READY")
-
-        seg_rows = connection.execute(
-            sa.select(_SEGMENTS.c.text, _SEGMENTS.c.start_seconds, _SEGMENTS.c.end_seconds).where(
-                _SEGMENTS.c.video_id == video_id,
-                _SEGMENTS.c.generation_task_id == latest_task_id,
-            )
-        ).mappings().all()
-        chap_rows = connection.execute(
-            sa.select(
-                _CHAPTERS.c.title, _CHAPTERS.c.summary, _CHAPTERS.c.start_seconds, _CHAPTERS.c.end_seconds,
-            ).where(
-                _CHAPTERS.c.video_id == video_id,
-                _CHAPTERS.c.generation_task_id == latest_task_id,
-            )
-        ).mappings().all()
-
-        if not seg_rows or not chap_rows:
-            raise ReviewError(409, "CONTENT_NOT_READY")
-
-        invalid_seg = any(
-            not _valid_stored_text(row["text"])
-            or not _valid_stored_range(row["start_seconds"], row["end_seconds"], duration)
-            for row in seg_rows
-        )
-        invalid_chap = any(
-            not _valid_stored_text(row["title"], max_length=CHAPTER_TITLE_MAX_LENGTH)
-            or not _valid_stored_text(row["summary"], max_length=CHAPTER_SUMMARY_MAX_LENGTH)
-            or not _valid_stored_range(row["start_seconds"], row["end_seconds"], duration)
-            for row in chap_rows
-        )
-        if invalid_seg or invalid_chap:
-            raise ReviewError(409, "CONTENT_NOT_READY")
+        _require_ready_batch(connection, video_id, duration)
 
         unconfirmed = _unconfirmed_counts(connection, video_id)
         if unconfirmed.subtitle_segment > 0 or unconfirmed.chapter > 0:

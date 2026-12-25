@@ -835,6 +835,7 @@ def test_d05_state_preconditions_for_draft_missing_duration_and_published(env):
     "corrupt_case",
     [
         "no_succeeded_task",
+        "newer_processing_task",
         "mixed_batch_segment",
         "empty_chapters",
         "unicode_blank_segment_text",
@@ -857,6 +858,19 @@ def test_d05_publish_completeness_guards_reject_corrupted_batches(env, corrupt_c
                 models.generation_tasks.update()
                 .where(models.generation_tasks.c.task_id == c.task_id)
                 .values(progress="failed", failure_reason="模拟失败")
+            )
+        elif corrupt_case == "newer_processing_task":
+            now = datetime.now(UTC)
+            conn.execute(
+                models.generation_tasks.insert().values(
+                    task_id=uuid4(),
+                    video_id=c.video_id,
+                    attempt_no=2,
+                    progress="processing",
+                    authorization_id=c.auth_id,
+                    started_at=now,
+                    finished_at=None,
+                )
             )
         elif corrupt_case == "mixed_batch_segment":
             extra_task = uuid4()
@@ -909,9 +923,39 @@ def test_d05_publish_completeness_guards_reject_corrupted_batches(env, corrupt_c
             )
 
     before = _snapshot(c.engine)
+    review_resp = c.client.get(c.review_url)
+    assert review_resp.status_code == 409
+    assert review_resp.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+    assert review_resp.headers["cache-control"] == "no-store"
+
+    if corrupt_case in {"no_succeeded_task", "newer_processing_task", "mixed_batch_segment", "empty_chapters"}:
+        edit_resp = c.client.patch(c.chapter_url(c.chapters[0]), json={"expected_version": 1, "title": "不应修改坏批次"})
+        assert edit_resp.status_code == 409
+        assert edit_resp.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+        assert edit_resp.headers["cache-control"] == "no-store"
+
+    target_type = (
+        "subtitle_segment"
+        if corrupt_case in {"unicode_blank_segment_text", "segment_beyond_duration"}
+        else "chapter"
+    )
+    confirm_all_resp = c.client.post(
+        c.confirm_url,
+        json={"target_type": target_type, "confirm_all": True, "expected_content_version": 0},
+    )
+    assert confirm_all_resp.status_code == 409
+    assert confirm_all_resp.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+    assert confirm_all_resp.headers["cache-control"] == "no-store"
+
+    sub_resp = c.client.post(c.submit_url)
+    assert sub_resp.status_code == 409
+    assert sub_resp.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+    assert sub_resp.headers["cache-control"] == "no-store"
+
     resp = c.client.post(c.publish_url)
     assert resp.status_code == 409
     assert resp.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+    assert resp.headers["cache-control"] == "no-store"
     assert _snapshot(c.engine) == before
 
 
@@ -1129,6 +1173,176 @@ def test_get_review_and_edit_reject_corrupt_stored_ranges_without_null(env, targ
         assert edit.status_code == 409
         assert edit.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
         assert edit.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    ("bad_start", "bad_end", "expected_old_end"),
+    [
+        (Decimal("3500"), Decimal("3605"), 3605.0),
+        (Decimal("0"), Decimal("1e1000"), "Infinity"),
+    ],
+)
+def test_patch_chapter_repairs_invalid_stored_range_and_unblocks_flow(env, bad_start, bad_end, expected_old_end):
+    """旧章节时间越界或损坏时，PATCH 提供合法新范围可修复并解除后续读稿、提交与发布阻塞。"""
+    c = env
+    ch0 = c.chapters[0]
+    with c.engine.begin() as conn:
+        conn.execute(
+            models.chapters.update()
+            .where(models.chapters.c.chapter_id == ch0)
+            .values(start_seconds=bad_start, end_seconds=bad_end)
+        )
+
+    # 越界旧值（有限浮点）遇旧版本号仍正确返回 CONTENT_CONFLICT 附 current；极端不可序列化值则返回 409 CONTENT_NOT_READY
+    stale = c.client.patch(
+        c.chapter_url(ch0),
+        json={"expected_version": 99, "start_seconds": 3500, "end_seconds": 3600},
+    )
+    assert stale.status_code == 409
+    if bad_end == Decimal("3605"):
+        assert stale.json()["detail"]["code"] == "CONTENT_CONFLICT"
+        assert stale.json()["detail"]["current"]["end_seconds"] == 3605.0
+    else:
+        assert stale.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+
+    repaired = c.client.patch(
+        c.chapter_url(ch0),
+        json={"expected_version": 1, "start_seconds": 3500, "end_seconds": 3600},
+    )
+    assert repaired.status_code == 200
+    assert repaired.headers["cache-control"] == "no-store"
+    body = repaired.json()
+    assert body["chapter"]["start_seconds"] == 3500.0
+    assert body["chapter"]["end_seconds"] == 3600.0
+    assert body["chapter"]["version"] == 2
+
+    log = _read_table(c.engine, models.revision_logs)[-1]
+    assert log["new_value"]["end_seconds"] == 3600.0
+    assert log["new_value"]["version"] == 2
+    assert log["old_value"]["version"] == 1
+    if bad_end == Decimal("3605"):
+        assert log["old_value"] == {"end_seconds": expected_old_end, "version": 1}
+        assert log["new_value"] == {"end_seconds": 3600.0, "version": 2}
+    else:
+        assert isinstance(log["old_value"]["end_seconds"], str)
+
+    # 修复后读稿、提交审核、全量确认与发布链路全部畅通
+    assert c.client.get(c.review_url).status_code == 200
+    assert c.client.post(c.submit_url).status_code == 201
+    for target_type in ("subtitle_segment", "chapter"):
+        assert (
+            c.client.post(
+                c.confirm_url,
+                json={"target_type": target_type, "confirm_all": True, "expected_content_version": 1},
+            ).status_code
+            == 200
+        )
+    c.actor = c.teacher
+    pub = c.client.post(c.publish_url)
+    assert pub.status_code == 200 and pub.json()["video_status"] == "published"
+
+
+def test_submit_review_rejects_mixed_batch_even_when_latest_attempt_has_partial_rows(env):
+    """最新成功批次仅有部分新行且残留旧批次数据时，提交审核与发布一致返回 409 CONTENT_NOT_READY。"""
+    c = env
+    attempt2 = uuid4()
+    now = datetime.now(UTC)
+    with c.engine.begin() as conn:
+        conn.execute(
+            models.generation_tasks.insert().values(
+                task_id=attempt2,
+                video_id=c.video_id,
+                attempt_no=2,
+                progress="succeeded",
+                authorization_id=c.auth_id,
+                started_at=now,
+                finished_at=now,
+            )
+        )
+        # 仅将一条字幕迁至 attempt 2，其余字幕与章节仍属 attempt 1（混批）
+        conn.execute(
+            models.subtitle_segments.update()
+            .where(models.subtitle_segments.c.segment_id == c.segments[0])
+            .values(generation_task_id=attempt2)
+        )
+
+    before = _snapshot(c.engine)
+    responses = [
+        c.client.get(c.review_url),
+        c.client.patch(c.chapter_url(c.chapters[0]), json={"expected_version": 1, "title": "混批禁止修订"}),
+        c.client.post(
+            c.confirm_url,
+            json={"target_type": "chapter", "targets": [{"id": str(c.chapters[0]), "expected_version": 1}]},
+        ),
+        c.client.post(
+            c.confirm_url,
+            json={"target_type": "chapter", "confirm_all": True, "expected_content_version": 0},
+        ),
+        c.client.post(c.submit_url),
+    ]
+    c.actor = c.teacher
+    responses.append(c.client.post(c.publish_url))
+    for resp in responses:
+        assert resp.status_code == 409
+        assert resp.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+        assert resp.headers["cache-control"] == "no-store"
+    assert _snapshot(c.engine) == before
+
+
+def test_corrupted_chapter_text_and_targets_confirmation_boundaries(env):
+    """损坏章节文本禁止未修复写回或被确认，但允许合法 PATCH 修复及独立确认其他正常条目。"""
+    c = env
+    ch0, ch1 = c.chapters[0], c.chapters[1]
+    with c.engine.begin() as conn:
+        conn.execute(
+            models.chapters.update()
+            .where(models.chapters.c.chapter_id == ch0)
+            .values(title="\u3000\u00a0")
+        )
+
+    before = _snapshot(c.engine)
+    # 1) 仅改摘要不修坏标题 -> 409 CONTENT_NOT_READY
+    partial_edit = c.client.patch(c.chapter_url(ch0), json={"expected_version": 1, "summary": "仅改摘要"})
+    assert partial_edit.status_code == 409
+    assert partial_edit.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+    # 2) 勾选确认损坏章节或全量确认章节 -> 409 CONTENT_NOT_READY
+    conf_bad = c.client.post(
+        c.confirm_url,
+        json={"target_type": "chapter", "targets": [{"id": str(ch0), "expected_version": 1}]},
+    )
+    assert conf_bad.status_code == 409
+    assert conf_bad.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+    conf_all_bad = c.client.post(
+        c.confirm_url,
+        json={"target_type": "chapter", "confirm_all": True, "expected_content_version": 0},
+    )
+    assert conf_all_bad.status_code == 409
+    assert conf_all_bad.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+    assert _snapshot(c.engine) == before
+
+    # 3) 独立确认正常的 ch1 仍允许
+    conf_good = c.client.post(
+        c.confirm_url,
+        json={"target_type": "chapter", "targets": [{"id": str(ch1), "expected_version": 1}]},
+    )
+    assert conf_good.status_code == 200
+    assert conf_good.json() == {"confirmed_count": 1, "unconfirmed": {"subtitle_segment": 4, "chapter": 2}}
+
+    # 4) 旧版本编辑带有效 UTF-8 空白旧标题仍返 CONTENT_CONFLICT 附 current；正确版本修复标题后链路畅通
+    stale = c.client.patch(c.chapter_url(ch0), json={"expected_version": 99, "title": "修复标题"})
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "CONTENT_CONFLICT"
+    repaired = c.client.patch(c.chapter_url(ch0), json={"expected_version": 1, "title": "修复标题"})
+    assert repaired.status_code == 200
+    assert repaired.json()["chapter"]["title"] == "修复标题"
+    assert c.client.get(c.review_url).status_code == 200
+    assert c.client.post(c.submit_url).status_code == 201
+
+    # 5) 超过默认 28 位精度的极端 Decimal 留痕不发生静默舍入
+    exact_big = Decimal("1" + "0" * 999 + "1")
+    assert content_review._stored_time_for_log(exact_big) == str(exact_big)
+    assert content_review._stored_time_for_log(Decimal("1" + "0" * 1000)) == "1E+1000"
+    assert content_review._stored_time_for_log(Decimal("1e-1000")) == "1E-1000"
 
 
 def test_batch_confirm_revisions_have_deterministic_monotonic_timestamps(env):

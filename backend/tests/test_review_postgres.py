@@ -654,3 +654,129 @@ def test_postgres_single_pool_connection_resets_readonly_and_isolation_after_rev
         assert saved.chapter.title == "单连接复用写回成功"
     finally:
         single_engine.dispose()
+
+
+def test_postgres_repair_out_of_range_chapter_and_reject_incomplete_submission(postgres_engine, monkeypatch):
+    """在真实 PostgreSQL 17 上验证非法旧范围/高精度越界/空白标题通过 PATCH 修复，及不完整/混批全链路被拒。"""
+    teacher, ta, course_id, video_id, _seg_id, chapters = _seed_pg_video(postgres_engine)
+    monkeypatch.setattr(auth_routes, "_auth_engine", lambda: postgres_engine)
+    actor = {"current": ta}
+    monkeypatch.setattr(
+        auth_routes,
+        "require_authenticated_session",
+        lambda _token: auth_routes.AuthenticatedSession(actor["current"], postgres_engine),
+    )
+
+    base = f"/api/courses/{course_id}/videos/{video_id}"
+    exact_big = Decimal("1" + "0" * 999 + "1")
+    with TestClient(create_app(), base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
+        # 1) 普通越界（3500..3605）、极端 Numeric（0..1e1000 / 超过28位 / 下溢 1e-1000）与高精度微越界（3600+1e-20）
+        #    在真实 PostgreSQL 下均禁止确认且可通过合法 PATCH 修复
+        cases = (
+            (1, Decimal("3500"), Decimal("3605")),
+            (2, Decimal("0"), Decimal("1e1000")),
+            (3, Decimal("3500"), Decimal("3600.00000000000000000001")),
+            (4, Decimal("0"), Decimal("1e-1000")),
+            (5, Decimal("0"), exact_big),
+        )
+        for expected_ver, bad_start, bad_end in cases:
+            with postgres_engine.begin() as conn:
+                conn.execute(
+                    models.chapters.update()
+                    .where(models.chapters.c.chapter_id == chapters[0])
+                    .values(start_seconds=bad_start, end_seconds=bad_end)
+                )
+            bad_confirm = client.post(
+                f"{base}/review/confirmations",
+                json={"target_type": "chapter", "targets": [{"id": str(chapters[0]), "expected_version": expected_ver}]},
+            )
+            assert bad_confirm.status_code == 409
+            assert bad_confirm.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+
+            repaired = client.patch(
+                f"{base}/chapters/{chapters[0]}",
+                json={"expected_version": expected_ver, "start_seconds": 3500, "end_seconds": 3600},
+            )
+            assert repaired.status_code == 200
+            assert repaired.headers["cache-control"] == "no-store"
+            assert repaired.json()["chapter"]["start_seconds"] == 3500.0
+            assert repaired.json()["chapter"]["end_seconds"] == 3600.0
+            assert repaired.json()["chapter"]["version"] == expected_ver + 1
+
+        # PostgreSQL trim() 仅去 ASCII 空格，Unicode 空白标题禁止未修复写回或确认，但可直接修复
+        with postgres_engine.begin() as conn:
+            conn.execute(
+                models.chapters.update()
+                .where(models.chapters.c.chapter_id == chapters[0])
+                .values(title="\u3000\u00a0")
+            )
+        assert client.patch(f"{base}/chapters/{chapters[0]}", json={"expected_version": 6, "summary": "未修标题"}).status_code == 409
+        assert client.patch(f"{base}/chapters/{chapters[0]}", json={"expected_version": 6, "title": "修复后标题"}).status_code == 200
+
+        # 修复后读稿正常返回 200
+        assert client.get(f"{base}/review").status_code == 200
+
+        # 2) attempt 2 标记 succeeded 但无内容行（attempt 1 残留）时，读稿/编辑/确认/提交/发布均须返回 409 CONTENT_NOT_READY
+        now = datetime.now(UTC)
+        with postgres_engine.begin() as conn:
+            auth_id = conn.scalar(
+                sa.select(models.external_processing_authorizations.c.authorization_id).where(
+                    models.external_processing_authorizations.c.video_id == video_id
+                )
+            )
+            conn.execute(
+                models.generation_tasks.insert().values(
+                    task_id=uuid4(),
+                    video_id=video_id,
+                    attempt_no=2,
+                    progress="succeeded",
+                    authorization_id=auth_id,
+                    started_at=now,
+                    finished_at=now,
+                )
+            )
+        responses = [
+            client.get(f"{base}/review"),
+            client.patch(f"{base}/chapters/{chapters[0]}", json={"expected_version": 7, "title": "坏批次禁止写"}),
+            client.post(
+                f"{base}/review/confirmations",
+                json={"target_type": "chapter", "targets": [{"id": str(chapters[0]), "expected_version": 7}]},
+            ),
+            client.post(
+                f"{base}/review/confirmations",
+                json={"target_type": "chapter", "confirm_all": True, "expected_content_version": 6},
+            ),
+            client.post(f"{base}/review/submissions"),
+        ]
+        actor["current"] = teacher
+        responses.append(client.post(f"{base}/publication"))
+        for resp in responses:
+            assert resp.status_code == 409
+            assert resp.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+            assert resp.headers["cache-control"] == "no-store"
+
+    with postgres_engine.connect() as conn:
+        sub_count = conn.scalar(
+            sa.select(sa.func.count())
+            .select_from(models.review_submissions)
+            .where(models.review_submissions.c.video_id == video_id)
+        )
+        edit_logs = conn.execute(
+            sa.select(models.revision_logs.c.old_value, models.revision_logs.c.new_value)
+            .where(models.revision_logs.c.chapter_id == chapters[0], models.revision_logs.c.action == "edit")
+        ).mappings().all()
+    assert sub_count == 0
+    by_ver = {row["new_value"]["version"]: row for row in edit_logs}
+    assert set(by_ver) == {2, 3, 4, 5, 6, 7}
+    assert by_ver[2]["old_value"] == {"end_seconds": 3605.0, "version": 1}
+    assert by_ver[2]["new_value"] == {"end_seconds": 3600.0, "version": 2}
+    assert by_ver[3]["old_value"] == {"start_seconds": 0.0, "end_seconds": "1E+1000", "version": 2}
+    assert by_ver[3]["new_value"] == {"start_seconds": 3500.0, "end_seconds": 3600.0, "version": 3}
+    assert by_ver[4]["old_value"] == {"end_seconds": "3600.00000000000000000001", "version": 3}
+    assert by_ver[4]["new_value"] == {"end_seconds": 3600.0, "version": 4}
+    assert by_ver[5]["old_value"] == {"start_seconds": 0.0, "end_seconds": "1E-1000", "version": 4}
+    assert by_ver[5]["new_value"] == {"start_seconds": 3500.0, "end_seconds": 3600.0, "version": 5}
+    assert by_ver[6]["old_value"] == {"start_seconds": 0.0, "end_seconds": str(exact_big), "version": 5}
+    assert by_ver[6]["new_value"] == {"start_seconds": 3500.0, "end_seconds": 3600.0, "version": 6}
+    assert by_ver[7]["old_value"] == {"title": "\u3000\u00a0", "version": 6}
+    assert by_ver[7]["new_value"] == {"title": "修复后标题", "version": 7}
