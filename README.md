@@ -6,7 +6,7 @@
 
 这是同济大学《软件工程课程设计》项目，建设一个面向高校课程场景的课程视频结构化管理与智能检索平台。系统通过视频管理、语音识别、自然语言处理和文本检索，将课程视频转化为可检索、可定位、可维护的学习资源。
 
-需求基线已通过调研、SRS v1.0 和需求追溯矩阵确认，并据此完成概要设计；项目按 v0.1、v0.2、v0.3 三个增量推进。
+项目以 SRS v1.0 为需求基线，已发布 [v0.1 基础平台](https://github.com/onnisama/Course-Video-Intelligence/releases/tag/v0.1)。在概要设计的基础上，[详细设计规约](docs/design/详细设计规约.md)说明 v0.2 如何生成、校对和发布课程内容。v0.3 将支持课内检索、跳转和反馈。
 
 ### 项目目标
 
@@ -28,12 +28,12 @@
 
 ## 核心业务流程
 
-1. 教师创建课程并上传课程视频。
-2. 系统保存视频及元数据，创建视频处理任务。
-3. 后端提取音频，并调用第三方语音识别服务生成带时间戳的字幕。
-4. 系统将字幕内容提交给大语言模型，生成候选章节和摘要。
-5. 教师或具有相应权限的助教审核、修订并确认结构化内容。
-6. 学生进入已授权课程，观看视频、检索字幕，并跳转到对应时间点。
+1. 教师创建课程并上传课程视频，系统保存原文件和元数据，视频初始为草稿。
+2. 教师确认外发授权并发起生成。后端在每次外发前复核授权。
+3. 后端提取音频，分段交给 Whisper 转写，根据分段位置和句子字数估算字幕起止时间。
+4. 后端分两次调用 DeepSeek，先校正字幕，再用校正稿分章并生成摘要。章节时间由后端根据各章的首尾字幕序号计算。
+5. 完整结果进入待审核后，教师或助教校对并确认字幕和章节，由教师发布。
+6. 学生在获授权的课程中观看已发布的视频、检索字幕并跳转到对应时间点。
 
 ## 功能范围
 
@@ -50,7 +50,7 @@
 
 ### 课程设计交付范围
 
-课程设计拟分三个增量交付“课程管理—视频上传—字幕生成—章节审核—内容检索—时间戳跳转”的核心流程。各增量的范围见[计划交付增量](docs/project-implementation.md#计划交付增量)。
+三轮迭代依次交付基础平台、生成与审核、检索与反馈。各轮的负责人、依赖和验收标准见[迭代计划](docs/planning/迭代计划.md)。
 
 暂不将以下内容列为课程设计必做范围：
 
@@ -331,11 +331,14 @@ dc exec -T backend python -m alembic current --check-heads
 
 ## 仓库与文档
 
-项目文档已按课程阶段归档，完整目录见[文档索引](docs/README.md)。
+项目文档按课程阶段归档，完整目录见[文档索引](docs/README.md)。
 
-- **项目与过程**：[项目实施与协作说明](docs/project-implementation.md)、[团队角色与分工](docs/roles-and-responsibilities.md)、[AI 使用规约与使用记录](docs/AI-usage.md)、[AGENTS.md](AGENTS.md)、[课程要求](docs/requirements/)、[阶段个人作业](docs/homework/)。
-- **需求与分析**：[软件需求规约（SRS）](docs/srs/SRS.md)（[PDF](docs/srs/SRS.pdf)）、[需求追溯矩阵](docs/srs/需求追溯矩阵.md)、[全组用例图](docs/srs/全组用例图.png)、[需求调研与竞品分析报告](docs/research/课程视频平台需求调研与竞品分析报告.md)、[分析模型源文件](models/)。
-- **概要设计**：[概要设计规约](docs/design/概要设计规约.md)、[ADR-001 系统架构选型](docs/adr/ADR-001-系统架构选型.md)、[系统架构图](docs/design/系统架构图.png)、[数据库总体设计](docs/design/数据库总体设计.md)、[数据库 ER 图](docs/design/数据库ER图.png)、[接口设计说明](docs/design/接口设计说明.md)。
-- **v0.1 实现契约**：[数据库 ER 图](docs/design/database-er.md)、[OpenAPI 接口契约](docs/design/openapi.yaml)、[角色与权限](docs/design/course-permissions.md)。
-- **工程规范**：[工程实现规范](docs/engineering-guidelines.md)、[开发计划与分工](docs/development-plan-and-task-division.md)。
-- **测试与验收**：[v0.1 测试计划](docs/testing/v0.1-test-plan.md)、[v0.1 验收报告目录](docs/testing/v0.1-acceptance/README.md)。
+[用户故事 Issue](https://github.com/onnisama/Course-Video-Intelligence/issues?q=is%3Aissue%20label%3Astory) · [SRS v1.0 Release](https://github.com/onnisama/Course-Video-Intelligence/releases/tag/srs-v1.0) · [里程碑](https://github.com/onnisama/Course-Video-Intelligence/milestones) · [版本标签（Tags）](https://github.com/onnisama/Course-Video-Intelligence/tags) · [CI 状态与运行记录](https://github.com/onnisama/Course-Video-Intelligence/actions/workflows/ci.yml)
+
+- **项目与过程** · [项目实施与协作说明](docs/project-implementation.md)、[团队角色与分工](docs/roles-and-responsibilities.md)、[AI 使用规约与使用记录](docs/AI-usage.md)、[AGENTS.md](AGENTS.md)、[课程要求](docs/requirements/)、[阶段个人作业](docs/homework/)。
+- **需求与分析** · [软件需求规约（SRS）](docs/srs/SRS.md)（[PDF](docs/srs/SRS.pdf)）、[需求追溯矩阵](docs/srs/需求追溯矩阵.md)、[全组用例图](docs/srs/全组用例图.png)、[需求调研与竞品分析报告](docs/research/课程视频平台需求调研与竞品分析报告.md)、[分析模型源文件](models/)。
+- **概要设计** · [概要设计规约](docs/design/概要设计规约.md)、[ADR-001 系统架构选型](docs/adr/ADR-001-系统架构选型.md)、[系统架构图](docs/design/系统架构图.png)、[数据库总体设计](docs/design/数据库总体设计.md)、[数据库 ER 图](docs/design/数据库ER图.png)、[接口设计说明](docs/design/接口设计说明.md)。
+- **详细设计与部署** · [详细设计规约](docs/design/详细设计规约.md)、[四份构件设计](docs/design/components/)、[AI 视频处理顺序图](docs/design/components/AI视频处理-顺序图.png)、[系统部署图](docs/design/部署图.png)、[设计评审讨论（PR #98）](https://github.com/onnisama/Course-Video-Intelligence/pull/98)。
+- **v0.1 实现契约** · [数据库 ER 图](docs/design/database-er.md)、[OpenAPI 接口契约](docs/design/openapi.yaml)、[角色与权限](docs/design/course-permissions.md)。
+- **工程规范** · [工程实现规范](docs/engineering-guidelines.md)、[开发计划与分工](docs/development-plan-and-task-division.md)。
+- **迭代与验收** · [迭代计划](docs/planning/迭代计划.md)、[全组测试计划](docs/testing/测试计划.md)、[v0.1 测试计划](docs/testing/v0.1-test-plan.md)、[v0.1 验收报告目录](docs/testing/v0.1-acceptance/README.md)。
