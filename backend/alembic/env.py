@@ -12,6 +12,13 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    provided = context.config.attributes.get("connection")
+    if provided is not None:
+        context.configure(connection=provided)
+        with context.begin_transaction():
+            context.run_migrations()
+        return
+
     engine = create_database_engine()
     try:
         with engine.connect() as connection:

@@ -92,10 +92,13 @@ videos = sa.Table(
     sa.Column("storage_key", sa.Text(), nullable=False),
     sa.Column("idempotency_key", sa.String(64), nullable=True),
     sa.Column("duration_seconds", sa.Numeric(), nullable=True),
+    sa.Column("published_at", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("content_version", sa.Integer(), server_default="0", nullable=False),
     sa.CheckConstraint(
         "duration_seconds IS NULL OR (duration_seconds >= 0 AND duration_seconds < 'Infinity')",
         name="ck_videos_duration",
     ),
+    sa.CheckConstraint("content_version >= 0", name="ck_videos_content_version"),
     sa.CheckConstraint("video_status IN ('draft', 'pending_review', 'published')", name="ck_videos_video_status"),
     sa.CheckConstraint("size_bytes > 0", name="ck_videos_size_bytes_positive"),
     sa.UniqueConstraint("storage_key", name="uq_videos_storage_key"),
@@ -211,4 +214,83 @@ chapters = _content_table(
     sa.Column("summary", sa.Text(), nullable=False),
     sa.CheckConstraint("length(trim(title)) BETWEEN 1 AND 200", name="ck_chapters_title"),
     sa.CheckConstraint("length(trim(summary)) BETWEEN 1 AND 2000", name="ck_chapters_summary"),
+)
+
+review_submissions = sa.Table(
+    "review_submissions",
+    metadata,
+    sa.Column("submission_id", sa.Uuid(), primary_key=True),
+    sa.Column(
+        "video_id",
+        sa.Uuid(),
+        sa.ForeignKey("videos.video_id", name="fk_review_submissions_video_id"),
+        nullable=False,
+    ),
+    sa.Column(
+        "submitted_by",
+        sa.Uuid(),
+        sa.ForeignKey("users.id", name="fk_review_submissions_submitted_by"),
+        nullable=False,
+    ),
+    sa.Column("submitted_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Index("ix_review_submissions_video_submitted_at", "video_id", "submitted_at"),
+)
+
+revision_logs = sa.Table(
+    "revision_logs",
+    metadata,
+    sa.Column("revision_id", sa.Uuid(), primary_key=True),
+    sa.Column(
+        "video_id",
+        sa.Uuid(),
+        sa.ForeignKey("videos.video_id", name="fk_revision_logs_video_id", ondelete="RESTRICT"),
+        nullable=True,
+    ),
+    sa.Column(
+        "segment_id",
+        sa.Uuid(),
+        sa.ForeignKey(
+            "subtitle_segments.segment_id",
+            name="fk_revision_logs_segment_id",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+    ),
+    sa.Column(
+        "chapter_id",
+        sa.Uuid(),
+        sa.ForeignKey(
+            "chapters.chapter_id",
+            name="fk_revision_logs_chapter_id",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+    ),
+    sa.Column("action", sa.Text(), nullable=False),
+    sa.Column(
+        "operator_id",
+        sa.Uuid(),
+        sa.ForeignKey("users.id", name="fk_revision_logs_operator_id"),
+        nullable=False,
+    ),
+    sa.Column("old_value", postgresql.JSONB().with_variant(sa.JSON(), "sqlite"), nullable=False),
+    sa.Column("new_value", postgresql.JSONB().with_variant(sa.JSON(), "sqlite"), nullable=False),
+    sa.Column("operated_at", sa.DateTime(timezone=True), nullable=False),
+    sa.CheckConstraint("action IN ('edit', 'confirm', 'publish')", name="ck_revision_logs_action"),
+    sa.CheckConstraint(
+        "(CASE WHEN video_id IS NOT NULL THEN 1 ELSE 0 END"
+        " + CASE WHEN segment_id IS NOT NULL THEN 1 ELSE 0 END"
+        " + CASE WHEN chapter_id IS NOT NULL THEN 1 ELSE 0 END) = 1",
+        name="ck_revision_logs_target",
+    ),
+    sa.CheckConstraint(
+        "(action = 'edit' AND video_id IS NULL)"
+        " OR action = 'confirm'"
+        " OR (action = 'publish' AND video_id IS NOT NULL)",
+        name="ck_revision_logs_action_target",
+    ),
+    sa.Index("ix_revision_logs_video_id", "video_id", "operated_at"),
+    sa.Index("ix_revision_logs_segment_id", "segment_id", "operated_at"),
+    sa.Index("ix_revision_logs_chapter_id", "chapter_id", "operated_at"),
+    sa.Index("ix_revision_logs_operator_id", "operator_id", "operated_at"),
 )
