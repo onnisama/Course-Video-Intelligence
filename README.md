@@ -226,7 +226,7 @@ pnpm run dev
 
 1. 以 `teacher1` 登录，确认列表包含合成课程，角色显示「教师」。
 2. 在「新建课程」输入名称并提交，确认列表出现该课程，名称已去除首尾空格。
-3. 从列表点击该课程的「管理课程」，核对当前名称，改成新名称并保存。确认列表和页面刷新后均为新名称。
+3. 从列表点击该课程的「管理课程」，在「设置」页签核对当前名称，改成新名称并保存。确认列表和页面刷新后均为新名称。
 4. 以 `student1` 登录，确认只能看到自己加入的课程，没有「管理课程」入口。直接向 `POST /api/courses` 提交时服务端返回 `403`，错误码为 `FORBIDDEN`。
 
 未登录访问 `/api/courses` 返回 `401 AUTH_REQUIRED`；创建和编辑请求的 `Origin` 与前端入口不一致时返回 `403 ORIGIN_FORBIDDEN`；课程名称为空或超过 200 个字符时返回 `422 INVALID_REQUEST`。
@@ -248,7 +248,7 @@ pnpm run build       # 类型检查 + 生产构建，产物在 frontend/dist/
 ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=25" -f lavfi -i "sine=frequency=440:sample_rate=48000" -t 8 -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac sample-upload.mp4
 ```
 
-1. 用 `teacher1` 登录，在合成课程点「管理课程」，上传样片。上传返回 `201`，列表自动刷新，显示视频名称、原文件名、上传时间和「草稿」状态。
+1. 用 `teacher1` 登录，在合成课程点「管理课程」→「上传视频」，上传样片。上传返回 `201`，列表自动刷新，显示视频名称、上传日期、「尚未生成」和「草稿」。打开「详情」核对原文件名和完整上传时间。
 2. 用 `assistant1` 登录，在同一课程点「查看视频」，核对同一条上传记录。仅有学生权限的 `student1` 无法查询管理侧列表，直接请求该列表应返回 `403 FORBIDDEN`。
 3. 分别检查格式不支持、音视频数据缺失、末包截断和音视频载荷损坏导致解码错误的样片。预期返回 `415 UNSUPPORTED_VIDEO_FORMAT`，页面提示支持的格式，列表条数保持原值，存储目录不新增正式文件或临时文件。在 `backend/` 运行 `python -m pytest tests/test_mp4_packets.py` 可用普通及分片 MP4 自动复测截断和比特翻转。
 4. 在隔离环境把 `VIDEO_MAX_UPLOAD_BYTES` 改成小于合规样片大小的值，重启后端，再上传同一份样片。预期返回 `413 VIDEO_TOO_LARGE`，页面提示单文件上限，列表条数保持原值。测试后恢复原配置。
@@ -289,7 +289,9 @@ python -m pytest -q -rs -m "not postgres" tests/test_video_generation.py tests/t
 
 [选型依据与实验记录](https://github.com/onnisama/Course-Video-Intelligence/issues/99#issuecomment-8083492657)及 [ADR-001 §7.1](https://github.com/onnisama/Course-Video-Intelligence/blob/8d01885/docs/adr/ADR-001-系统架构选型.md#L156)说明了模型、处理阶段和验收边界。
 
-**授权对接状态。** [#26](https://github.com/onnisama/Course-Video-Intelligence/issues/26) 已通过 [0010 迁移](backend/alembic/versions/0010_processing_authorization_recipients.py)在授权记录中保存教师确认的接收平台映射（`recipients`），提供 `processing_authorization.recipients_for(db, video_id, authorization_id)` 查询并在 [应用入口](backend/app/main.py) 传入 [处理器](backend/app/generation_providers.py)。查询仅对未撤销、未过期且属于该视频的原授权返回已确认的接收平台（`asr=bailian`、`llm=tongji`），对应音频交给阿里云百炼、编号字幕交给同济大学 AI 平台。历史记录的 `recipients` 保持为空且不会自动回填，发起生成或外发前会返回 `409 AUTHORIZATION_SCOPE_INSUFFICIENT`，须由教师重新确认。不要用服务配置推断教师授权，也不要把样片测试用的授权映射用于共享环境。
+**外发授权。** [#26](https://github.com/onnisama/Course-Video-Intelligence/issues/26) 通过 [0010 迁移](backend/alembic/versions/0010_processing_authorization_recipients.py)保存教师确认的接收平台（`recipients`）。音频由阿里云百炼接收（`asr=bailian`），带序号的字幕文本由同济大学 AI 平台接收（`llm=tongji`）。[应用入口](backend/app/main.py)向[处理器](backend/app/generation_providers.py)传入 `processing_authorization.recipients_for(db, video_id, authorization_id)`，只读取该视频绑定的、未撤销且未过期的授权。
+
+历史授权的接收平台留空，须由教师重新确认。首次生成或重试时，如果已有授权未记录平台或平台不匹配，接口返回 `409 AUTHORIZATION_SCOPE_INSUFFICIENT`，不创建任务。已受理的任务在外发前再次核对原授权。若教师中途撤销或更换授权，系统停止后续外发，记录失败并保留草稿和原视频。不要用部署配置或测试数据替教师补填接收平台。
 
 | 后端配置 | 用途 |
 |---|---|
@@ -323,7 +325,12 @@ python -m pytest -q -rs -m "not postgres" tests/test_video_generation.py tests/t
 
 ### 9. 验收字幕校对与审核页
 
-教师在「已上传视频」里选择「授权与生成」，核对外发范围后发起处理。教师和助教可从待审核或已发布的视频进入「校对字幕」。点击时间码核对原声，修改文本或时间后保存。修改已发布的内容须同意暂停学生访问，重新确认、发布后才会恢复。
+按上节「本地验证字幕与章节生成」配置隔离环境并注入模拟服务，用合成视频验证以下流程。
+
+1. 教师上传后可暂存草稿。在视频列表选择「生成字幕与章节」，核对接收平台、数据及用途，按需设置授权期限。取消时不保存授权，也不创建任务。
+2. 勾选声明并点击「确认授权并开始生成」。页面先保存本次确认的接收平台（音频交给阿里云百炼，带序号的字幕交给同济大学 AI 平台），再核对任务与授权并提交一次生成请求。历史授权缺少平台或与本次平台不一致时，首次生成和重试都需要教师重新确认。只想保存或调整授权时，从「详情」进入「管理授权」。选择「仅语音识别」时只保存百炼的音频处理授权，不提交生成任务。
+3. 「生成进度」显示「处理中」时，视频仍是「草稿」。失败后检查原因。授权有效时可选择「使用原视频重试」，授权失效时先点「重新授权」，核对后点击「确认授权并重试」。生成成功后应显示「已就绪」和「待审核」。
+4. 教师选择「审核内容」，助教选择「校对内容」。点击时间码核对原声，修改文本或时间后保存。已发布的视频可通过「查看视频」进入预览。修改已发布的内容须同意暂停学生访问，重新确认、发布后才会恢复。
 
 审核页复用 0008 的生成结果表，另需 D 的审核稿、内容版本及修订日志。未接通时不提供模拟业务响应。可用[隔离走查与验收记录](docs/testing/issue-77/README.md)中的合成样例验证 UI 与字幕保存。
 
