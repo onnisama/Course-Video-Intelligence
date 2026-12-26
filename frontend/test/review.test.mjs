@@ -15,9 +15,12 @@ const signal = new AbortController().signal
 
 test('生成只能使用未过期的完整授权，未生成或明确失败时允许提交', () => {
   const scope = { services: ['asr', 'llm'], data_categories: ['audio', 'subtitle_text'],
+    recipients: { asr: 'bailian', llm: 'tongji' },
     purpose: 'subtitle_and_chapter_generation', valid_until: null, revoked_at: null }
   assert.ok(permitsGeneration(scope, 0))
   for (const change of [{ services: ['asr'] }, { data_categories: ['audio'] }, { revoked_at: 'revoked' },
+    { recipients: null }, { recipients: {} }, { recipients: { asr: 'bailian' } },
+    { recipients: { asr: 'bailian', llm: 'other' } },
     { purpose: 'subtitle_generation' }, { valid_until: '1970-01-01T00:00:00Z' }]) {
     assert.equal(permitsGeneration({ ...scope, ...change }, 0), false)
   }

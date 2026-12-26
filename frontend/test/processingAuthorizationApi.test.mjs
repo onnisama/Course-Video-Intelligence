@@ -8,7 +8,10 @@ import {
 const courseId = '22222222-2222-4222-8222-222222222222'
 const videoId = '33333333-3333-4333-8333-333333333333'
 const url = `/api/courses/${courseId}/videos/${videoId}/processing-authorization`
-const scope = { services: ['asr'], data_categories: ['audio'], purpose: 'subtitle_generation', valid_until: null }
+const scope = {
+  services: ['asr'], data_categories: ['audio'], recipients: { asr: 'bailian' },
+  purpose: 'subtitle_generation', valid_until: null,
+}
 const record = {
   ...scope,
   authorization_id: '44444444-4444-4444-8444-444444444444',
@@ -17,15 +20,17 @@ const record = {
   revoked_at: null,
 }
 
-test('查询可读取有效授权或空授权', async t => {
+test('查询可读取有效授权、历史空接收方授权或空授权', async t => {
   const controller = new AbortController()
-  const results = [record, { authorization: null }]
+  const legacyRecord = { ...record, recipients: null }
+  const results = [record, legacyRecord, { authorization: null }]
   t.mock.method(globalThis, 'fetch', async (path, options) => {
     assert.equal(path, url)
     assert.equal(options.signal, controller.signal)
     return Response.json(results.shift())
   })
   assert.deepEqual(await getProcessingAuthorization(courseId, videoId, controller.signal), record)
+  assert.deepEqual(await getProcessingAuthorization(courseId, videoId, controller.signal), legacyRecord)
   assert.equal(await getProcessingAuthorization(courseId, videoId, controller.signal), null)
 })
 

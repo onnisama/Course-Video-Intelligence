@@ -11,6 +11,14 @@ const emit = defineEmits<{ sessionExpired: []; accessDenied: [] }>()
 const requests = new AbortController()
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 const categoryLabels = { audio: '音频', subtitle_text: '字幕文本' }
+const recipientLabels: Record<string, string> = {
+  bailian: '阿里云百炼',
+  tongji: '同济大学 AI 平台（DeepSeek）',
+}
+const allowedRecipients: Record<'asr' | 'llm', string> = {
+  asr: 'bailian',
+  llm: 'tongji',
+}
 const purposeLabels: Record<ProcessingPurpose, string> = {
   subtitle_generation: '仅生成字幕',
   subtitle_and_chapter_generation: '生成字幕、章节和摘要',
@@ -21,14 +29,35 @@ const loaded = ref(false)
 const error = ref('')
 const feedback = ref('')
 const allowLlm = ref(false)
+const allowBailianAsr = ref(false)
+const allowTongjiLlm = ref(false)
 const categories = ref<ProcessingAuthorizationInput['data_categories']>([])
 const purpose = ref<ProcessingPurpose | ''>('')
 const expires = ref('')
 const reviewed = ref(false)
 const scopeError = computed(() => {
   if (!categories.value.includes('audio')) return '授权 ASR 时须允许发送音频。'
+  if (!allowBailianAsr.value) return '请确认同意将音频发送至阿里云百炼（Fun-ASR）。'
   if (allowLlm.value && !categories.value.includes('subtitle_text')) return '授权 LLM 时须允许发送字幕文本。'
+  if (allowLlm.value && !allowTongjiLlm.value) return '请确认同意将字幕文本发送至同济大学 AI 平台（DeepSeek）。'
   return ''
+})
+const hasValidRecipients = computed(() => {
+  const record = authorization.value
+  if (!record?.recipients) return false
+  return record.services.every(service => record.recipients?.[service] === allowedRecipients[service])
+})
+const savedRecipients = computed(() => {
+  const record = authorization.value
+  if (!record?.recipients) return ''
+  return record.services
+    .map(service => {
+      const platform = record.recipients?.[service]
+      if (!platform) return ''
+      return `${service.toUpperCase()}：${recipientLabels[platform] ?? platform}`
+    })
+    .filter(Boolean)
+    .join('，')
 })
 const savedPurpose = computed(() => {
   const value = authorization.value?.purpose
@@ -99,6 +128,7 @@ async function submit(): Promise<void> {
     const record = await confirmProcessingAuthorization(props.video.courseId, props.video.id, {
       services: allowLlm.value ? ['asr', 'llm'] : ['asr'],
       data_categories: categories.value,
+      recipients: allowLlm.value ? { asr: 'bailian', llm: 'tongji' } : { asr: 'bailian' },
       purpose: purpose.value,
       valid_until: deadline?.toISOString() ?? null,
     })
@@ -144,9 +174,11 @@ onBeforeUnmount(() => requests.abort())
       <p v-if="authorization">
         已授权 {{ authorization.services.map(service => service.toUpperCase()).join('、') }}
         处理{{ authorization.data_categories.map(category => categoryLabels[category]).join('、') }}。
+        <template v-if="savedRecipients">接收平台：{{ savedRecipients }}。</template>
         {{ authorization.valid_until ? `有效至 ${dateFormat.format(new Date(authorization.valid_until))}。` : '未设截止时间。' }}
         处理目的：{{ savedPurpose ?? authorization.purpose }}
       </p>
+      <p v-if="authorization && !hasValidRecipients">旧授权未确认接收平台，需重新确认后才能用于外发。</p>
       <p v-if="authorization && !savedPurpose">旧授权用途需重新确认后才能用于外发。</p>
       <p v-if="!authorization">当前无有效授权。</p>
       <form @submit.prevent="submit">
@@ -155,6 +187,8 @@ onBeforeUnmount(() => requests.abort())
           <label class="checkbox-row"><input v-model="allowLlm" type="checkbox"> 同时授权 LLM（默认仅 ASR）</label>
           <label class="checkbox-row"><input v-model="categories" type="checkbox" value="audio"> 允许发送音频</label>
           <label class="checkbox-row"><input v-model="categories" type="checkbox" value="subtitle_text"> 允许发送字幕文本</label>
+          <label class="checkbox-row"><input v-model="allowBailianAsr" type="checkbox"> 同意将音频发送至阿里云百炼（Fun-ASR）进行语音识别</label>
+          <label v-if="allowLlm" class="checkbox-row"><input v-model="allowTongjiLlm" type="checkbox"> 同意将字幕文本发送至同济大学 AI 平台（DeepSeek）校正并生成章节摘要</label>
           <p v-if="scopeError" class="scope-hint" role="status">{{ scopeError }}</p>
           <label class="field">
             处理目的

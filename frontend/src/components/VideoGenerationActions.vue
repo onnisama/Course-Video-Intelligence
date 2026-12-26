@@ -156,7 +156,7 @@ onBeforeUnmount(() => { cancel(); clearInterval(clock) })
       <button class="primary" :disabled="!ready" type="button" @click="update(true)">
         {{ attempt ? '使用原视频重试' : '开始生成' }}
       </button>
-      <span class="hint" v-if="!permitsGeneration(scope, now)">请授权 ASR 和 LLM 处理音频与字幕文本，选择「生成字幕、章节和摘要」。</span>
+      <span class="hint" v-if="!permitsGeneration(scope, now)">请授权 ASR（阿里云百炼）和 LLM（同济大学 AI 平台）处理音频与字幕文本，选择「生成字幕、章节和摘要」。</span>
     </div>
     <ProcessingAuthorizationPanel ref="panel" :key="video.courseId + video.id" v-model="scope"
       :video="video" :checking="checking" @session-expired="emit('sessionExpired')"

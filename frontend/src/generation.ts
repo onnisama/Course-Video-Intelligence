@@ -18,6 +18,7 @@ export function permitsGeneration(record: ProcessingAuthorization | null, now: n
   return !!record && !record.revoked_at && record.purpose === 'subtitle_and_chapter_generation' &&
     record.services.includes('asr') && record.services.includes('llm') &&
     record.data_categories.includes('audio') && record.data_categories.includes('subtitle_text') &&
+    record.recipients?.asr === 'bailian' && record.recipients?.llm === 'tongji' &&
     (record.valid_until === null || Date.parse(record.valid_until) > now)
 }
 
