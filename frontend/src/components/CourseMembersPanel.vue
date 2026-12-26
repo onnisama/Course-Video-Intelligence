@@ -174,7 +174,7 @@ onBeforeUnmount(() => {
             当前仅教师可管理本课程，尚未添加助教或学生。
           </p>
 
-          <div class="table-wrap" tabindex="0" role="region" aria-label="课程成员表格，可横向滚动">
+          <div class="table-wrap">
             <table>
               <caption class="visually-hidden">课程成员列表</caption>
               <thead>
@@ -322,11 +322,10 @@ onBeforeUnmount(() => {
 <style scoped>
 .members {
   border: var(--border);
-  margin-top: var(--s6);
-  border-radius: var(--radius);
-  background: var(--surface);
-  padding: clamp(1.35rem, 4vw, 2.5rem);
-  margin-block-end: clamp(3rem, 7vw, 6rem);
+  border-radius: var(--radius-lg);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  padding: var(--s6);
 }
 
 .members-head {
@@ -436,16 +435,15 @@ code {
 }
 
 .table-wrap {
-  overflow-x: auto;
-  margin-block-end: 1.75rem;
+  margin-block-end: var(--s5);
   border: var(--border);
+  border-radius: var(--radius);
   background: var(--paper);
 }
 
 table {
   width: 100%;
-  min-width: 42rem;
-  border-collapse: collapse;
+  border-spacing: 0;
   font-size: var(--text-sm);
 }
 
@@ -458,12 +456,15 @@ td {
 }
 
 th {
-  background: var(--paper);
+  background: var(--surface);
+  color: var(--muted);
   font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: .06em;
   text-transform: uppercase;
 }
+th:first-child { border-top-left-radius: var(--radius); }
+th:last-child { border-top-right-radius: var(--radius); }
 
 tbody tr:last-child td {
   border-block-end: 0;
@@ -471,6 +472,7 @@ tbody tr:last-child td {
 
 .username {
   font-weight: 700;
+  max-width: 16rem;
   overflow-wrap: anywhere;
 }
 
@@ -494,8 +496,7 @@ tbody tr:last-child td {
 }
 
 .grant-panel {
-  padding-block-start: 1.5rem;
-  border-block-start: var(--border);
+  padding-block-start: var(--s1);
 }
 
 .grant-head h3 {
@@ -548,6 +549,25 @@ tbody tr:last-child td {
 }
 
 @media (max-width: 54rem) {
+  .members { padding: var(--s4); }
+  .table-wrap { border-inline: 0; border-radius: 0; }
+  table, tbody { display: block; }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s2);
+    align-items: center;
+    padding-block: var(--s3);
+  }
+  tbody tr + tr { border-block-start: var(--border); }
+  td { border: none; padding: 0; }
+  td:nth-child(3), .actions { grid-column: 1 / -1; }
+  td time { font-size: var(--text-xs); color: var(--muted); }
+  td time::before { content: '授权于 '; }
+  .actions { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; white-space: normal; }
+  .actions button + button, .actions .confirm-copy + button { margin-inline-start: 0; }
+  .actions button { padding-inline: var(--s3); }
   .members-head {
     display: block;
   }
@@ -569,10 +589,6 @@ tbody tr:last-child td {
 @media (max-width: 38rem) {
   .course-form {
     grid-template-columns: 1fr;
-  }
-
-  .members {
-    padding: 1.1rem;
   }
 }
 </style>

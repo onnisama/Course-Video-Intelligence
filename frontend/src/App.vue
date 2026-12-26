@@ -19,10 +19,9 @@ import Brand from './components/Brand.vue'
 import LectureSample from './components/LectureSample.vue'
 import { type demoAccounts, useLoginFields } from './demoAccounts'
 import CourseLibrary from './components/CourseLibrary.vue'
-import CourseVideos from './CourseVideos.vue'
+import CourseWorkspace from './components/CourseWorkspace.vue'
 import ReviewWorkspace from './components/ReviewWorkspace.vue'
 import StudentCourses from './StudentCourses.vue'
-import CourseMembersPanel from './components/CourseMembersPanel.vue'
 import { recoverCourseAccess, useCourseList, useCourseTitleDraft, useSelectedCourse } from './courseList'
 import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
 import { publishSessionChange, SESSION_REVISION_KEY, useSessionRecovery } from './sessionRecovery'
@@ -101,9 +100,13 @@ function openReview(video: CourseVideo) {
   reviewVideo.value = video
 }
 
+const courseWorkspace = ref<InstanceType<typeof CourseWorkspace>>()
 const reviewPanel = ref<InstanceType<typeof ReviewWorkspace>>()
+function canLeaveCourse() {
+  return (reviewPanel.value?.canLeave() ?? true) && (courseWorkspace.value?.canLeave() ?? true)
+}
 function returnToCourses() {
-  if (!reviewPanel.value || reviewPanel.value.canLeave()) closeCourse()
+  if (canLeaveCourse()) closeCourse()
 }
 function closeReview(missing = false) {
   reviewVideo.value = undefined
@@ -193,7 +196,7 @@ async function returnToLogin(message = '', revision?: string | null): Promise<vo
 }
 
 async function submitLogout(): Promise<void> {
-  if (loggingOut.value || (reviewPanel.value && !reviewPanel.value.canLeave())) return
+  if (loggingOut.value || !canLeaveCourse()) return
   loggingOut.value = true
   error.value = ''
   try {
@@ -383,7 +386,10 @@ onBeforeUnmount(() => {
     </div>
   </main>
 
-  <main v-else class="workspace" :class="{ 'student-workspace': studentCourseId !== null, 'review-workspace': !!reviewVideo }">
+  <main v-else class="workspace" :class="{
+    'student-workspace': studentCourseId !== null, 'review-workspace': !!reviewVideo,
+    'course-workspace': selectedCourse && !reviewVideo,
+  }">
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <StudentCourses v-if="studentCourseId !== null"
                     :key="user.id" :course-id="studentCourseId" @verified="studentVerified = $event"
@@ -394,32 +400,12 @@ onBeforeUnmount(() => {
       @close="closeReview()" @missing="closeReview(true)" @access-denied="handleCourseAccessDenied"
       @session-expired="handleSessionExpired" />
     <section v-else class="courses" aria-labelledby="courses-title" :aria-busy="coursesLoading || coursesRefreshing">
-      <header v-if="selectedCourse" class="courses-head">
-        <h1 id="courses-title">{{ selectedCourse.title }}</h1>
-      </header>
-
-      <section v-if="selectedCourse" class="course-settings" aria-labelledby="course-settings-title">
-        <header class="course-settings-head">
-          <h3 id="course-settings-title">
-            {{ selectedCourse.role === 'teacher' ? '管理课程' : '查看视频' }}
-          </h3>
-          <button class="link" type="button" :disabled="!!savingId" @click="closeCourse">返回课程列表</button>
-        </header>
-        <form v-if="selectedCourse.role === 'teacher'" class="inline-form" @submit.prevent="submitRename(selectedCourse)">
-          <label for="course-name">课程名称</label>
-          <input id="course-name" v-model="editingTitle" maxlength="200" required :disabled="!!savingId">
-          <button class="primary compact" type="submit" :disabled="!!savingId || !editingTitle.trim()">
-            {{ savingId ? '保存中…' : '保存' }}
-          </button>
-        </form>
-        <div v-if="renameError || courseListError || (selectedCourse.role === 'teacher' && titleChangedNotice)" class="course-feedback">
-          <div v-if="selectedCourse.role === 'teacher' && titleChangedNotice" class="course-notice" role="status">
-            <span>{{ titleChangedNotice }}</span>
-            <button class="link" type="button" :disabled="!!savingId" @click="adoptLatestTitle">
-              采用最新名称
-            </button>
-          </div>
-          <p v-if="renameError" class="error" role="alert">{{ renameError }}</p>
+      <CourseWorkspace v-if="selectedCourse" ref="courseWorkspace"
+                       :key="[user.id, selectedCourse.id, selectedCourse.role].join(':')"
+                       :course="selectedCourse" :user-id="user.id" :role-just-checked="reviewNotice === 'denied'"
+                       @review="openReview" @session-expired="handleSessionExpired"
+                       @access-denied="handleCourseAccessDenied">
+        <template #notice>
           <div v-if="courseListError" class="error course-retry" role="alert">
             <span>{{ courseListError }}</span>
             <button
@@ -431,23 +417,30 @@ onBeforeUnmount(() => {
               {{ coursesRefreshing ? '正在刷新…' : '重试' }}
             </button>
           </div>
-        </div>
-        <p v-if="reviewNotice" role="alert" class="error">
-          {{ reviewNotice === 'denied' ? '当前账号已无权审核该视频。' : '视频已不可用，已重新读取视频列表。' }}
-        </p>
-        <CourseVideos
-          :key="`videos-${selectedCourse.id}`"
-          :user-id="user.id"
-          :course-id="selectedCourse.id"
-          :can-upload="selectedCourse.role === 'teacher'"
-          :role-just-checked="reviewNotice === 'denied'"
-          @review="openReview"
-          @session-expired="handleSessionExpired"
-          @access-denied="handleCourseAccessDenied"
-        />
-        <CourseMembersPanel v-if="selectedCourse.role === 'teacher'"
-                            :key="`members-${selectedCourse.id}`" :course-id="selectedCourse.id" />
-      </section>
+          <p v-if="reviewNotice" role="alert" class="error">
+            {{ reviewNotice === 'denied' ? '当前账号已无权审核该视频。' : '视频已不可用，已重新读取视频列表。' }}
+          </p>
+        </template>
+        <template #settings>
+          <form class="course-name-form" @submit.prevent="submitRename(selectedCourse)">
+            <h2>课程设置</h2>
+            <div class="field">
+              <label for="course-name">课程名称</label>
+              <input id="course-name" v-model="editingTitle" maxlength="200" required :disabled="!!savingId">
+            </div>
+            <div v-if="titleChangedNotice" class="course-notice" role="status">
+              <span>{{ titleChangedNotice }}</span>
+              <button class="link" type="button" :disabled="!!savingId" @click="adoptLatestTitle">
+                采用最新名称
+              </button>
+            </div>
+            <p v-if="renameError" class="error" role="alert">{{ renameError }}</p>
+            <button class="primary" type="submit" :disabled="!!savingId || !editingTitle.trim()">
+              {{ savingId ? '保存中…' : '保存' }}
+            </button>
+          </form>
+        </template>
+      </CourseWorkspace>
       <CourseLibrary v-else :key="courseSessionId" :courses="courses" :has-loaded="coursesLoaded"
                      :loading="coursesLoading" :refreshing="coursesRefreshing" :error="coursesError"
                      :refresh-error="coursesRefreshError" :creating="creating" :create-error="createError"
@@ -507,32 +500,21 @@ onBeforeUnmount(() => {
     flex-direction: column;
   }
 }
-.courses-head, .course-settings-head { margin-bottom: var(--s6); }
-.course-list {
+.workspace.course-workspace { padding-block: var(--s6) var(--s4); }
+.course-name-form {
+  display: grid;
+  gap: var(--s5);
+  grid-template-columns: minmax(0, 1fr);
   background: var(--paper);
-  list-style: none;
   border: var(--border);
   border-radius: var(--radius-lg);
-  padding: 0;
   box-shadow: var(--shadow);
+  padding: var(--s6);
 }
-.course-item, .course-settings-head, .inline-form {
-  display: flex;
-  align-items: center;
-  gap: var(--s4);
-}
-.course-item { padding: var(--s5) var(--s6); }
-.course-item + .course-item { border-top: var(--border); }
-.course-item:hover { background: var(--canvas); }
-.course-item .link { margin-left: auto; flex: none; }
-.course-item .link::after { content: ''; display: inline-block; width: 6px; height: 6px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); margin: 0 var(--s1) 2px var(--s2); }
-.course-title { overflow-wrap: anywhere; font-weight: 600; }
-.course-settings-head { justify-content: space-between; }
-.inline-form label { flex: none; }
-.inline-form input { max-width: 360px; }
+.course-name-form .field { max-width: 36rem; }
+.course-name-form > button { justify-self: start; }
 .workspace .error { margin-block: var(--s4); }
-.course-feedback { display: grid; gap: var(--s3); margin-block: var(--s4); }
-.course-feedback .error { margin-block: 0; }
+.course-name-form .error { margin: 0; }
 .course-retry, .course-notice {
   display: flex;
   flex-wrap: wrap;
@@ -564,11 +546,8 @@ onBeforeUnmount(() => {
   .workspace { padding-block: var(--s6); }
   .workspace.student-workspace { width: 100%; padding: 0 0 var(--s6); }
   .workspace.student-workspace > .error { margin: var(--s3); }
-  .course-item, .inline-form { flex-wrap: wrap; gap: var(--s2); }
-  .course-item { padding: var(--s4); }
-  .course-title { flex: 1 0 100%; }
-  .inline-form label { width: 100%; }
-  .inline-form input { flex: 1; }
+  .workspace.course-workspace { padding-block: var(--s5); }
+  .course-name-form { padding: var(--s4); }
 }
 @media (max-width: 700px) {
   .workspace.review-workspace { width: 100%; padding: 0 0 var(--s4); }
