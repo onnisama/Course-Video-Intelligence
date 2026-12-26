@@ -19,7 +19,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 
-from app import auth_routes, content_review, courses, models
+from app import auth_routes, content_review, courses, models, subtitle_review
 from app.main import create_app
 from tests.support import add_course, add_member, add_user, add_video
 
@@ -780,3 +780,250 @@ def test_postgres_repair_out_of_range_chapter_and_reject_incomplete_submission(p
     assert by_ver[6]["new_value"] == {"start_seconds": 3500.0, "end_seconds": 3600.0, "version": 6}
     assert by_ver[7]["old_value"] == {"title": "\u3000\u00a0", "version": 6}
     assert by_ver[7]["new_value"] == {"title": "修复后标题", "version": 7}
+
+
+def test_postgres_subtitle_review_boundaries_repair_and_full_flow(postgres_engine, monkeypatch):
+    """真实 PostgreSQL 下验证字幕校对的批次一致性、时长守卫、极端数值修复、文本修复及全链路闭环（#104）。"""
+    teacher, ta, course_id, video_id, seg_id, chapters = _seed_pg_video(postgres_engine)
+    monkeypatch.setattr(auth_routes, "_auth_engine", lambda: postgres_engine)
+    actor = {"current": ta}
+    monkeypatch.setattr(
+        auth_routes,
+        "require_authenticated_session",
+        lambda _token: auth_routes.AuthenticatedSession(actor["current"], postgres_engine),
+    )
+
+    base = f"/api/courses/{course_id}/videos/{video_id}"
+    seg_url = f"{base}/subtitle-segments/{seg_id}"
+    exact_big = Decimal("1" + "0" * 999 + "1")
+
+    with TestClient(create_app(), base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
+        # 1) 非法视频时长（NULL / 0 / 1e1000 / 1e-1000）均返 409 CONTENT_NOT_READY 且不触发 float 溢出
+        for bad_duration in (None, Decimal("0"), Decimal("1e1000"), Decimal("1e-1000")):
+            with postgres_engine.begin() as conn:
+                conn.execute(
+                    models.videos.update()
+                    .where(models.videos.c.video_id == video_id)
+                    .values(duration_seconds=bad_duration)
+                )
+            for payload in (
+                {"expected_version": 1, "text": "时长异常禁止写"},
+                {"expected_version": 1, "start_seconds": 0, "end_seconds": 10},
+            ):
+                resp = client.patch(seg_url, json=payload)
+                assert resp.status_code == 409
+                assert resp.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+                assert resp.headers["cache-control"] == "no-store"
+
+        with postgres_engine.begin() as conn:
+            conn.execute(
+                models.videos.update()
+                .where(models.videos.c.video_id == video_id)
+                .values(duration_seconds=Decimal("3600"))
+            )
+
+        # 2) 普通越界、极端 Numeric、高精度微越界与起点/终点下溢：纯改文本被拒，冲突口径对齐，合法 PATCH 可修复并无损留痕
+        cases = (
+            (1, Decimal("3500"), Decimal("3605"), True, 3500, 3600),
+            (2, Decimal("0"), Decimal("1e1000"), False, 3500, 3600),
+            (3, Decimal("3500"), Decimal("3600.00000000000000000001"), True, 3500, 3599),
+            (4, Decimal("0"), Decimal("1e-1000"), False, 3500, 3600),
+            (5, Decimal("0"), exact_big, False, 3500, 3600),
+            (6, Decimal("1e-1000"), Decimal("3600"), False, 0, 3600),
+        )
+        for expected_ver, bad_start, bad_end, serializable, target_start, target_end in cases:
+            with postgres_engine.begin() as conn:
+                conn.execute(
+                    models.subtitle_segments.update()
+                    .where(models.subtitle_segments.c.segment_id == seg_id)
+                    .values(start_seconds=bad_start, end_seconds=bad_end)
+                )
+
+            text_only = client.patch(seg_url, json={"expected_version": expected_ver, "text": "未修时间禁止写入"})
+            assert text_only.status_code == 409
+            assert text_only.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+            assert text_only.headers["cache-control"] == "no-store"
+
+            stale = client.patch(
+                seg_url,
+                json={"expected_version": 99, "start_seconds": target_start, "end_seconds": target_end},
+            )
+            assert stale.status_code == 409
+            assert stale.headers["cache-control"] == "no-store"
+            if serializable:
+                assert stale.json()["detail"]["code"] == "CONTENT_CONFLICT"
+                assert stale.json()["detail"]["current"]["version"] == expected_ver
+            else:
+                assert stale.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+
+            repaired = client.patch(
+                seg_url,
+                json={"expected_version": expected_ver, "start_seconds": target_start, "end_seconds": target_end},
+            )
+            assert repaired.status_code == 200
+            assert repaired.headers["cache-control"] == "no-store"
+            seg_body = repaired.json()["segment"]
+            assert seg_body["start_seconds"] == float(target_start)
+            assert seg_body["end_seconds"] == float(target_end)
+            assert seg_body["version"] == expected_ver + 1
+
+        # 3) Unicode 空白旧字幕文本：纯改时间被拒，文本修复放行
+        with postgres_engine.begin() as conn:
+            conn.execute(
+                models.subtitle_segments.update()
+                .where(models.subtitle_segments.c.segment_id == seg_id)
+                .values(text="\u3000\u00a0")
+            )
+        assert client.patch(
+            seg_url, json={"expected_version": 7, "start_seconds": 0, "end_seconds": 60},
+        ).status_code == 409
+        repaired_text = client.patch(seg_url, json={"expected_version": 7, "text": "PostgreSQL 修复后字幕"})
+        assert repaired_text.status_code == 200
+        assert repaired_text.json()["segment"]["version"] == 8
+
+        # 4) 修复后读稿—全量确认—提交审核—发布全链路畅通
+        review_resp = client.get(f"{base}/review")
+        assert review_resp.status_code == 200
+        content_ver = review_resp.json()["video"]["content_version"]
+        for target_type in ("subtitle_segment", "chapter"):
+            conf = client.post(
+                f"{base}/review/confirmations",
+                json={"target_type": target_type, "confirm_all": True, "expected_content_version": content_ver},
+            )
+            assert conf.status_code == 200
+        assert client.post(f"{base}/review/submissions").status_code == 201
+        actor["current"] = teacher
+        pub = client.post(f"{base}/publication")
+        assert pub.status_code == 200 and pub.json()["video_status"] == "published"
+
+        # 5) 混批（attempt 2 succeeded 但字幕/章节仍残留 attempt 1）与最新尝试非 succeeded 均阻断字幕校对
+        now = datetime.now(UTC)
+        with postgres_engine.begin() as conn:
+            auth_id = conn.scalar(
+                sa.select(models.external_processing_authorizations.c.authorization_id).where(
+                    models.external_processing_authorizations.c.video_id == video_id
+                )
+            )
+            attempt2 = uuid4()
+            conn.execute(
+                models.generation_tasks.insert().values(
+                    task_id=attempt2,
+                    video_id=video_id,
+                    attempt_no=2,
+                    progress="succeeded",
+                    authorization_id=auth_id,
+                    started_at=now,
+                    finished_at=now,
+                )
+            )
+            # 仅迁走一章，制造真实混批
+            conn.execute(
+                models.chapters.update()
+                .where(models.chapters.c.chapter_id == chapters[0])
+                .values(generation_task_id=attempt2)
+            )
+        mixed_resp = client.patch(
+            seg_url,
+            json={"expected_version": 8, "text": "混批禁止改", "acknowledge_access_suspension": True},
+        )
+        assert mixed_resp.status_code == 409
+        assert mixed_resp.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+        assert mixed_resp.headers["cache-control"] == "no-store"
+
+        with postgres_engine.begin() as conn:
+            conn.execute(
+                models.generation_tasks.insert().values(
+                    task_id=uuid4(),
+                    video_id=video_id,
+                    attempt_no=3,
+                    progress="failed",
+                    failure_reason="最新尝试失败",
+                    authorization_id=auth_id,
+                    started_at=now + timedelta(seconds=1),
+                    finished_at=now + timedelta(seconds=2),
+                )
+            )
+        failed_resp = client.patch(
+            seg_url,
+            json={"expected_version": 8, "text": "失败批次禁止改", "acknowledge_access_suspension": True},
+        )
+        assert failed_resp.status_code == 409
+        assert failed_resp.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+        assert failed_resp.headers["cache-control"] == "no-store"
+
+    with postgres_engine.connect() as conn:
+        edit_logs = conn.execute(
+            sa.select(models.revision_logs.c.old_value, models.revision_logs.c.new_value)
+            .where(models.revision_logs.c.segment_id == seg_id, models.revision_logs.c.action == "edit")
+        ).mappings().all()
+    by_ver = {row["new_value"]["version"]: row for row in edit_logs}
+    assert set(by_ver) == {2, 3, 4, 5, 6, 7, 8}
+    assert by_ver[2]["old_value"] == {"end_seconds": 3605.0, "version": 1}
+    assert by_ver[2]["new_value"] == {"end_seconds": 3600.0, "version": 2}
+    assert by_ver[3]["old_value"] == {"start_seconds": 0.0, "end_seconds": "1E+1000", "version": 2}
+    assert by_ver[3]["new_value"] == {"start_seconds": 3500.0, "end_seconds": 3600.0, "version": 3}
+    assert by_ver[4]["old_value"] == {"end_seconds": "3600.00000000000000000001", "version": 3}
+    assert by_ver[4]["new_value"] == {"end_seconds": 3599.0, "version": 4}
+    assert by_ver[5]["old_value"] == {"start_seconds": 0.0, "end_seconds": "1E-1000", "version": 4}
+    assert by_ver[5]["new_value"] == {"start_seconds": 3500.0, "end_seconds": 3600.0, "version": 5}
+    assert by_ver[6]["old_value"] == {"start_seconds": 0.0, "end_seconds": str(exact_big), "version": 5}
+    assert by_ver[6]["new_value"] == {"start_seconds": 3500.0, "end_seconds": 3600.0, "version": 6}
+    assert by_ver[7]["old_value"] == {"start_seconds": "1E-1000", "version": 6}
+    assert by_ver[7]["new_value"] == {"start_seconds": 0.0, "version": 7}
+    assert by_ver[8]["old_value"] == {"text": "\u3000\u00a0", "version": 7}
+    assert by_ver[8]["new_value"] == {"text": "PostgreSQL 修复后字幕", "version": 8}
+
+
+def test_postgres_concurrent_subtitle_edit_and_publish_preserve_invariant(postgres_engine):
+    """跨模块并发回归：字幕校对与教师发布共享视频行锁，不得出现已发布视频残留未确认字幕。"""
+    teacher, ta, course_id, video_id, seg_id, _chapters = _seed_pg_video(
+        postgres_engine, status="pending_review", confirmation="confirmed",
+    )
+    ready = Barrier(2)
+
+    def do_publish():
+        ready.wait(timeout=10)
+        try:
+            content_review.publish_video(postgres_engine, course_id, video_id, teacher.id)
+            return "published"
+        except content_review.ReviewError as exc:
+            return exc.detail["code"]
+
+    def do_subtitle_edit():
+        ready.wait(timeout=10)
+        try:
+            subtitle_review.save_subtitle(
+                postgres_engine,
+                course_id,
+                video_id,
+                seg_id,
+                ta.id,
+                subtitle_review.SubtitleEdit(expected_version=1, text="跨模块发布竞态字幕修订"),
+            )
+            return "edited"
+        except subtitle_review.EditError as exc:
+            return exc.detail["code"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_pub = pool.submit(do_publish)
+        f_edit = pool.submit(do_subtitle_edit)
+        pub_res, edit_res = f_pub.result(), f_edit.result()
+
+    assert (pub_res, edit_res) in {
+        ("CONTENT_NOT_CONFIRMED", "edited"),
+        ("published", "ACCESS_SUSPENSION_NOT_ACKNOWLEDGED"),
+    }
+    with postgres_engine.connect() as conn:
+        video = conn.execute(sa.select(models.videos).where(models.videos.c.video_id == video_id)).mappings().one()
+        pending_seg = conn.scalar(
+            sa.select(sa.func.count())
+            .select_from(models.subtitle_segments)
+            .where(
+                models.subtitle_segments.c.video_id == video_id,
+                models.subtitle_segments.c.confirmation == "pending",
+            )
+        )
+    if video["video_status"] == "published":
+        assert pending_seg == 0
+    else:
+        assert video["video_status"] == "pending_review" and pending_seg == 1

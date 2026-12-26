@@ -1116,7 +1116,25 @@ def test_numeric_extreme_bounds_and_high_precision_roundtrip(env):
     assert content_review._valid_duration(Decimal("1e1000")) is None
     assert content_review._valid_duration(Decimal("1e-1000")) is None
     assert content_review._valid_stored_range(Decimal("0"), Decimal("1e-1000"), Decimal("3600")) is False
+    assert content_review._valid_stored_range(Decimal("1e-1000"), Decimal("3600"), Decimal("3600")) is False
+    assert content_review._valid_stored_range(Decimal("-1e-1000"), Decimal("3600"), Decimal("3600")) is False
+    assert content_review._conflict_range_floats(Decimal("-1e-1000"), Decimal("3600")) is None
+    assert content_review._conflict_range_floats(Decimal("1e-1000"), Decimal("3600")) is None
     assert content_review._valid_stored_range(Decimal("0"), Decimal("1e1000"), Decimal("1e1001")) is False
+    for bad_start in (Decimal("-1e-1000"), Decimal("1e-1000")):
+        with pytest.raises(content_review.ReviewError) as exc:
+            content_review._serialize_chapter_conflict({
+                "chapter_id": uuid4(),
+                "sequence_no": 1,
+                "title": "t",
+                "summary": "s",
+                "start_seconds": bad_start,
+                "end_seconds": Decimal("3600"),
+                "confirmation": "pending",
+                "version": 1,
+                "updated_at": datetime.now(UTC),
+            })
+        assert exc.value.status_code == 409 and exc.value.detail == {"code": "CONTENT_NOT_READY"}
 
     c = env
     ch2 = c.chapters[1]
@@ -1170,9 +1188,12 @@ def test_get_review_and_edit_reject_corrupt_stored_ranges_without_null(env, targ
 
     if target_table == "chapter":
         edit = c.client.patch(c.chapter_url(c.chapters[0]), json={"expected_version": 1, "title": "不应带出 null"})
-        assert edit.status_code == 409
-        assert edit.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
-        assert edit.headers["cache-control"] == "no-store"
+    else:
+        seg_url = f"/api/courses/{c.course_id}/videos/{c.video_id}/subtitle-segments/{c.segments[0]}"
+        edit = c.client.patch(seg_url, json={"expected_version": 1, "text": "不应带出 null"})
+    assert edit.status_code == 409
+    assert edit.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+    assert edit.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.parametrize(
