@@ -1,23 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import {
-  ApiError, listUploadedVideos, uploadCourseVideo, type CourseVideo, type VideoStatus,
+  ApiError, listUploadedVideos, uploadCourseVideo, type CourseVideo,
 } from './api'
 import { createVideoUploader } from './videoUpload'
-import VideoGenerationActions from './components/VideoGenerationActions.vue'
+import { createGenerationQueue } from './videoGeneration'
+import CourseVideoRow from './components/CourseVideoRow.vue'
 
 const props = defineProps<{ userId: string; courseId: string; canUpload: boolean; roleJustChecked?: boolean }>()
 const emit = defineEmits<{ sessionExpired: []; accessDenied: []; review: [video: CourseVideo]; closeUpload: [] }>()
 const uploadOpen = defineModel<boolean>('uploadOpen', { required: true })
 
-const STATUS_LABELS: Record<VideoStatus, string> = {
-  draft: '草稿',
-  pending_review: '待审核',
-  published: '已发布',
-}
-const uploadTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
-const uploadDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
+const enqueue = createGenerationQueue()
 const requests = new AbortController()
 const uploadVideo = createVideoUploader(uploadCourseVideo)
 const videos = ref<CourseVideo[]>([])
@@ -30,24 +25,11 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
 const uploadError = ref('')
 const uploadSuccess = ref('')
-const detailsId = ref<string>()
-const generationId = ref<string>()
 const count = computed(() => listError.value || (loading.value && !videos.value.length) ? null : videos.value.length)
 const uploadNotice = computed(() => uploading.value ? '视频正在上传…' : uploadError.value || uploadSuccess.value)
 let listRequest = 0
 
-async function toggleGeneration(id: string) {
-  generationId.value = generationId.value === id ? undefined : id
-  await nextTick()
-  document.getElementById(generationId.value ? 'generation-panel' : 'generate-' + id)?.focus()
-}
-
-function generated(event: { courseId: string; videoId: string }) {
-  if (event.courseId === props.courseId && event.videoId === generationId.value) void refreshVideos()
-}
-
 function handleAccessDenied(): void {
-  generationId.value = undefined
   emit('accessDenied')
 }
 
@@ -59,13 +41,10 @@ async function refreshVideos(): Promise<void> {
     const result = await listUploadedVideos(props.courseId, requests.signal)
     if (requests.signal.aborted || revision !== listRequest) return
     videos.value = result
-    if (!result.some(video => video.id === generationId.value)) generationId.value = undefined
-    if (!result.some(video => video.id === detailsId.value)) detailsId.value = undefined
     accessDenied.value = false
   } catch (failure) {
     if (requests.signal.aborted || revision !== listRequest) return
     videos.value = []
-    generationId.value = detailsId.value = undefined
     if (failure instanceof ApiError && failure.status === 401) {
       emit('sessionExpired')
       return
@@ -214,64 +193,14 @@ defineExpose({ count, loading, refreshVideos, uploading, accessDenied, uploadNot
             <tr>
               <th scope="col">视频名称</th>
               <th scope="col" class="date">上传日期</th>
+              <th v-if="canUpload" scope="col" class="progress">生成进度</th>
               <th scope="col" class="status">发布状态</th>
-              <th scope="col" class="actions">操作</th>
+              <th scope="col" class="actions">下一步</th>
             </tr>
           </thead>
-          <tbody v-for="video in videos" :key="video.id">
-            <tr class="video-row">
-              <th scope="row" class="name">
-                <div class="video-title">
-                  <span class="video-icon" aria-hidden="true">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                         stroke-linejoin="round" stroke-width="1.7">
-                      <rect x="2" y="4" width="20" height="16" rx="3"/>
-                      <path d="M10 8.5v7l5.5-3.5z" fill="currentColor" stroke-width="1"/>
-                    </svg>
-                  </span>
-                  <span class="title-text">{{ video.title }}</span>
-                </div>
-              </th>
-              <td class="date"><time :datetime="video.uploadedAt">{{ uploadDate.format(new Date(video.uploadedAt)) }}</time></td>
-              <td class="status"><span class="badge" :data-status="video.status">{{ STATUS_LABELS[video.status] }}</span></td>
-              <td class="actions">
-                <div class="video-actions">
-                  <button v-if="video.status !== 'draft'" class="link" type="button" :disabled="uploading"
-                          :aria-label="`校对字幕：${video.title}`" @click="emit('review', video)">校对字幕</button>
-                  <button v-if="canUpload" :id="'generate-' + video.id" type="button" class="link"
-                          :class="{ subtle: video.status !== 'draft' }" :aria-label="`授权与生成：${video.title}`"
-                          :aria-expanded="generationId === video.id" @click="toggleGeneration(video.id)">授权与生成</button>
-                  <span v-else-if="video.status === 'draft'" class="hint">尚不可审核</span>
-                  <button class="link more" type="button" :aria-label="`视频详情：${video.title}`"
-                          :aria-expanded="detailsId === video.id"
-                          @click="detailsId = detailsId === video.id ? undefined : video.id">
-                    详情
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-                         stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="m4 6 4 4 4-4"/>
-                    </svg>
-                  </button>
-                </div>
-              </td>
-            </tr>
-            <tr v-if="detailsId === video.id" class="expanded">
-              <td colspan="4">
-                <dl>
-                  <dt>视频名称</dt><dd>{{ video.title }}</dd>
-                  <dt>原文件名</dt><dd>{{ video.originalFilename }}</dd>
-                  <dt>上传时间</dt><dd><time :datetime="video.uploadedAt">{{ uploadTime.format(new Date(video.uploadedAt)) }}</time></dd>
-                </dl>
-              </td>
-            </tr>
-            <tr v-if="canUpload && generationId === video.id" class="expanded">
-              <td colspan="4">
-                <div id="generation-panel" tabindex="-1">
-                  <VideoGenerationActions :video="video" @generated="generated" @close="toggleGeneration(video.id)"
-                    @session-expired="emit('sessionExpired')" @access-denied="handleAccessDenied" />
-                </div>
-              </td>
-            </tr>
-          </tbody>
+          <CourseVideoRow v-for="video in videos" :key="video.id" :video="video" :teacher="canUpload"
+                          :uploading="uploading" :enqueue="enqueue" @review="emit('review', $event)"
+                          @session-expired="emit('sessionExpired')" @access-denied="handleAccessDenied" />
         </table>
       </div>
     </section>
@@ -336,64 +265,14 @@ defineExpose({ count, loading, refreshVideos, uploading, accessDenied, uploadNot
   font-size: var(--text-xs);
 }
 .video-table thead th:first-child { border-top-left-radius: var(--radius-lg); }
-.video-table thead th:last-child { border-top-right-radius: var(--radius-lg); text-align: right; }
-.video-table .date { width: 16%; color: var(--muted); font-variant-numeric: tabular-nums; }
-.video-table .status { width: 14%; }
-.video-table .actions { width: 18rem; }
-.video-row > * { border-top: var(--border); padding: var(--s3) var(--s5); }
-.video-row:is(:hover, :focus-within) { background: var(--canvas); }
-.video-title, .video-actions, .more { display: flex; align-items: center; }
-.video-title { gap: var(--s3); font-weight: 600; font-size: var(--text-base); }
-.video-icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 36px;
-  height: 36px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-radius: var(--radius);
-}
-.title-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-.badge { border-radius: var(--pill); padding-inline: var(--s3); }
-.badge::before {
-  content: '';
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--pill);
-  background: currentColor;
-  margin-right: 6px;
-  vertical-align: .15em;
-}
-.video-actions { gap: var(--s5); justify-content: flex-end; flex-wrap: wrap; }
-.video-actions button { min-height: 36px; white-space: nowrap; }
-.subtle, .more { color: var(--muted); font-weight: 500; }
-.more { gap: var(--s1); }
-.video-actions button[aria-expanded="true"], .video-actions button:hover { color: var(--accent); }
-.more[aria-expanded="true"] svg { transform: rotate(180deg); }
-.expanded td { padding: 0 var(--s5) var(--s4); }
-dl {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--s2) var(--s4);
-  margin: 0;
-  padding: var(--s4);
-  border-radius: var(--radius);
-  background: var(--canvas);
-}
-dt { color: var(--muted); }
-dd { margin: 0; overflow-wrap: anywhere; }
+.video-table thead th:last-child { border-top-right-radius: var(--radius-lg); }
+.video-table .date { width: 15%; }
+.video-table .progress { width: 14%; }
+.video-table .status { width: 12%; }
+.video-table .actions { width: 14rem; }
 @media (max-width: 960px) {
-  .video-table thead th, .video-row > * { padding-inline: var(--s3); }
-  .video-actions { gap: var(--s3); }
-  .video-table .actions { width: 15rem; }
+  .video-table thead th { padding-inline: var(--s3); }
+  .video-table .actions { width: 12rem; }
 }
 @media (max-width: 800px) {
   .upload-fields { grid-template-columns: minmax(0, 1fr); }
@@ -408,26 +287,5 @@ dd { margin: 0; overflow-wrap: anywhere; }
     background: var(--paper);
     box-shadow: var(--shadow);
   }
-  .video-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    padding: var(--s4) var(--s4) var(--s1);
-    gap: var(--s2);
-  }
-  .video-row > * { border: 0; padding: 0; }
-  .video-row:is(:hover, :focus-within) { background: none; }
-  .video-table .date, .video-table .status, .video-table .actions { width: auto; }
-  .name, .video-table .actions { grid-column: 1 / -1; }
-  .video-title { gap: var(--s2); }
-  .video-icon { width: 32px; height: 32px; }
-  .date { font-size: var(--text-xs); }
-  .date::before { content: '上传于 '; }
-  .video-actions { justify-content: flex-start; gap: 0 var(--s4); border-top: var(--border); }
-  .video-actions button { min-height: var(--control-height); }
-  .more { margin-left: auto; }
-  .expanded, .expanded td { display: block; }
-  .expanded td { padding-inline: var(--s3); }
-  dl { gap: var(--s2); padding: var(--s3); }
 }
 </style>
