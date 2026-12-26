@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 import logging
 from math import isfinite
 from typing import Literal, Protocol
@@ -72,6 +73,35 @@ def _lock_current(connection: Connection, video_id: UUID, task_id: UUID) -> RowM
     return task
 
 
+def _as_decimal(value: object) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, Decimal):
+        return Decimal(0) if value == 0 else value
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and not isfinite(value):
+            return None
+        result = Decimal(str(value))
+        return Decimal(0) if result == 0 else result
+    try:
+        result = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    return Decimal(0) if result == 0 else result
+
+
+def _as_json_float(value: Decimal) -> float | None:
+    if not value.is_finite():
+        return None
+    try:
+        projected = float(value)
+    except OverflowError:
+        return None
+    if not isfinite(projected):
+        return None
+    return 0.0 if projected == 0 else projected
+
+
 def _valid_text(value: object, max_length: int | None = None) -> bool:
     if not isinstance(value, str) or "\x00" in value:
         return False
@@ -84,10 +114,12 @@ def _valid_text(value: object, max_length: int | None = None) -> bool:
 
 
 def _verify_batch(connection: Connection, video_id: UUID, task_id: UUID) -> GenerationSuccess | None:
-    duration = connection.execute(
+    raw_duration = connection.execute(
         sa.select(_VIDEOS.c.duration_seconds).where(_VIDEOS.c.video_id == video_id)
     ).scalar_one()
-    if duration is None or not isfinite(duration) or duration <= 0:
+    duration = _as_decimal(raw_duration)
+    duration_f = _as_json_float(duration) if duration is not None else None
+    if duration is None or not duration.is_finite() or duration <= 0 or duration_f is None or duration_f <= 0:
         return None
     counts = []
     checks = (
@@ -101,13 +133,18 @@ def _verify_batch(connection: Connection, video_id: UUID, task_id: UUID) -> Gene
         ).where(sa.or_(table.c.generation_task_id == task_id, table.c.video_id == video_id))).mappings()
         count = 0
         for row in rows:
-            start, end = row["start_seconds"], row["end_seconds"]
+            start = _as_decimal(row["start_seconds"])
+            end = _as_decimal(row["end_seconds"])
+            start_f = _as_json_float(start) if start is not None else None
+            end_f = _as_json_float(end) if end is not None else None
             if (
                 row["video_id"] != video_id
                 or row["generation_task_id"] != task_id
                 or start is None or end is None
-                or not isfinite(start) or not isfinite(end)
-                or not 0 <= start < end <= duration
+                or not start.is_finite() or not end.is_finite()
+                or not Decimal(0) <= start < end <= duration
+                or start_f is None or end_f is None
+                or not 0.0 <= start_f < end_f <= duration_f
                 or any(not _valid_text(row[field], limit) for field, limit in rules)
             ):
                 return None
@@ -115,7 +152,7 @@ def _verify_batch(connection: Connection, video_id: UUID, task_id: UUID) -> Gene
         if not count:
             return None
         counts.append(count)
-    return GenerationSuccess(task_id, counts[0], counts[1], float(duration))
+    return GenerationSuccess(task_id, counts[0], counts[1], duration_f)
 
 
 def _finish_success(connection: Connection, task_id: UUID, video_id: UUID, now: datetime) -> None:

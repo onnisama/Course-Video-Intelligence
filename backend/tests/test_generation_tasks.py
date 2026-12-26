@@ -82,15 +82,19 @@ def _attempts(engine):
 def _persist_batch(
     engine, request, *, end=12, title="合成章节", summary="合成摘要", text="合成字幕",
     sequence_no=1, video_id=None, task_id=None, relax_fk=False, relax_checks=False,
+    insert_subtitles=True, insert_chapters=True,
 ):
     target_video = request.video_id if video_id is None else video_id
     target_task = request.task_id if task_id is None else task_id
-    with engine.begin() as conn:
-        if relax_fk:
-            conn.exec_driver_sql("PRAGMA foreign_keys = OFF")
-        if relax_checks:
-            conn.exec_driver_sql("PRAGMA ignore_check_constraints = ON")
-        try:
+    # SQLite 在物理事务内切换 PRAGMA foreign_keys 为静默空操作，必须在事务外通过 AUTOCOMMIT 切换并校验恢复。
+    if relax_fk or relax_checks:
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as pragma_conn:
+            if relax_fk:
+                pragma_conn.exec_driver_sql("PRAGMA foreign_keys = OFF")
+            if relax_checks:
+                pragma_conn.exec_driver_sql("PRAGMA ignore_check_constraints = ON")
+    try:
+        with engine.begin() as conn:
             conn.execute(models.videos.update().where(models.videos.c.video_id == request.video_id).values(
                 duration_seconds=12,
             ))
@@ -98,14 +102,21 @@ def _persist_batch(
                 generation_task_id=target_task, video_id=target_video, sequence_no=sequence_no,
                 start_seconds=0, end_seconds=end, updated_at=datetime.now(UTC),
             )
-            conn.execute(models.subtitle_segments.insert().values(**common, segment_id=uuid4(), text=text))
-            conn.execute(models.chapters.insert().values(**common, chapter_id=uuid4(), title=title, summary=summary))
-        finally:
-            if relax_checks:
-                conn.exec_driver_sql("PRAGMA ignore_check_constraints = OFF")
-            if relax_fk:
-                conn.exec_driver_sql("PRAGMA foreign_keys = ON")
-    return generation_worker.GenerationSuccess(request.task_id, 1, 1, 12)
+            if insert_subtitles:
+                conn.execute(models.subtitle_segments.insert().values(**common, segment_id=uuid4(), text=text))
+            if insert_chapters:
+                conn.execute(models.chapters.insert().values(**common, chapter_id=uuid4(), title=title, summary=summary))
+    finally:
+        if relax_fk or relax_checks:
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as pragma_conn:
+                if relax_checks:
+                    pragma_conn.exec_driver_sql("PRAGMA ignore_check_constraints = OFF")
+                if relax_fk:
+                    pragma_conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+                    assert pragma_conn.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
+    return generation_worker.GenerationSuccess(
+        request.task_id, int(insert_subtitles), int(insert_chapters), 12,
+    )
 
 
 def test_get_without_task_and_unconfigured_processor_does_not_create_task(engine, scenario):
@@ -390,18 +401,34 @@ def test_get_start_and_retry_check_role_origin_and_video_ownership(engine, scena
     url = _url(scenario)
     with _client() as http:
         _conflict(http.get(url + "/generation"), "AUTH_REQUIRED", 401)
+        _conflict(http.post(url + "/generation", headers=_HEADERS), "AUTH_REQUIRED", 401)
+        _conflict(http.post(url + "/generation/retry", headers=_HEADERS), "AUTH_REQUIRED", 401)
+
+        student = auth.create_account(engine, "generation-student", _PASSWORD)
+        courses.grant_course_role(engine, course_id, student.id, courses.CourseRole.STUDENT, teacher.id)
         assistant = auth.create_account(engine, "generation-assistant", _PASSWORD)
         courses.grant_course_role(engine, course_id, assistant.id, courses.CourseRole.TA, teacher.id)
-        _login(http, assistant)
-        _conflict(http.get(url + "/generation"), "FORBIDDEN", 403)
-        _conflict(http.post(url + "/generation", headers=_HEADERS), "FORBIDDEN", 403)
-        _conflict(http.post(url + "/generation/retry", headers=_HEADERS), "FORBIDDEN", 403)
+        outside_teacher = auth.create_account(engine, "generation-outside-teacher", _PASSWORD)
+        permissions.grant_course_creation_permission(engine, outside_teacher.id)
+        add_course(engine, outside_teacher)
+
+        for actor in (student, assistant, outside_teacher):
+            _login(http, actor)
+            _conflict(http.get(url + "/generation"), "FORBIDDEN", 403)
+            _conflict(http.post(url + "/generation", headers=_HEADERS), "FORBIDDEN", 403)
+            _conflict(http.post(url + "/generation/retry", headers=_HEADERS), "FORBIDDEN", 403)
+
         _login(http, teacher)
         _conflict(http.post(url + "/generation", headers={"Origin": "https://other.example"}), "ORIGIN_FORBIDDEN", 403)
+        _conflict(
+            http.post(url + "/generation/retry", headers={"Origin": "https://other.example"}),
+            "ORIGIN_FORBIDDEN", 403,
+        )
         other_course = add_course(engine, teacher)
         wrong_video = f"/api/courses/{other_course}/videos/{video_id}/generation"
         _conflict(http.get(wrong_video), "VIDEO_NOT_FOUND", 404)
         _conflict(http.post(wrong_video, headers=_HEADERS), "VIDEO_NOT_FOUND", 404)
+        _conflict(http.post(wrong_video + "/retry", headers=_HEADERS), "VIDEO_NOT_FOUND", 404)
     assert not _attempts(engine)
 
 
@@ -410,6 +437,9 @@ def test_get_start_and_retry_check_role_origin_and_video_ownership(engine, scena
     ("max_lengths_with_unicode_space", "succeeded"),
     ("bad_end", "failed"),
     ("unicode_blank", "failed"),
+    ("nul_text", "failed"),
+    ("missing_chapters", "failed"),
+    ("missing_subtitles", "failed"),
     ("mixed_batch_same_video", "failed"),
     ("mixed_chapter_batch_same_video", "failed"),
     ("mixed_video_same_task", "failed"),
@@ -439,7 +469,7 @@ def test_recovery_validates_database_batch_and_never_dispatches(engine, scenario
         if batch == "complete":
             _persist_batch(engine, request)
         elif batch == "max_lengths_with_unicode_space":
-            # SQLite 的 trim() 仅裁剪 ASCII 空格，临时放宽检查约束以验证 _verify_batch 的 Unicode strip 语义。
+            # SQLite 与 PostgreSQL 的 trim() 均仅裁剪 ASCII 空格，临时放宽检查约束以验证 _verify_batch 的 Unicode strip 语义。
             _persist_batch(
                 engine, request,
                 title="\u3000" + ("标" * 200) + "\t\n",
@@ -450,6 +480,12 @@ def test_recovery_validates_database_batch_and_never_dispatches(engine, scenario
             _persist_batch(engine, request, end=13)
         elif batch == "unicode_blank":
             _persist_batch(engine, request, summary="\u3000\t\n\u00a0")
+        elif batch == "nul_text":
+            _persist_batch(engine, request, text="含\x00字幕")
+        elif batch == "missing_chapters":
+            _persist_batch(engine, request, insert_chapters=False)
+        elif batch == "missing_subtitles":
+            _persist_batch(engine, request, insert_subtitles=False)
         elif batch == "mixed_batch_same_video":
             _persist_batch(engine, request, sequence_no=2, task_id=old_task_id)
             _persist_batch(engine, request, sequence_no=1)
@@ -475,6 +511,11 @@ def test_recovery_validates_database_batch_and_never_dispatches(engine, scenario
             assert not generation_worker.record_outcome(
                 engine, request, generation_worker.GenerationSuccess(request.task_id, 1, 1, 12),
             )
+            if batch == "mixed_video_same_task":
+                # 即使回报数量与跨视频总行数一致，也必须因 video_id 不匹配被拒收。
+                assert not generation_worker.record_outcome(
+                    engine, request, generation_worker.GenerationSuccess(request.task_id, 2, 2, 12),
+                )
             # 路径 2：回报丢失且未到超时阈值时维持 processing + draft。
             assert generation_worker.recover_processing_tasks(engine, timedelta(seconds=60)) == 0
             pending = http.get(url + "/generation").json()
@@ -489,6 +530,9 @@ def test_recovery_validates_database_batch_and_never_dispatches(engine, scenario
         assert status["generation"]["finished_at"] is not None
         if result == "failed":
             assert status["generation"]["failure_reason"]
+        assert not generation_worker.record_outcome(
+            engine, request, generation_worker.GenerationSuccess(request.task_id, 1, 1, 12),
+        )
         assert not generation_worker.record_outcome(engine, request, generation_worker.GenerationFailure("迟到回报"))
         if batch == "missing":
             retry = http.post(url + "/generation/retry", headers=_HEADERS)

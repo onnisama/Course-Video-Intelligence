@@ -7,7 +7,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from threading import Barrier
+from threading import Barrier, Event, get_ident
+from time import monotonic, sleep
 from uuid import uuid4
 
 import pytest
@@ -264,65 +265,158 @@ def test_pg_concurrent_retry_admits_single_attempt_and_repeat_failure(postgres_e
     ]
 
 
+def _wait_for_videos_row_lock(engine, *, timeout: float = 5.0) -> bool:
+    """轮询 pg_stat_activity，确认另一事务已真实进入 videos FOR UPDATE 行锁等待。"""
+    deadline = monotonic() + timeout
+    query = sa.text(
+        "SELECT 1 FROM pg_stat_activity "
+        "WHERE datname = current_database() "
+        "AND pid <> pg_backend_pid() "
+        "AND wait_event_type = 'Lock' "
+        "AND query ILIKE '%FROM videos%' "
+        "AND query ILIKE '%FOR UPDATE%' "
+        "LIMIT 1"
+    )
+    while monotonic() < deadline:
+        with engine.connect() as conn:
+            if conn.execute(query).scalar_one_or_none() == 1:
+                return True
+        sleep(0.02)
+    return False
+
+
 def test_pg_save_and_timeout_recovery_race_has_single_consistent_winner(postgres_engine, tmp_path, monkeypatch):
-    """覆盖 ADV-03 ②组：_save 与 recover_processing_tasks 遵循 videos→generation_tasks 锁序互斥。"""
+    """覆盖 ADV-03 ②组：双方向确定性行锁竞争，验证 videos→generation_tasks 锁序与双向赢家语义。"""
     monkeypatch.setenv("VIDEO_STORAGE_DIR", str(tmp_path))
 
-    # 交错 A：超时判败先提交，随后迟到的 _save 必须被拒绝且不落任何内容。
-    teacher_a, course_a, video_a, _ = _seed_video(postgres_engine, tmp_path)
-    authorization.confirm_authorization(postgres_engine, course_a, video_a, teacher_a.id, _full_scope())
-    req_a = generation_tasks.admit_generation(
-        postgres_engine, course_a, video_a, retry=False, processor_ready=True,
-    )
-    assert generation_worker.recover_processing_tasks(postgres_engine, timedelta(0)) == 1
-    with pytest.raises(DispatchStopped) as stopped:
-        generation_runner._save(postgres_engine, req_a, _make_batch(req_a))
-    assert stopped.value.action == "ignored"
-    status_a = generation_tasks.read_status(postgres_engine, course_a, video_a)
-    assert status_a.video_status == "draft" and status_a.generation.progress == "failed"
-    assert _content_counts(postgres_engine, video_a) == (0, 0)
+    def run_deterministic_interleaving(*, holder: str):
+        teacher, course_id, video_id, _ = _seed_video(postgres_engine, tmp_path)
+        authorization.confirm_authorization(postgres_engine, course_id, video_id, teacher.id, _full_scope())
+        request = generation_tasks.admit_generation(
+            postgres_engine, course_id, video_id, retry=False, processor_ready=True,
+        )
+        batch = _make_batch(request)
+        holder_tid: dict[str, int] = {}
+        holder_locked = Event()
+        release_holder = Event()
+        interleaved = {"hit": False}
 
-    # 交错 B：真并发 Barrier(2) 同时执行 _save 与 recover_processing_tasks，结果必为单一完整赢家。
-    teacher_b, course_b, video_b, _ = _seed_video(postgres_engine, tmp_path)
-    authorization.confirm_authorization(postgres_engine, course_b, video_b, teacher_b.id, _full_scope())
-    req_b = generation_tasks.admit_generation(
-        postgres_engine, course_b, video_b, retry=False, processor_ready=True,
-    )
-    barrier = Barrier(2)
+        def on_after_cursor_execute(_conn, _cursor, statement, _parameters, _context, _executemany):
+            if (
+                not interleaved["hit"]
+                and holder_tid.get("id") == get_ident()
+                and "FROM videos" in statement
+                and "FOR UPDATE" in statement
+            ):
+                interleaved["hit"] = True
+                holder_locked.set()
+                assert release_holder.wait(timeout=10), "持锁线程未在超时内收到放行信号"
 
-    def run_save():
-        barrier.wait(timeout=10)
+        def do_save(*, is_holder: bool):
+            if is_holder:
+                holder_tid["id"] = get_ident()
+            else:
+                assert holder_locked.wait(timeout=10), "持锁线程未进入 videos FOR UPDATE"
+            try:
+                return generation_runner._save(postgres_engine, request, batch)
+            except DispatchStopped as exc:
+                return exc.action
+
+        def do_recover(*, is_holder: bool):
+            if is_holder:
+                holder_tid["id"] = get_ident()
+            else:
+                assert holder_locked.wait(timeout=10), "持锁线程未进入 videos FOR UPDATE"
+            return generation_worker.recover_processing_tasks(postgres_engine, timedelta(0))
+
+        sa.event.listen(postgres_engine, "after_cursor_execute", on_after_cursor_execute)
+        observed_lock = False
         try:
-            return generation_runner._save(postgres_engine, req_b, _make_batch(req_b))
-        except DispatchStopped as exc:
-            return exc.action
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                if holder == "save":
+                    f_save = pool.submit(do_save, is_holder=True)
+                    f_recover = pool.submit(do_recover, is_holder=False)
+                else:
+                    f_recover = pool.submit(do_recover, is_holder=True)
+                    f_save = pool.submit(do_save, is_holder=False)
+                try:
+                    assert holder_locked.wait(timeout=10), "持锁线程未在超时内锁定 videos"
+                    observed_lock = _wait_for_videos_row_lock(postgres_engine, timeout=5.0)
+                finally:
+                    release_holder.set()
+                save_result = f_save.result(timeout=15)
+                recover_changed = f_recover.result(timeout=15)
+        finally:
+            holder_locked.set()
+            release_holder.set()
+            sa.event.remove(postgres_engine, "after_cursor_execute", on_after_cursor_execute)
 
-    def run_recover():
-        barrier.wait(timeout=10)
-        return generation_worker.recover_processing_tasks(postgres_engine, timedelta(0))
+        assert interleaved["hit"] is True
+        assert observed_lock is True
+        status = generation_tasks.read_status(postgres_engine, course_id, video_id)
+        counts = _content_counts(postgres_engine, video_id)
+        return save_result, recover_changed, status, counts
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        save_future = pool.submit(run_save)
-        recover_future = pool.submit(run_recover)
-        save_result = save_future.result(timeout=15)
-        recover_changed = recover_future.result(timeout=15)
+    # 确定性交错 1：_save 先持 videos FOR UPDATE 锁，recover 真实进入行锁等待；_save 提交后 recover 恢复成功。
+    save_res_1, recover_1, status_1, counts_1 = run_deterministic_interleaving(holder="save")
+    assert isinstance(save_res_1, generation_worker.GenerationSuccess)
+    assert recover_1 == 1
+    assert status_1.generation.progress == "succeeded"
+    assert status_1.video_status == "pending_review"
+    assert counts_1 == (1, 1)
 
-    status_b = generation_tasks.read_status(postgres_engine, course_b, video_b)
-    counts_b = _content_counts(postgres_engine, video_b)
-    assert recover_changed == 1
-    if isinstance(save_result, generation_worker.GenerationSuccess):
-        assert status_b.generation.progress == "succeeded"
-        assert status_b.video_status == "pending_review"
-        assert counts_b == (1, 1)
-    else:
-        assert save_result == "ignored"
-        assert status_b.generation.progress == "failed"
-        assert status_b.video_status == "draft"
-        assert counts_b == (0, 0)
+    # 确定性交错 2：recover 先持 videos FOR UPDATE 锁判超时，_save 真实进入行锁等待；recover 提交后 _save 唤醒重查拒写。
+    save_res_2, recover_2, status_2, counts_2 = run_deterministic_interleaving(holder="recover")
+    assert recover_2 == 1
+    assert save_res_2 == "ignored"
+    assert status_2.generation.progress == "failed"
+    assert status_2.video_status == "draft"
+    assert counts_2 == (0, 0)
 
 
-def test_pg_recovery_rejects_mixed_batch_for_same_video(postgres_engine, tmp_path, monkeypatch):
-    """覆盖 A-06：真实 PG 下同视频混入历史批次记录时拒绝推进待审核，到期判败。"""
+@pytest.mark.parametrize(("duration", "start", "end"), [
+    (Decimal("1e-1000"), Decimal("0"), Decimal("1e-1000")),
+    (Decimal("12"), Decimal("0"), Decimal("1e-1000")),
+    (Decimal("12"), Decimal("12") - Decimal("1e-20"), Decimal("12")),
+])
+def test_pg_verify_batch_rejects_float_underflow_and_collapsed_ranges(
+    postgres_engine, tmp_path, monkeypatch, duration, start, end,
+):
+    """覆盖 P2 #1：Numeric 浮点下溢或精度折叠区间不得推进至待审核，与 content_review 口径一致。"""
+    monkeypatch.setenv("VIDEO_STORAGE_DIR", str(tmp_path))
+    teacher, course_id, video_id, _ = _seed_video(postgres_engine, tmp_path)
+    authorization.confirm_authorization(postgres_engine, course_id, video_id, teacher.id, _full_scope())
+    current = generation_tasks.admit_generation(
+        postgres_engine, course_id, video_id, retry=False, processor_ready=True,
+    )
+    now = datetime.now(UTC)
+    with postgres_engine.begin() as conn:
+        conn.execute(_VIDEOS.update().where(_VIDEOS.c.video_id == video_id).values(duration_seconds=duration))
+        common = dict(
+            video_id=video_id, generation_task_id=current.task_id, sequence_no=1,
+            start_seconds=start, end_seconds=end, updated_at=now,
+        )
+        conn.execute(_SEGMENTS.insert().values(**common, segment_id=uuid4(), text="合成字幕"))
+        conn.execute(_CHAPTERS.insert().values(**common, chapter_id=uuid4(), title="合成章节", summary="合成摘要"))
+
+    assert not generation_worker.record_outcome(
+        postgres_engine, current, generation_worker.GenerationSuccess(current.task_id, 1, 1, float(duration)),
+    )
+    assert generation_worker.recover_processing_tasks(postgres_engine, timedelta(seconds=60)) == 0
+    pending = generation_tasks.read_status(postgres_engine, course_id, video_id)
+    assert pending.generation.progress == "processing" and pending.video_status == "draft"
+
+    assert generation_worker.recover_processing_tasks(postgres_engine, timedelta(0)) == 1
+    failed = generation_tasks.read_status(postgres_engine, course_id, video_id)
+    assert failed.generation.progress == "failed" and failed.video_status == "draft"
+    assert failed.generation.failure_reason and failed.generation.finished_at is not None
+
+
+@pytest.mark.parametrize("case", ["mixed_subtitle", "mixed_chapter", "unicode_blank_segment", "unicode_blank_chapter"])
+def test_pg_recovery_rejects_mixed_batch_and_unicode_blank_for_same_video(
+    postgres_engine, tmp_path, monkeypatch, case,
+):
+    """覆盖 A-06：真实 PG 下字幕/章节单表混批及穿透 CHECK 的纯 Unicode 空白均拒绝推进待审核。"""
     monkeypatch.setenv("VIDEO_STORAGE_DIR", str(tmp_path))
     teacher, course_id, video_id, _ = _seed_video(postgres_engine, tmp_path)
     auth_record = authorization.confirm_authorization(
@@ -330,29 +424,42 @@ def test_pg_recovery_rejects_mixed_batch_for_same_video(postgres_engine, tmp_pat
     )
     now = datetime.now(UTC)
     old_task_id = uuid4()
-    with postgres_engine.begin() as conn:
-        conn.execute(_TASKS.insert().values(
-            task_id=old_task_id, video_id=video_id, attempt_no=1, progress="failed",
-            failure_reason="历史尝试失败。", authorization_id=auth_record.authorization_id,
-            started_at=now, finished_at=now,
-        ))
-    current = generation_tasks.admit_generation(
-        postgres_engine, course_id, video_id, retry=True, processor_ready=True,
-    )
+    if case in ("mixed_subtitle", "mixed_chapter"):
+        with postgres_engine.begin() as conn:
+            conn.execute(_TASKS.insert().values(
+                task_id=old_task_id, video_id=video_id, attempt_no=1, progress="failed",
+                failure_reason="历史尝试失败。", authorization_id=auth_record.authorization_id,
+                started_at=now, finished_at=now,
+            ))
+        current = generation_tasks.admit_generation(
+            postgres_engine, course_id, video_id, retry=True, processor_ready=True,
+        )
+    else:
+        current = generation_tasks.admit_generation(
+            postgres_engine, course_id, video_id, retry=False, processor_ready=True,
+        )
     with postgres_engine.begin() as conn:
         conn.execute(_VIDEOS.update().where(_VIDEOS.c.video_id == video_id).values(duration_seconds=Decimal("12")))
         common = dict(
             video_id=video_id, start_seconds=Decimal("0"), end_seconds=Decimal("12"), updated_at=now,
         )
+        if case == "mixed_subtitle":
+            conn.execute(_SEGMENTS.insert().values(
+                **common, segment_id=uuid4(), generation_task_id=old_task_id, sequence_no=2, text="历史残留字幕",
+            ))
+        if case == "mixed_chapter":
+            conn.execute(_CHAPTERS.insert().values(
+                **common, chapter_id=uuid4(), generation_task_id=old_task_id, sequence_no=2,
+                title="历史残留章节", summary="历史残留摘要",
+            ))
         conn.execute(_SEGMENTS.insert().values(
-            **common, segment_id=uuid4(), generation_task_id=old_task_id, sequence_no=2, text="历史残留字幕",
-        ))
-        conn.execute(_SEGMENTS.insert().values(
-            **common, segment_id=uuid4(), generation_task_id=current.task_id, sequence_no=1, text="当前字幕",
+            **common, segment_id=uuid4(), generation_task_id=current.task_id, sequence_no=1,
+            text="\u3000\u00a0\t\n" if case == "unicode_blank_segment" else "当前字幕",
         ))
         conn.execute(_CHAPTERS.insert().values(
             **common, chapter_id=uuid4(), generation_task_id=current.task_id, sequence_no=1,
-            title="当前章节", summary="当前摘要",
+            title="\u3000\u00a0\t\n" if case == "unicode_blank_chapter" else "当前章节",
+            summary="\u3000\u00a0\t\n" if case == "unicode_blank_chapter" else "当前摘要",
         ))
 
     assert not generation_worker.record_outcome(
@@ -366,3 +473,9 @@ def test_pg_recovery_rejects_mixed_batch_for_same_video(postgres_engine, tmp_pat
     failed = generation_tasks.read_status(postgres_engine, course_id, video_id)
     assert failed.generation.progress == "failed" and failed.video_status == "draft"
     assert failed.generation.failure_reason and failed.generation.finished_at is not None
+    assert not generation_worker.record_outcome(
+        postgres_engine, current, generation_worker.GenerationSuccess(current.task_id, 1, 1, 12),
+    )
+    assert not generation_worker.record_outcome(
+        postgres_engine, current, generation_worker.GenerationFailure("迟到失败回报"),
+    )
