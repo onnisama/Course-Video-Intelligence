@@ -18,6 +18,8 @@ tags:
     description: 课程成员查询、账号精确查找、授予、角色调整与撤销（FR-CRS-04 / #24）
   - name: videos
     description: 课程视频上传、处理与核对、学生端查询与播放、教师和助教审核预览及字幕校对
+  - name: review
+    description: 课程视频审核读稿、章节修订、批量确认、提交审核与教师发布（FR-REV-03、FR-REV-04 / #17、#18）
 paths:
   /api/health:
     get:
@@ -1171,6 +1173,462 @@ paths:
                 $ref: '#/components/schemas/SubtitleEditError'
         '503':
           $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/review:
+    get:
+      tags: [review]
+      operationId: getCourseVideoReview
+      summary: 教师或助教读取课程视频审核稿
+      description: >-
+        仅对处于 pending_review 或 published 且视频时长有效的视频开放。
+        字幕片段和章节各自独立分页，按 start_seconds、sequence_no 升序排列；
+        unconfirmed 为全视频实时未确认数，revisions 按 operated_at 倒序返回最近 20 条摘要。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: '#/components/parameters/SegmentPage'
+        - $ref: '#/components/parameters/ChapterPage'
+        - $ref: '#/components/parameters/ReviewPageSize'
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 返回审核稿、未确认计数、最近提交与最近 20 条修订摘要
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewPageResponse'
+              example:
+                video:
+                  video_id: 11111111-1111-4111-8111-111111111111
+                  title: 第 3 讲 偏微分方程
+                  duration_seconds: 3600
+                  video_status: pending_review
+                  content_version: 1
+                  published_at: null
+                generation:
+                  attempt_no: 1
+                  progress: succeeded
+                  failure_reason: null
+                  finished_at: '2026-12-24T05:30:00Z'
+                unconfirmed:
+                  subtitle_segment: 2
+                  chapter: 1
+                subtitle_segments:
+                  items:
+                    - segment_id: 22222222-2222-4222-8222-222222222222
+                      sequence_no: 1
+                      text: 下面讨论偏微分方程的数值解。
+                      start_seconds: 118
+                      end_seconds: 120
+                      confirmation: pending
+                      version: 1
+                      updated_at: '2026-12-24T05:30:00Z'
+                  page: 1
+                  page_size: 50
+                  total: 2
+                chapters:
+                  items:
+                    - chapter_id: 33333333-3333-4333-8333-333333333333
+                      sequence_no: 1
+                      title: 偏微分方程数值解
+                      summary: 介绍有限差分法离散化步骤与稳定性条件。
+                      start_seconds: 0
+                      end_seconds: 960
+                      confirmation: pending
+                      version: 2
+                      updated_at: '2026-12-24T06:00:00Z'
+                  page: 1
+                  page_size: 50
+                  total: 1
+                last_submission: null
+                revisions:
+                  - revision_id: 44444444-4444-4444-8444-444444444444
+                    action: edit
+                    target_type: chapter
+                    target_id: 33333333-3333-4333-8333-333333333333
+                    operator: assistant1
+                    operated_at: '2026-12-24T06:00:00Z'
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/ReviewForbidden'
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '409':
+          description: 视频仍为草稿或有效时长/生成结果尚未就绪
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewError'
+              example:
+                detail:
+                  code: CONTENT_NOT_READY
+        '422':
+          $ref: '#/components/responses/ReviewInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/chapters/{chapter_id}:
+    patch:
+      tags: [review]
+      operationId: editCourseVideoChapter
+      summary: 教师或助教修订章节标题、时间范围与摘要
+      description: >-
+        保留原 chapter_id、sequence_no 与 generation_task_id。
+        同事务校验目标存在、时间边界、已发布暂停访问确认与乐观锁版本，
+        成功后递增章节 version 与视频 content_version、重置该章节为 pending、写入差量修订日志；
+        原为已发布视频时同步回退为 pending_review 并保留原 published_at。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChapterEditRequest'
+            example:
+              expected_version: 1
+              title: 偏微分方程数值解
+              start_seconds: 300
+              end_seconds: 960
+              summary: 介绍有限差分法离散化步骤与稳定性条件。
+              acknowledge_access_suspension: true
+      responses:
+        '200':
+          description: 修订成功
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChapterSavedResponse'
+              example:
+                chapter:
+                  chapter_id: 33333333-3333-4333-8333-333333333333
+                  sequence_no: 2
+                  title: 偏微分方程数值解
+                  summary: 介绍有限差分法离散化步骤与稳定性条件。
+                  start_seconds: 300
+                  end_seconds: 960
+                  confirmation: pending
+                  version: 2
+                  updated_at: '2026-12-24T06:05:00Z'
+                video_status: pending_review
+                content_version: 9
+                access_suspended: true
+                unconfirmed:
+                  subtitle_segment: 0
+                  chapter: 1
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/ReviewWriteForbidden'
+        '404':
+          description: 视频或章节不存在，或归属不符
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewError'
+              examples:
+                videoNotFound:
+                  value:
+                    detail:
+                      code: VIDEO_NOT_FOUND
+                chapterNotFound:
+                  value:
+                    detail:
+                      code: CHAPTER_NOT_FOUND
+        '409':
+          description: 内容未就绪、已发布修改未确认暂停访问或章节已被他人修改
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewError'
+              examples:
+                contentNotReady:
+                  value:
+                    detail:
+                      code: CONTENT_NOT_READY
+                accessSuspensionNotAcknowledged:
+                  value:
+                    detail:
+                      code: ACCESS_SUSPENSION_NOT_ACKNOWLEDGED
+                contentConflict:
+                  value:
+                    detail:
+                      code: CONTENT_CONFLICT
+                      current:
+                        chapter_id: 33333333-3333-4333-8333-333333333333
+                        sequence_no: 2
+                        title: 已有新版标题
+                        summary: 已有新版摘要。
+                        start_seconds: 300
+                        end_seconds: 960
+                        confirmation: pending
+                        version: 2
+                        updated_at: '2026-12-24T06:04:00Z'
+        '422':
+          description: 参数格式、文本长度、空字符、无实质改动或时间范围不合法；时间越界时附视频时长
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewError'
+              examples:
+                invalidRequest:
+                  value:
+                    detail:
+                      code: INVALID_REQUEST
+                timeOutOfRange:
+                  value:
+                    detail:
+                      code: INVALID_REQUEST
+                      video_duration_seconds: 3600
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/review/confirmations:
+    post:
+      tags: [review]
+      operationId: confirmCourseVideoReview
+      summary: 教师或助教单项、勾选或全部确认字幕或章节
+      description: >-
+        仅对 pending_review 视频可用。支持按 targets（1–200 个不重复条目）或
+        confirm_all=true 配合 expected_content_version 二选一确认。
+        只更新 pending 条目并写入确认留痕，不改变内容版本号与视频状态。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewConfirmRequest'
+            examples:
+              selectedTargets:
+                summary: 勾选确认指定章节
+                value:
+                  target_type: chapter
+                  targets:
+                    - id: 33333333-3333-4333-8333-333333333333
+                      expected_version: 2
+              confirmAll:
+                summary: 全部确认该视频所有待确认字幕
+                value:
+                  target_type: subtitle_segment
+                  confirm_all: true
+                  expected_content_version: 8
+      responses:
+        '200':
+          description: 确认成功，返回本次实际由 pending 转为 confirmed 的条数和全视频实时未确认数
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewConfirmResponse'
+              example:
+                confirmed_count: 2
+                unconfirmed:
+                  subtitle_segment: 0
+                  chapter: 1
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/ReviewWriteForbidden'
+        '404':
+          description: 视频不存在，或勾选目标中存在缺失/跨视频条目
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewError'
+              examples:
+                videoNotFound:
+                  value:
+                    detail:
+                      code: VIDEO_NOT_FOUND
+                targetNotFound:
+                  value:
+                    detail:
+                      code: TARGET_NOT_FOUND
+        '409':
+          description: 视频未就绪、已发布或目标/全片内容版本冲突
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewError'
+              examples:
+                contentNotReady:
+                  value:
+                    detail:
+                      code: CONTENT_NOT_READY
+                alreadyPublished:
+                  value:
+                    detail:
+                      code: VIDEO_ALREADY_PUBLISHED
+                targetsConflict:
+                  value:
+                    detail:
+                      code: CONTENT_CONFLICT
+                      conflicts:
+                        - id: 33333333-3333-4333-8333-333333333333
+                          current_version: 3
+                confirmAllConflict:
+                  value:
+                    detail:
+                      code: CONTENT_CONFLICT
+                      current_content_version: 9
+        '422':
+          $ref: '#/components/responses/ReviewInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/review/submissions:
+    post:
+      tags: [review]
+      operationId: submitCourseVideoReview
+      summary: 助教或教师提交审核记录
+      description: 仅对 pending_review 且内容就绪的视频可用，允许仍有待确认项，提交后视频保持 pending_review。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      responses:
+        '201':
+          description: 已记录本次审核提交
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewSubmissionResponse'
+              example:
+                submission_id: 66666666-6666-4666-8666-666666666666
+                video_id: 11111111-1111-4111-8111-111111111111
+                submitted_by: 77777777-7777-4777-8777-777777777777
+                submitted_at: '2026-12-24T06:10:00Z'
+                unconfirmed:
+                  subtitle_segment: 1
+                  chapter: 0
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/ReviewWriteForbidden'
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '409':
+          description: 视频仍为草稿/内容未就绪，或视频已发布
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewError'
+              examples:
+                contentNotReady:
+                  value:
+                    detail:
+                      code: CONTENT_NOT_READY
+                alreadyPublished:
+                  value:
+                    detail:
+                      code: VIDEO_ALREADY_PUBLISHED
+        '422':
+          $ref: '#/components/responses/ReviewInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/publication:
+    post:
+      tags: [review]
+      operationId: publishCourseVideo
+      summary: 教师审核确认后发布或重新发布课程视频
+      description: >-
+        仅本课教师（content:publish）可调用，不依赖外部 AI 服务可用性。
+        在同一事务中核对视频状态、最新成功批次及内容完整性，并统计两类未确认数；
+        两项均为 0 时更新状态为 published 并写入发布时间与留痕。对已发布版本重复调用幂等返回原发布时间。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 发布成功或幂等返回当前已发布状态
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoPublicationResponse'
+              example:
+                video_id: 11111111-1111-4111-8111-111111111111
+                video_status: published
+                published_at: '2026-12-24T06:15:00Z'
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/PublishWriteForbidden'
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '409':
+          description: 生成结果不完整/为草稿，或仍有未确认的字幕片段或章节
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewError'
+              examples:
+                contentNotReady:
+                  value:
+                    detail:
+                      code: CONTENT_NOT_READY
+                contentNotConfirmed:
+                  value:
+                    detail:
+                      code: CONTENT_NOT_CONFIRMED
+                      unconfirmed:
+                        subtitle_segment: 2
+                        chapter: 1
+        '422':
+          $ref: '#/components/responses/ReviewInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
 components:
   securitySchemes:
     SessionCookie:
@@ -1202,6 +1660,42 @@ components:
       schema:
         type: string
         format: uuid
+    ChapterId:
+      name: chapter_id
+      in: path
+      required: true
+      description: 目标章节 UUID。
+      schema:
+        type: string
+        format: uuid
+    SegmentPage:
+      name: segment_page
+      in: query
+      required: false
+      description: 字幕片段页码，从 1 开始。
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    ChapterPage:
+      name: chapter_page
+      in: query
+      required: false
+      description: 章节页码，从 1 开始。
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    ReviewPageSize:
+      name: page_size
+      in: query
+      required: false
+      description: 字幕与章节列表的每页条数，范围 1 到 200。
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
     VideoRange:
       name: Range
       in: header
@@ -1312,6 +1806,354 @@ components:
             current:
               $ref: '#/components/schemas/ReviewSubtitle'
             video_duration_seconds: {type: number, minimum: 0}
+    ReviewChapter:
+      type: object
+      required: [chapter_id, sequence_no, title, summary, start_seconds, end_seconds, confirmation, version, updated_at]
+      properties:
+        chapter_id:
+          type: string
+          format: uuid
+        sequence_no:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        summary:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        start_seconds:
+          type: number
+          minimum: 0
+        end_seconds:
+          type: number
+          exclusiveMinimum: 0
+        confirmation:
+          type: string
+          enum: [pending, confirmed]
+        version:
+          type: integer
+          minimum: 1
+        updated_at:
+          type: string
+          format: date-time
+    UnconfirmedCounts:
+      type: object
+      required: [subtitle_segment, chapter]
+      properties:
+        subtitle_segment:
+          type: integer
+          minimum: 0
+        chapter:
+          type: integer
+          minimum: 0
+    ReviewVideoSummary:
+      type: object
+      required: [video_id, title, duration_seconds, video_status, content_version, published_at]
+      properties:
+        video_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        duration_seconds:
+          type: number
+          exclusiveMinimum: 0
+        video_status:
+          type: string
+          enum: [pending_review, published]
+        content_version:
+          type: integer
+          minimum: 0
+        published_at:
+          type: [string, 'null']
+          format: date-time
+    ReviewGenerationSummary:
+      type: object
+      required: [attempt_no, progress, failure_reason, finished_at]
+      properties:
+        attempt_no:
+          type: integer
+          minimum: 1
+        progress:
+          type: string
+          enum: [processing, succeeded, failed]
+        failure_reason:
+          type: [string, 'null']
+        finished_at:
+          type: [string, 'null']
+          format: date-time
+    ReviewSubtitlePage:
+      type: object
+      required: [items, page, page_size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewSubtitle'
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 200
+        total:
+          type: integer
+          minimum: 0
+    ReviewChapterPage:
+      type: object
+      required: [items, page, page_size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewChapter'
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 200
+        total:
+          type: integer
+          minimum: 0
+    ReviewLastSubmission:
+      type: object
+      required: [submission_id, submitted_by, submitted_at]
+      properties:
+        submission_id:
+          type: string
+          format: uuid
+        submitted_by:
+          type: string
+          format: uuid
+        submitted_at:
+          type: string
+          format: date-time
+    ReviewRevisionSummary:
+      type: object
+      required: [revision_id, action, target_type, target_id, operator, operated_at]
+      properties:
+        revision_id:
+          type: string
+          format: uuid
+        action:
+          type: string
+          enum: [edit, confirm, publish]
+        target_type:
+          type: string
+          enum: [subtitle_segment, chapter, video]
+        target_id:
+          type: string
+          format: uuid
+        operator:
+          type: string
+        operated_at:
+          type: string
+          format: date-time
+    ReviewPageResponse:
+      type: object
+      required: [video, generation, unconfirmed, subtitle_segments, chapters, last_submission, revisions]
+      properties:
+        video:
+          $ref: '#/components/schemas/ReviewVideoSummary'
+        generation:
+          oneOf:
+            - $ref: '#/components/schemas/ReviewGenerationSummary'
+            - type: 'null'
+        unconfirmed:
+          $ref: '#/components/schemas/UnconfirmedCounts'
+        subtitle_segments:
+          $ref: '#/components/schemas/ReviewSubtitlePage'
+        chapters:
+          $ref: '#/components/schemas/ReviewChapterPage'
+        last_submission:
+          oneOf:
+            - $ref: '#/components/schemas/ReviewLastSubmission'
+            - type: 'null'
+        revisions:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/ReviewRevisionSummary'
+    ChapterEditRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_version]
+      anyOf:
+        - required: [title]
+        - required: [summary]
+        - required: [start_seconds, end_seconds]
+      dependentRequired:
+        start_seconds: [end_seconds]
+        end_seconds: [start_seconds]
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+          pattern: '\S'
+          description: 去除首尾 Unicode 空白后长度为 1–200 字，不能包含 NUL 字节或孤立 UTF-16 代理项。
+        summary:
+          type: string
+          pattern: '\S'
+          description: 去除首尾 Unicode 空白后长度为 1–2000 字，不能包含 NUL 字节或孤立 UTF-16 代理项。
+        start_seconds:
+          type: number
+          minimum: 0
+        end_seconds:
+          type: number
+          exclusiveMinimum: 0
+        acknowledge_access_suspension:
+          type: boolean
+          default: false
+    ChapterSavedResponse:
+      type: object
+      required: [chapter, video_status, content_version, access_suspended, unconfirmed]
+      properties:
+        chapter:
+          $ref: '#/components/schemas/ReviewChapter'
+        video_status:
+          const: pending_review
+        content_version:
+          type: integer
+          minimum: 1
+        access_suspended:
+          type: boolean
+        unconfirmed:
+          $ref: '#/components/schemas/UnconfirmedCounts'
+    ConfirmTargetItem:
+      type: object
+      additionalProperties: false
+      required: [id, expected_version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        expected_version:
+          type: integer
+          minimum: 1
+    ReviewConfirmRequest:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [target_type, targets]
+          properties:
+            target_type:
+              type: string
+              enum: [subtitle_segment, chapter]
+            targets:
+              type: array
+              minItems: 1
+              maxItems: 200
+              uniqueItems: true
+              description: 待确认目标列表，同一请求内目标 id 不得重复。
+              items:
+                $ref: '#/components/schemas/ConfirmTargetItem'
+        - type: object
+          additionalProperties: false
+          required: [target_type, confirm_all, expected_content_version]
+          properties:
+            target_type:
+              type: string
+              enum: [subtitle_segment, chapter]
+            confirm_all:
+              const: true
+            expected_content_version:
+              type: integer
+              minimum: 0
+    ReviewConfirmResponse:
+      type: object
+      required: [confirmed_count, unconfirmed]
+      properties:
+        confirmed_count:
+          type: integer
+          minimum: 0
+        unconfirmed:
+          $ref: '#/components/schemas/UnconfirmedCounts'
+    ReviewSubmissionResponse:
+      type: object
+      required: [submission_id, video_id, submitted_by, submitted_at, unconfirmed]
+      properties:
+        submission_id:
+          type: string
+          format: uuid
+        video_id:
+          type: string
+          format: uuid
+        submitted_by:
+          type: string
+          format: uuid
+        submitted_at:
+          type: string
+          format: date-time
+        unconfirmed:
+          $ref: '#/components/schemas/UnconfirmedCounts'
+    VideoPublicationResponse:
+      type: object
+      required: [video_id, video_status, published_at]
+      properties:
+        video_id:
+          type: string
+          format: uuid
+        video_status:
+          const: published
+        published_at:
+          type: string
+          format: date-time
+    ConfirmConflictItem:
+      type: object
+      required: [id, current_version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        current_version:
+          type: integer
+          minimum: 1
+    ReviewError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: object
+          required: [code]
+          properties:
+            code:
+              type: string
+              enum:
+                - AUTH_REQUIRED
+                - ORIGIN_FORBIDDEN
+                - FORBIDDEN
+                - VIDEO_NOT_FOUND
+                - CHAPTER_NOT_FOUND
+                - TARGET_NOT_FOUND
+                - CONTENT_NOT_READY
+                - ACCESS_SUSPENSION_NOT_ACKNOWLEDGED
+                - CONTENT_CONFLICT
+                - CONTENT_NOT_CONFIRMED
+                - VIDEO_ALREADY_PUBLISHED
+                - INVALID_REQUEST
+                - VIDEO_SERVICE_UNAVAILABLE
+            current:
+              $ref: '#/components/schemas/ReviewChapter'
+            conflicts:
+              type: array
+              items:
+                $ref: '#/components/schemas/ConfirmConflictItem'
+            current_content_version:
+              type: integer
+              minimum: 0
+            unconfirmed:
+              $ref: '#/components/schemas/UnconfirmedCounts'
+            video_duration_seconds:
+              type: number
+              minimum: 0
     GenerationAttempt:
       type: object
       required: [task_id, attempt_no, progress, failure_reason, started_at, finished_at]
@@ -2031,3 +2873,63 @@ components:
           example:
             detail:
               code: COURSE_UNAVAILABLE
+    ReviewForbidden:
+      description: 缺少目标课程的 content:review 权限，或目标课程不存在。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ReviewError'
+          example:
+            detail:
+              code: FORBIDDEN
+    ReviewWriteForbidden:
+      description: 缺少目标课程的 content:review 权限，或写请求来源校验失败。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ReviewError'
+          examples:
+            forbidden:
+              value:
+                detail:
+                  code: FORBIDDEN
+            originForbidden:
+              value:
+                detail:
+                  code: ORIGIN_FORBIDDEN
+    PublishWriteForbidden:
+      description: 缺少目标课程的 content:publish 权限（仅本课教师可用），或写请求来源校验失败。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ReviewError'
+          examples:
+            forbidden:
+              value:
+                detail:
+                  code: FORBIDDEN
+            originForbidden:
+              value:
+                detail:
+                  code: ORIGIN_FORBIDDEN
+    ReviewInvalidRequest:
+      description: 路径、查询参数或请求体不合法。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ReviewError'
+          example:
+            detail:
+              code: INVALID_REQUEST

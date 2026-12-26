@@ -8,6 +8,7 @@ from app.course_routes import create_course_router
 from app.database import load_settings
 from app.generation_providers import configured_processor
 from app.generation_worker import GenerationProcessor, recovery_lifespan
+from app.review_routes import create_review_router
 from app.video_routes import create_video_router
 
 
@@ -30,6 +31,7 @@ def create_app(*, generation_processor: GenerationProcessor | None = None) -> Fa
     app.include_router(create_course_router(cookie_name))
     app.include_router(create_course_member_router(cookie_name))
     app.include_router(create_video_router(cookie_name, generation_processor=generation_processor))
+    app.include_router(create_review_router(cookie_name))
     return app
 
 

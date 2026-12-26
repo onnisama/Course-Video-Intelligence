@@ -93,6 +93,8 @@ erDiagram
         text storage_key UK "文件存储相对标识"
         varchar(64) idempotency_key "上传幂等键，可空"
         numeric duration_seconds "视频时长，单位秒，未知时为空"
+        timestamptz published_at "最近发布时间，可空"
+        integer content_version "全片内容版本，默认 0"
     }
 ```
 
@@ -190,6 +192,39 @@ erDiagram
 - 两表均以 `(generation_task_id, video_id)` 引用 `generation_tasks(task_id, video_id)`，阻止任务和视频错配。按 `generation_task_id` 建索引供任务恢复核对。
 - 两表分别从 1 开始编号，`(video_id, sequence_no)` 唯一，另建 `(video_id, start_seconds, sequence_no)` 索引。数据库要求 `0 ≤ start_seconds < end_seconds` 且时间有限，写入事务再校验终点不超过视频时长。
 - 去除首尾空白后，字幕、标题和摘要均须非空。标题最多 200 字，摘要最多 2000 字。新条目初始为 `pending`、版本 1。确认状态只允许 `pending` 和 `confirmed`，版本号至少为 1。
+
+## 审核提交与修订留痕
+
+```mermaid
+erDiagram
+    videos ||--o{ review_submissions : "审核提交"
+    users ||--o{ review_submissions : "提交人"
+    users ||--o{ revision_logs : "操作人"
+    videos |o--o{ revision_logs : "视频级审核留痕"
+    subtitle_segments |o--o{ revision_logs : "片段留痕"
+    chapters |o--o{ revision_logs : "章节留痕"
+    review_submissions {
+        uuid submission_id PK
+        uuid video_id FK
+        uuid submitted_by FK
+        timestamptz submitted_at
+    }
+    revision_logs {
+        uuid revision_id PK
+        uuid video_id FK "与 segment_id、chapter_id 三选一"
+        uuid segment_id FK "与 video_id、chapter_id 三选一"
+        uuid chapter_id FK "与 video_id、segment_id 三选一"
+        text action "edit / confirm / publish"
+        uuid operator_id FK
+        jsonb old_value
+        jsonb new_value
+        timestamptz operated_at
+    }
+```
+
+- [0009 迁移](../../backend/alembic/versions/0009_review_and_publish.py)为 `videos` 补充可空的 `published_at` 与默认 `0` 的非负整数 `content_version`，并建立 `review_submissions` 与 `revision_logs`（对应 [#17](https://github.com/onnisama/Course-Video-Intelligence/issues/17)、[#18](https://github.com/onnisama/Course-Video-Intelligence/issues/18)）。
+- `review_submissions` 记录教师或助教的审核提交并按 `(video_id, submitted_at)` 建索引；允许在仍有待确认项时提交，不修改 `videos.video_status`。
+- `revision_logs` 的 `video_id`、`segment_id`、`chapter_id` 外键均设为 `ON DELETE RESTRICT`，并通过检查约束强制三者恰有一个非空，同时限定 `edit` 仅指向片段或章节、`publish` 仅指向视频；对 `video_id`、`segment_id`、`chapter_id`、`operator_id` 分别按 `(外键, operated_at)` 建索引，支撑最近 20 条审核摘要读取及按内容或操作人追溯。
 
 ## 更新方式
 
