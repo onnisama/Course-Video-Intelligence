@@ -120,6 +120,7 @@ erDiagram
         timestamptz confirmed_at
         text[] services
         text[] data_categories
+        jsonb recipients "0010，可空"
         text purpose
         timestamptz valid_until "可空"
         timestamptz revoked_at "可空"
@@ -128,7 +129,7 @@ erDiagram
 ```
 
 - [0006 迁移](../../backend/alembic/versions/0006_processing_authorization.py)为每个视频保留授权历史。部分唯一索引限制每个视频最多一条未撤销记录。撤销时间与撤销人同时写入，续签在同一事务撤销旧记录并新增授权。
-- 新授权的 `purpose` 存固定用途代码。查询仍可读取历史文本，外发校验只接受符合本次任务的用途。
+- 新授权的 `purpose` 存固定用途代码，`recipients` 存教师确认的接收平台映射（如 `{"asr":"bailian","llm":"tongji"}`）。[0010 迁移](../../backend/alembic/versions/0010_processing_authorization_recipients.py)新增可空 `jsonb` 列与 `CHECK` 约束，不回填历史记录。查询仍可读取历史文本与空 `recipients`，外发校验只接受符合本次任务用途且确认了接收平台的授权。
 - `(authorization_id, video_id)` 唯一，供后续生成任务引用同一视频的授权。 [数据库总体设计 §3.4](数据库总体设计.md#34-外发授权约束) · [Issue #26](https://github.com/onnisama/Course-Video-Intelligence/issues/26)
 
 ## 视频生成尝试

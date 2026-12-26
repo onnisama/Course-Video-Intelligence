@@ -163,7 +163,7 @@ python -m alembic upgrade head
 python -m alembic current --check-heads
 ```
 
-连接检查应输出 `1`，迁移状态应显示 `0009 (head)`。前五次迁移建立账号、登录会话、课程、课程成员和视频表，并支持上传幂等校验。`0006` 新增视频外发授权表，`0007` 新增生成任务表，`0008` 新增字幕片段和章节表并为视频补充时长字段，`0009` 新增审核提交记录表、修订留痕表并为视频补充发布时间和内容版本字段。测试账号通过下列命令另行创建。
+连接检查应输出 `1`，迁移状态应显示 `0010 (head)`。前五次迁移建立账号、登录会话、课程、课程成员和视频表，并支持上传幂等校验。`0006` 新增视频外发授权表，`0007` 新增生成任务表，`0008` 新增字幕片段和章节表并为视频补充时长字段，`0009` 新增审核提交记录表、修订留痕表并为视频补充发布时间和内容版本字段，`0010` 为外发授权补充教师确认的接收平台字段。测试账号通过下列命令另行创建。
 
 在同一个 `backend/` 终端创建本地测试账号。按提示自设测试密码，输入时终端不会显示字符。已有同名测试账号时，可用原密码登录，或换一个测试账号名。
 
@@ -289,7 +289,7 @@ python -m pytest -q -rs -m "not postgres" tests/test_video_generation.py tests/t
 
 [选型依据与实验记录](https://github.com/onnisama/Course-Video-Intelligence/issues/99#issuecomment-8083492657)及 [ADR-001 §7.1](https://github.com/onnisama/Course-Video-Intelligence/blob/8d01885/docs/adr/ADR-001-系统架构选型.md#L156)说明了模型、处理阶段和验收边界。
 
-**授权对接状态。** 现有授权记录只包含服务类别和数据范围，无法证明教师确认了具体平台。启用真实服务前，需由 [#26](https://github.com/onnisama/Course-Video-Intelligence/issues/26) 提供接收方查询，并在组装 [处理器](backend/app/generation_providers.py) 时传入 `recipients_for(db, video_id, authorization_id)`。查询应按原授权返回 `asr=bailian` 和 `llm=tongji`，对应音频交给阿里云百炼、编号字幕交给同济大学 AI 平台。未接入查询时，仅填写密钥无法启动真实生成。不要用服务配置推断教师授权，也不要把样片测试用的授权映射用于共享环境。
+**授权对接状态。** [#26](https://github.com/onnisama/Course-Video-Intelligence/issues/26) 已通过 [0010 迁移](backend/alembic/versions/0010_processing_authorization_recipients.py)在授权记录中保存教师确认的接收平台映射（`recipients`），提供 `processing_authorization.recipients_for(db, video_id, authorization_id)` 查询并在 [应用入口](backend/app/main.py) 传入 [处理器](backend/app/generation_providers.py)。查询仅对未撤销、未过期且属于该视频的原授权返回已确认的接收平台（`asr=bailian`、`llm=tongji`），对应音频交给阿里云百炼、编号字幕交给同济大学 AI 平台。历史记录的 `recipients` 保持为空且不会自动回填，发起生成或外发前会返回 `409 AUTHORIZATION_SCOPE_INSUFFICIENT`，须由教师重新确认。不要用服务配置推断教师授权，也不要把样片测试用的授权映射用于共享环境。
 
 | 后端配置 | 用途 |
 |---|---|
@@ -307,7 +307,7 @@ python -m pytest -q -rs -m "not postgres" tests/test_video_generation.py tests/t
 
 **联调配置**
 
-- PostgreSQL 需先应用 [0007 任务迁移](backend/alembic/versions/0007_generation_tasks.py) 和 [0008 内容迁移](backend/alembic/versions/0008_generation_content.py)。旧视频的时长保留为 `NULL`。在独立的本地测试库运行 `python -m alembic upgrade head` 后，用 `python -m alembic current --check-heads` 检查版本。
+- PostgreSQL 需先应用 [0007 任务迁移](backend/alembic/versions/0007_generation_tasks.py)、[0008 内容迁移](backend/alembic/versions/0008_generation_content.py)、[0009 审核迁移](backend/alembic/versions/0009_review_and_publish.py) 和 [0010 接收平台迁移](backend/alembic/versions/0010_processing_authorization_recipients.py)。旧视频的时长保留为 `NULL`。在独立的本地测试库运行 `python -m alembic upgrade head` 后，用 `python -m alembic current --check-heads` 检查版本。
 - 测试通过 `create_app(generation_processor=partial(run_generation, asr=asr, llm=llm))` 注入模拟服务。默认启动不启用模拟服务。未配置处理器时，满足受理条件的生成请求返回 `503 VIDEO_SERVICE_UNAVAILABLE`，不创建任务。
 - 首次生成和原视频重试共用 [`run_generation`](backend/app/generation_runner.py)。任务模块在受理事务提交后派发请求，处理器在提取音频前按任务绑定的授权 ID 核对完整范围，在发送音频、发送字幕前分别核对当前尝试并调用 `check_send`。续签只对新尝试生效。
 - 字幕、章节标题和摘要包含 NUL 字符时，整批结果校验失败。含 NUL 的字幕不会发送给章节生成服务。服务超时、调用异常和结果校验失败时，警告日志仅记录任务 ID、服务类型、失败类别和耗时，不记录课程内容、凭据或原始异常。
