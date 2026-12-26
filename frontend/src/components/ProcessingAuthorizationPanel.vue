@@ -1,199 +1,151 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
-import {
-  ApiError, confirmProcessingAuthorization, getProcessingAuthorization, revokeProcessingAuthorization,
-  type CourseVideo, type ProcessingAuthorization, type ProcessingAuthorizationInput, type ProcessingPurpose,
-} from '../api'
+import type { VideoGeneration } from '../videoGeneration'
 
-const props = defineProps<{ video: CourseVideo; checking: boolean }>()
-const emit = defineEmits<{ sessionExpired: []; accessDenied: [] }>()
-const requests = new AbortController()
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
-const categoryLabels = { audio: '音频', subtitle_text: '字幕文本' }
-const purposeLabels: Record<ProcessingPurpose, string> = {
-  subtitle_generation: '仅生成字幕',
-  subtitle_and_chapter_generation: '生成字幕、章节和摘要',
-}
-const authorization = defineModel<ProcessingAuthorization | null>({ required: true })
-const busy = ref(false)
-const loaded = ref(false)
-const error = ref('')
-const feedback = ref('')
-const allowLlm = ref(false)
-const categories = ref<ProcessingAuthorizationInput['data_categories']>([])
-const purpose = ref<ProcessingPurpose | ''>('')
+const props = defineProps<{ generation: VideoGeneration; start: boolean }>()
+const emit = defineEmits<{ cancel: []; done: [] }>()
+const full = ref(true)
 const expires = ref('')
 const reviewed = ref(false)
-const scopeError = computed(() => {
-  if (!categories.value.includes('audio')) return '授权 ASR 时须允许发送音频。'
-  if (allowLlm.value && !categories.value.includes('subtitle_text')) return '授权 LLM 时须允许发送字幕文本。'
-  return ''
-})
-const savedPurpose = computed(() => {
-  const value = authorization.value?.purpose
-  return Object.entries(purposeLabels).find(([code]) => code === value)?.[1]
-})
-
-function showError(failure: unknown): void {
-  if (requests.signal.aborted) return
-  if (failure instanceof ApiError) {
-    if (failure.status === 401) {
-      emit('sessionExpired')
-      return
-    }
-    if (failure.status === 403 && failure.code === 'ORIGIN_FORBIDDEN') {
-      error.value = '请求来源校验失败，请从系统入口重新打开页面。'
-      return
-    }
-    if (failure.status === 403 && failure.code === 'FORBIDDEN') {
-      emit('accessDenied')
-      return
-    }
-    if (failure.status === 403 || failure.status === 404) {
-      loaded.value = false
-      authorization.value = null
-      error.value = failure.status === 403 ? '无法操作本视频的外发授权。' : '本课已找不到该视频。'
-      return
-    }
-    if (failure.status === 422) {
-      error.value = '请检查数据范围、处理目的和截止时间。'
-      return
-    }
-  }
-  error.value = '外发授权服务暂不可用，请重试。'
-}
-
-defineExpose({ busy })
-watch(() => props.checking, checking => {
-  if (checking) feedback.value = error.value = ''
+const error = ref('')
+const sending = defineModel<boolean>('sending', { required: true })
+const busy = computed(() => props.generation.busy || sending.value)
+const submitLabel = computed(() => {
+  if (sending.value) return '正在提交…'
+  if (!props.start) return '仅保存授权'
+  return props.generation.attempt ? '确认授权并重试' : '确认授权并开始生成'
 })
 
-async function readAuthorization(): Promise<void> {
-  busy.value = true
+watch([full, expires], () => {
+  reviewed.value = false
   error.value = ''
-  feedback.value = ''
-  try {
-    const record = await getProcessingAuthorization(props.video.courseId, props.video.id, requests.signal)
-    if (requests.signal.aborted) return
-    authorization.value = record
-    loaded.value = true
-  } catch (failure) {
-    showError(failure)
-  } finally {
-    busy.value = false
-  }
-}
+})
 
-async function submit(): Promise<void> {
-  if (props.checking || busy.value || !loaded.value || !reviewed.value || scopeError.value || !purpose.value) return
+async function submit() {
+  if (busy.value || !reviewed.value) return
   const deadline = expires.value ? new Date(expires.value) : null
   if (deadline && !(deadline.getTime() > Date.now())) {
-    error.value = '截止时间须晚于当前时间。'
+    error.value = '请设置晚于当前时间的截止时间，或清空该项。'
     return
   }
-  busy.value = true
+  sending.value = true
   error.value = ''
-  feedback.value = ''
+  const until = deadline?.toISOString() ?? null
   try {
-    const record = await confirmProcessingAuthorization(props.video.courseId, props.video.id, {
-      services: allowLlm.value ? ['asr', 'llm'] : ['asr'],
-      data_categories: categories.value,
-      purpose: purpose.value,
-      valid_until: deadline?.toISOString() ?? null,
-    })
-    if (requests.signal.aborted) return
-    authorization.value = record
-    reviewed.value = false
-    feedback.value = '已保存外发授权。'
-  } catch (failure) {
-    showError(failure)
+    if (props.start) {
+      await props.generation.authorizeAndStart(until)
+      if (props.generation.attempt?.progress === 'processing' && !props.generation.error) emit('done')
+    } else if (await props.generation.saveAuthorization(full.value, until)) {
+      emit('done')
+    }
   } finally {
-    busy.value = false
+    reviewed.value = false
+    sending.value = false
   }
 }
-
-async function revoke(): Promise<void> {
-  if (props.checking || busy.value || !authorization.value) return
-  busy.value = true
-  error.value = ''
-  feedback.value = ''
-  try {
-    await revokeProcessingAuthorization(props.video.courseId, props.video.id)
-    if (requests.signal.aborted) return
-    authorization.value = null
-    reviewed.value = false
-    feedback.value = '已撤销外发授权。'
-  } catch (failure) {
-    showError(failure)
-  } finally {
-    busy.value = false
-  }
-}
-
-onMounted(readAuthorization)
-onBeforeUnmount(() => requests.abort())
 </script>
 
 <template>
-  <section class="authorization-panel" aria-labelledby="processing-authorization-title" :aria-busy="busy">
-    <h4 id="processing-authorization-title">外发授权</h4>
-    <p v-if="error" class="feedback-error" role="alert">{{ error }}</p>
-    <p v-if="feedback" class="feedback-success" role="status">{{ feedback }}</p>
-    <template v-if="loaded">
-      <p v-if="authorization">
-        已授权 {{ authorization.services.map(service => service.toUpperCase()).join('、') }}
-        处理{{ authorization.data_categories.map(category => categoryLabels[category]).join('、') }}。
-        {{ authorization.valid_until ? `有效至 ${dateFormat.format(new Date(authorization.valid_until))}。` : '未设截止时间。' }}
-        处理目的：{{ savedPurpose ?? authorization.purpose }}
-      </p>
-      <p v-if="authorization && !savedPurpose">旧授权用途需重新确认后才能用于外发。</p>
-      <p v-if="!authorization">当前无有效授权。</p>
-      <form @submit.prevent="submit">
-        <fieldset :disabled="busy || checking">
-          <legend>本次外发范围</legend>
-          <label class="checkbox-row"><input v-model="allowLlm" type="checkbox"> 同时授权 LLM（默认仅 ASR）</label>
-          <label class="checkbox-row"><input v-model="categories" type="checkbox" value="audio"> 允许发送音频</label>
-          <label class="checkbox-row"><input v-model="categories" type="checkbox" value="subtitle_text"> 允许发送字幕文本</label>
-          <p v-if="scopeError" class="scope-hint" role="status">{{ scopeError }}</p>
-          <label class="field">
-            处理目的
-            <select v-model="purpose" required>
-              <option value="" disabled>选择处理目的</option>
-              <option v-for="(label, code) in purposeLabels" :key="code" :value="code">{{ label }}</option>
-            </select>
-          </label>
-          <label>截止时间（本地时间，可选） <input v-model="expires" type="datetime-local"></label>
-          <label class="checkbox-row">
-            <input v-model="reviewed" type="checkbox" required>
-            <span>我已核对素材来源、授权与隐私要求、学校规定和接收服务条款。</span>
-          </label>
-        </fieldset>
-        <div class="authorization-actions">
-          <button class="primary compact" type="submit"
-                  :disabled="busy || checking || !reviewed || !!scopeError || !purpose">
-            {{ authorization ? '更新授权' : '确认授权' }}
-          </button>
-          <button v-if="authorization" class="link" type="button" :disabled="busy || checking" @click="revoke">撤销授权</button>
+  <form class="authorization-panel" :aria-busy="busy" @submit.prevent="submit">
+    <label v-if="!start" class="field">
+      授权用途
+      <select v-model="full" :disabled="busy">
+        <option :value="true">生成字幕、章节和摘要</option>
+        <option :value="false">仅语音识别</option>
+      </select>
+    </label>
+    <p v-if="!full" class="hint">只保存语音识别授权，暂不生成字幕和章节。</p>
+    <p class="intro">原视频保留在课程中，仅发送以下内容。</p>
+    <ul class="recipients">
+      <li>
+        <span class="icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 10v4m4-9v14m5-17v20M17 6v12m4-8v4"/>
+          </svg>
+        </span>
+        <div>
+          <strong>阿里云百炼</strong>
+          <p>接收视频中的音频，用于语音识别。</p>
         </div>
-      </form>
-    </template>
-    <p v-else-if="busy" role="status">正在读取外发授权…</p>
-    <button v-else class="link" type="button" @click="readAuthorization">重新读取授权</button>
-  </section>
+      </li>
+      <li v-if="full">
+        <span class="icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <rect x="3" y="4" width="18" height="16" rx="3"/>
+            <path d="M7 11h2m4 0h4M7 15h6m3 0h1"/>
+          </svg>
+        </span>
+        <div>
+          <strong>同济大学 AI 平台</strong>
+          <p>接收带序号的字幕文本，用于校正字幕、划分章节和生成摘要。</p>
+        </div>
+      </li>
+    </ul>
+    <details>
+      <summary>授权期限<span>{{ expires ? '至 ' + expires.replace('T', ' ') : '不设截止时间' }}</span></summary>
+      <label class="field">
+        截止时间（本地时间，可选）
+        <input v-model="expires" type="datetime-local" :disabled="busy">
+      </label>
+    </details>
+    <label class="consent">
+      <input v-model="reviewed" type="checkbox" required :disabled="busy">
+      <span>我已核对素材来源与授权、隐私要求、学校规定及平台条款，同意按上述范围处理本视频。</span>
+    </label>
+    <p v-if="error || generation.authorizationError" class="error" role="alert">
+      {{ error || generation.authorizationError }}
+    </p>
+    <div class="buttons">
+      <button class="secondary" type="button" :disabled="sending" @click="emit('cancel')">取消</button>
+      <button class="primary" type="submit" :disabled="busy || !reviewed">{{ submitLabel }}</button>
+    </div>
+  </form>
 </template>
 
 <style scoped>
-.authorization-panel { border: var(--border); border-radius: var(--radius); padding: var(--s4); background: var(--surface); }
-.authorization-actions { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: baseline; }
-h4 { margin: 0; overflow-wrap: anywhere; }
-p { overflow-wrap: anywhere; }
-fieldset { display: grid; gap: var(--s2); padding: var(--s3); border: var(--border); min-width: 0; }
-input[type='datetime-local'] { max-width: 100%; }
-.checkbox-row { display: flex; align-items: flex-start; gap: var(--s2); }
-.checkbox-row input { width: 1rem; height: 1rem; min-height: 0; margin: .18rem 0 0; padding: 0; flex: none; }
-.scope-hint { color: var(--muted); font-size: var(--text-sm); }
-.authorization-actions { margin-block-start: var(--s3); }
-.feedback-error { color: var(--error); }
-.feedback-success { color: var(--success); }
+.authorization-panel { display: grid; gap: var(--s4); min-width: 0; }
+.intro { color: var(--muted); }
+.recipients {
+  padding: 0 var(--s4);
+  background: var(--canvas);
+  border: var(--border);
+  border-radius: var(--radius);
+  list-style: none;
+}
+li { display: flex; gap: var(--s3); padding: var(--s4) 0; }
+li + li { border-top: var(--border); }
+li p { color: var(--muted); margin-top: var(--s1); }
+.icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+svg { width: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+summary { font-weight: 600; }
+summary span { margin-inline-start: var(--s3); color: var(--muted); font-size: var(--text-xs); font-weight: normal; }
+details .field { margin-top: var(--s3); }
+.consent { display: flex; align-items: flex-start; gap: var(--s2); font-weight: 400; cursor: pointer; }
+.consent input {
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  padding: 0;
+  margin: .2rem 0 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.buttons { display: flex; gap: var(--s3); justify-content: flex-end; padding-top: var(--s1); }
+.authorization-panel .error { margin: 0; }
+@media (max-width: 400px) {
+  .buttons { gap: var(--s2); }
+  .buttons button { padding-inline: var(--s3); }
+  .recipients { padding-inline: var(--s3); }
+  li { gap: var(--s2); padding-block: var(--s3); }
+}
 </style>
