@@ -101,7 +101,8 @@ defineExpose({ canLeave })
     </button>
   </div>
   <slot name="notice" />
-  <p v-if="teacher && active !== 'videos' && videos?.uploadNotice" role="status" class="upload-notice">
+  <p v-if="teacher && active !== 'videos' && videos?.uploadNotice" class="upload-notice"
+     :role="videos.uploadError ? 'alert' : 'status'" :class="{ error: videos.uploadError }">
     {{ videos.uploadNotice }}
     <button type="button" class="link" @click="select('videos')">查看视频</button>
   </p>

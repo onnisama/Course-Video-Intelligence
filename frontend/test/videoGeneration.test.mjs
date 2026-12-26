@@ -222,6 +222,7 @@ test('课程内限制并发，同一待处理行只排一次，已离开视口�
 
 const emptyScope = { authorization: null }
 const saved = { ...grant, authorization_id: 'saved-authorization' }
+const partial = { ...saved, services: ['asr'], data_categories: ['audio'], purpose: 'subtitle_generation' }
 const freshTask = { task_id: 'new-task', attempt_no: 1 }
 const writeCalls = calls => calls.filter(c => !c.startsWith('GET'))
 
@@ -256,10 +257,12 @@ test('失败后重新授权直接重试原视频，保留教师设定的期限',
 })
 
 test('只保存语音识别授权和撤销都不创建生成任务', async t => {
-  const partial = { ...saved, services: ['asr'], data_categories: ['audio'], purpose: 'subtitle_generation' }
-  const { state, calls, bodies } = setup(t, [draft, emptyScope, partial, new Response(null, { status: 204 })])
+  const { state, calls, bodies } = setup(t, [
+    draft, emptyScope, draft, emptyScope, partial, new Response(null, { status: 204 }),
+  ])
   await state.refresh()
   assert.equal(await state.saveAuthorization(false, null), true)
+  assert.deepEqual(calls.slice(2), ['GET generation', 'GET processing-authorization', 'POST processing-authorization'])
   assert.equal(state.allowed, false)
   assert.deepEqual(bodies, [{
     services: ['asr'], data_categories: ['audio'], purpose: 'subtitle_generation', valid_until: null,
@@ -286,6 +289,8 @@ test('授权保存失败或回执无法确认时停止，不提交生成', async
   await state.refresh()
   await state.authorizeAndStart(null)
   assert.match(state.authorizationError, /未保存/)
+  state.clearAuthorizationError()
+  assert.equal(state.authorizationError, '')
   await state.authorizeAndStart(null)
   assert.match(state.error, /授权结果待核对/)
   assert.deepEqual(writeCalls(calls), ['POST processing-authorization', 'POST processing-authorization'])
@@ -298,6 +303,7 @@ test('授权写入后若被撤销，即使是同一视频也不继续生成', as
   assert.deepEqual(writeCalls(calls), ['POST processing-authorization'])
   assert.equal(state.allowed, false)
   assert.match(state.problem, /失效/)
+  assert.match(state.rejection, /失效/)
 })
 
 test('保存后另一份有效授权取代教师刚确认的记录，停止自动提交', async t => {
@@ -317,11 +323,133 @@ test('授权保存后生成服务不可用，刷新后可以沿用授权而不�
   ])
   await state.refresh()
   await state.authorizeAndStart(null)
-  assert.match(state.error, /暂时不可用/)
+  assert.match(state.error, /新授权已保存.*暂时不可用/)
   assert.equal(state.allowed, false)
   await state.refresh()
   assert.ok(state.allowed)
   await state.submit()
   assert.deepEqual(writeCalls(calls), ['POST processing-authorization', 'POST generation', 'POST generation'])
   assert.equal(state.progress, '处理中')
+})
+
+test('确认后授权降级为仅语音识别，提示范围不足并停止生成', async t => {
+  const { state, calls } = setup(t, [draft, emptyScope, draft, emptyScope, saved, draft, partial])
+  await state.refresh()
+  await state.authorizeAndStart(null)
+  assert.match(state.rejection, /未覆盖章节和摘要.*未提交/)
+  assert.equal(state.needsAuthorization, true)
+  assert.deepEqual(writeCalls(calls), ['POST processing-authorization'])
+})
+
+for (const [code, message] of [
+  ['AUTHORIZATION_EXPIRED', /过期/],
+  ['AUTHORIZATION_MISSING', /未找到有效的外发授权/],
+  ['AUTHORIZATION_SCOPE_INSUFFICIENT', /范围不足.*接收方和数据用途/],
+]) {
+  test('重新授权后重试被拒，保留供弹窗展示的原因 ' + code, async t => {
+    const { state, calls } = setup(t, [
+      failed, emptyScope, failed, emptyScope, saved, failed, saved, denied(409, code),
+    ])
+    await state.refresh()
+    await state.authorizeAndStart(null)
+    assert.equal(state.needsAuthorization, true)
+    assert.match(state.rejection, message)
+    assert.deepEqual(writeCalls(calls), ['POST processing-authorization', 'POST generation/retry'])
+  })
+}
+
+test('写授权被拒时，等待课程权限复核期间仍有可见错误', async t => {
+  const { state, events, calls } = setup(t, [draft, emptyScope, draft, emptyScope, denied(403, 'FORBIDDEN')])
+  await state.refresh()
+  await state.authorizeAndStart(null)
+  assert.deepEqual(events, ['accessDenied'])
+  assert.match(state.error, /没有处理该视频的权限/)
+  assert.equal(state.canManage, false)
+  assert.deepEqual(writeCalls(calls), ['POST processing-authorization'])
+})
+
+for (const step of ['进度', '授权']) {
+  test(step + '查询返回 503 时禁止管理，重新查询成功后恢复', async t => {
+    const { state, calls } = setup(t, [
+      draft, saved, ...(step === '授权' ? [draft] : []), denied(503, 'VIDEO_SERVICE_UNAVAILABLE'), draft, saved,
+    ])
+    await state.refresh()
+    assert.equal(state.canManage, true)
+    state.setOpen(true)
+    await flush()
+    assert.match(state.error, /暂时不可用/)
+    assert.equal(state.canManage, false)
+    assert.equal(state.scopeLoaded, false)
+    assert.equal(state.scope, null)
+    if (step === '进度') assert.equal(state.status, null)
+    assert.equal(await state.saveAuthorization(false, null), false)
+    assert.equal(await state.revokeAuthorization(), false)
+    await state.refresh()
+    assert.equal(state.canManage, true)
+    assert.deepEqual(writeCalls(calls), [])
+  })
+}
+
+test('撤销未返回时保持写入状态，避免重复撤销或刷新覆盖', async t => {
+  const pending = Promise.withResolvers()
+  const { state, calls } = setup(t, [processing, saved, () => pending.promise])
+  state.setOpen(true)
+  await flush()
+  const request = state.revokeAuthorization()
+  await flush()
+  assert.equal(state.canManage, false)
+  assert.equal(state.authorizing, true)
+  state.invalidate()
+  await state.refresh()
+  assert.equal(await state.revokeAuthorization(), false)
+  assert.equal(state.authorizing, true)
+  assert.equal(state.error, '')
+  pending.resolve(new Response(null, { status: 204 }))
+  assert.equal(await request, true)
+  assert.equal(state.authorizing, false)
+  assert.equal(state.scope, null)
+  assert.deepEqual(calls, ['GET generation', 'GET processing-authorization', 'DELETE processing-authorization'])
+})
+
+test('列表刷新会清除重试冲突，自动复查不会清除提示', async t => {
+  const { state } = setup(t, [
+    failed, saved, failed, saved, denied(409, 'TASK_NOT_RETRYABLE'), failed, saved, failed, saved,
+  ])
+  state.setVisible(true)
+  await flush()
+  await state.submit()
+  assert.match(state.error, /当前无法重试/)
+  state.invalidate()
+  await flush()
+  assert.equal(state.error, '')
+  assert.equal(state.allowed, true)
+})
+
+test('仅保存授权前发现另一页面已开始生成，不覆盖运行中的授权', async t => {
+  const { state, calls } = setup(t, [failed, saved, processing])
+  await state.refresh()
+  assert.equal(await state.saveAuthorization(false, null), false)
+  assert.equal(state.progress, '处理中')
+  assert.match(state.error, /未修改授权/)
+  assert.deepEqual(calls, ['GET generation', 'GET processing-authorization', 'GET generation'])
+})
+
+test('仅保存授权前发现另一页面更新了授权，不覆盖新记录', async t => {
+  const { state, calls } = setup(t, [draft, saved, draft, { ...saved, authorization_id: 'other' }])
+  await state.refresh()
+  assert.equal(await state.saveAuthorization(false, null), false)
+  assert.match(state.error, /授权已变化/)
+  assert.equal(state.scope.authorization_id, 'other')
+  assert.deepEqual(writeCalls(calls), [])
+})
+
+test('授权成功后重试冲突，提示保存结果并允许刷新核对', async t => {
+  const { state, calls } = setup(t, [
+    failed, emptyScope, failed, emptyScope, saved, failed, saved,
+    denied(409, 'TASK_NOT_RETRYABLE'), failed, saved,
+  ])
+  await state.refresh()
+  await state.authorizeAndStart(null)
+  assert.match(state.error, /新授权已保存.*当前无法重试/)
+  assert.deepEqual(writeCalls(calls), ['POST processing-authorization', 'POST generation/retry'])
 })

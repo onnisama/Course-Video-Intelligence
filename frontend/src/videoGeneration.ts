@@ -61,6 +61,8 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
   const error = computed(() => failure.value || scopeFailure.value || conflict.value)
   const action = computed(() => submitting.value ? '正在提交…' : attempt.value ? '使用原视频重试' : '生成字幕与章节')
   const actionable = computed(() => canStart(status.value) && scopeLoaded.value && !error.value)
+  const canManage = computed(() => !!status.value && scopeLoaded.value && !error.value &&
+    attempt.value?.progress !== 'processing')
   const allowed = computed(() => actionable.value && !problem.value)
   const needsAuthorization = computed(() => actionable.value && !!problem.value)
   const busy = computed(() => reading.value || submitting.value || authorizing.value)
@@ -89,10 +91,14 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
     checkExpiry()
   }
 
-  function uncertain() {
+  function forgetScope() {
+    setScope(null)
     scopeLoaded.value = false
+  }
+
+  function uncertain() {
+    forgetScope()
     scopeFailure.value = '授权结果待核对，请重新查询。'
-    setAuthorizing(false)
   }
 
   function schedule() {
@@ -130,6 +136,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
   function invalidate() {
     if (disposed || submitting.value || authorizing.value) return
     cancelRead()
+    conflict.value = ''
     status.value = null
     publication.value = undefined
     clearTimeout(poll)
@@ -158,7 +165,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
   }
 
   // 列表和详情使用同一份任务快照。提交前复查用户看到的那一次任务和最新授权。
-  async function update(mode: 'automatic' | 'open' | 'refresh' | 'submit', expectedAuthorization?: string) {
+  async function update(mode: 'automatic' | 'open' | 'refresh' | 'authorize' | 'submit', expectedAuthorization?: string) {
     const start = mode === 'submit'
     if (disposed || busy.value || (start && !allowed.value)) return
     clearTimeout(poll)
@@ -184,7 +191,11 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
       if (previous?.task_id !== attempt.value?.task_id || previous?.progress !== attempt.value?.progress) {
         conflict.value = ''
       }
-      if (canStart(status.value) || (open && (mode !== 'automatic' || !scopeLoaded.value))) {
+      if (mode === 'authorize' && attempt.value?.progress === 'processing') {
+        conflict.value = '任务已变化，视频正在处理，未修改授权。'
+        return
+      }
+      if (mode === 'authorize' || canStart(status.value) || (open && (mode !== 'automatic' || !scopeLoaded.value))) {
         step = 'scope'
         const record = await getProcessingAuthorization(video.courseId, video.id, signal)
         signal.throwIfAborted()
@@ -192,8 +203,8 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
           throw new Error('外发授权范围无效')
         }
         setScope(record)
-        if (start && !permitsGeneration(record, Date.now())) {
-          if (!record) rejection.value = '外发授权已失效，本次未提交。'
+        if (start && problem.value) {
+          rejection.value = record ? problem.value + '本次未提交，请重新确认。' : '外发授权已失效，本次未提交。'
           return
         }
         if (expectedAuthorization && record?.authorization_id !== expectedAuthorization) {
@@ -201,7 +212,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
           return
         }
       }
-      if (!start) return
+      if (!start) return true
       step = 'submit'
       const accepted = await api.start(previous?.progress === 'failed', signal)
       signal.throwIfAborted()
@@ -213,6 +224,8 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
     } catch (error) {
       if (disposed || request !== current) return
       if (step === 'status') status.value = null
+      if (step !== 'submit') forgetScope()
+      const saved = step === 'submit' && expectedAuthorization ? '新授权已保存。' : ''
       if (error instanceof ApiError) {
         if (error.status === 401) {
           status.value = null
@@ -229,26 +242,29 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
         }
         if (error.code?.startsWith('AUTHORIZATION_')) {
           setScope(null)
-          rejection.value = error.code === 'AUTHORIZATION_EXPIRED' ? '外发授权已过期。' : '授权已失效或范围不足，请重新确认。'
+          if (error.code === 'AUTHORIZATION_EXPIRED') rejection.value = '外发授权已过期，请重新确认。'
+          else if (error.code === 'AUTHORIZATION_MISSING') rejection.value = '未找到有效的外发授权，请重新确认。'
+          else if (error.code === 'AUTHORIZATION_SCOPE_INSUFFICIENT') {
+            rejection.value = '外发授权范围不足，请核对接收方和数据用途后重新确认。'
+          } else rejection.value = '外发授权校验失败，请重新确认。'
           return
         }
         if (error.status === 404 || error.code === 'VIDEO_SERVICE_UNAVAILABLE') {
-          failure.value = error.status === 404 ? '本课已找不到该视频。' : '视频处理服务暂时不可用，请稍后重新查询。'
+          failure.value = error.status === 404 ? '本课已找不到该视频。' : saved + '视频处理服务暂时不可用，请稍后重新查询。'
           return
         }
         if (step === 'submit' && error.status === 409) {
-          conflict.value = error.code === 'TASK_NOT_RETRYABLE'
+          conflict.value = saved + (error.code === 'TASK_NOT_RETRYABLE'
             ? '当前无法重试，请核对原视频和任务状态。'
-            : '任务已变化，请核对最新进度。'
+            : '任务已变化，请核对最新进度。')
           recheck = true
           return
         }
       }
       if (step === 'scope') {
-        scopeLoaded.value = false
         scopeFailure.value = '外发授权查询失败，请重新查询。'
       } else {
-        failure.value = step === 'submit' ? '提交结果待核对，请先刷新进度。' : '进度查询失败，请重新查询。'
+        failure.value = step === 'submit' ? saved + '提交结果待核对，请先刷新进度。' : '进度查询失败，请重新查询。'
       }
     } finally {
       clearTimeout(timeout)
@@ -263,7 +279,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
 
   // 单独保存和撤销只改变授权。生成操作必须由教师明确发起。
   async function writeAuthorization(input: ProcessingAuthorizationInput | null) {
-    if (disposed || busy.value || !scopeLoaded.value) return false
+    if (disposed || busy.value || !status.value || !scopeLoaded.value) return false
     if (input?.valid_until != null && !(Date.parse(input.valid_until) > Date.now())) {
       authorizationError.value = '请设置晚于当前时间的截止时间。'
       return false
@@ -291,8 +307,10 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
       if (disposed) return false
       if (error instanceof ApiError) {
         if (error.status === 401) options.sessionExpired()
-        else if (error.status === 403 && error.code === 'FORBIDDEN') options.accessDenied()
-        else if (error.status === 422) authorizationError.value = '授权未保存，请核对截止时间后再试。'
+        else if (error.status === 403 && error.code === 'FORBIDDEN') {
+          failure.value = '没有处理该视频的权限。'
+          options.accessDenied()
+        } else if (error.status === 422) authorizationError.value = '授权未保存，请核对授权范围和截止时间后再试。'
         else if (error.status === 403 || error.status === 404) {
           failure.value = '无法修改此视频的授权，请刷新课程并检查权限。'
         } else uncertain()
@@ -303,19 +321,24 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
     }
   }
 
-  // 先避免用旧页面替换其他人刚保存的授权。写入后再次校验该任务与新授权，复用原有提交路径。
-  async function authorizeAndStart(validUntil: string | null) {
-    if (disposed || busy.value || !needsAuthorization.value) return
+  // 两个保存入口都要复查。覆盖授权会撤销原记录，可能中断另一页面刚启动的任务。
+  async function saveAuthorization(full: boolean, validUntil: string | null, start = false) {
+    if (disposed || busy.value || !canManage.value || (start && !needsAuthorization.value)) return false
     const target = last
+    const originalStatus = status.value?.video_status
     const originalId = expired.value ? undefined : scope.value?.authorization_id
-    await update('refresh')
-    if (disposed || error.value) return
-    if (!needsAuthorization.value || target?.task_id !== last?.task_id ||
+    if (!await update('authorize') || disposed || error.value) return false
+    if (!canManage.value || (start && !needsAuthorization.value) ||
+        originalStatus !== status.value?.video_status || target?.task_id !== last?.task_id ||
         target?.attempt_no !== last?.attempt_no || originalId !== scope.value?.authorization_id) {
-      conflict.value = '任务或授权已变化，请核对后再操作。'
-      return
+      conflict.value = '任务或授权已变化，未修改授权，请核对后再操作。'
+      return false
     }
-    if (!await writeAuthorization(authorizationInput(true, validUntil))) return
+    return writeAuthorization(authorizationInput(full, validUntil))
+  }
+
+  async function authorizeAndStart(validUntil: string | null) {
+    if (!await saveAuthorization(true, validUntil, true)) return
     await update('submit', scope.value?.authorization_id)
   }
 
@@ -330,8 +353,8 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
     status, publication, scope, scopeLoaded, rejection, checked, reading, submitting, authorizing,
     progress, reason, problem, expired, allowed, needsAuthorization, busy, attempt, action, error, authorizeAndStart,
     refresh: () => update('refresh'), submit: () => update('submit'),
-    authorizationError,
-    saveAuthorization: (full: boolean, until: string | null) => writeAuthorization(authorizationInput(full, until)),
+    authorizationError, canManage, saveAuthorization,
+    clearAuthorizationError: () => { authorizationError.value = '' },
     revokeAuthorization: () => writeAuthorization(null),
     setVisible, setOpen, setScope, setAuthorizing, uncertain, invalidate, dispose,
   })

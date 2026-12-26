@@ -36,7 +36,7 @@ async function revoke() {
     <p v-if="generation.error" class="error" role="alert">{{ generation.error }}</p>
     <p v-if="generation.rejection" class="guide" role="status">{{ generation.rejection }}</p>
     <div v-if="reviewAction">
-      <button class="primary" type="button" :disabled="uploading" @click="emit('review')">{{ reviewAction }}</button>
+      <button class="primary" type="button" :disabled="uploading || generation.authorizing" @click="emit('review')">{{ reviewAction }}</button>
     </div>
     <p v-else-if="generation.attempt?.progress === 'processing'" class="hint">
       生成完成后可在视频列表审核内容。关闭详情不会中断生成。
@@ -51,7 +51,7 @@ async function revoke() {
         {{ generation.attempt ? '重新授权' : '生成字幕与章节' }}
       </button>
     </div>
-    <section v-if="generation.scopeLoaded" class="authorization" aria-label="外发授权">
+    <section v-if="generation.status && generation.scopeLoaded" class="authorization" aria-label="外发授权">
       <h3>外发授权</h3>
       <p>{{ scopeLabel }}<span v-if="generation.scope && !generation.expired" class="hint">
         · {{ generation.scope.valid_until ? '有效至 ' + dateFormat.format(new Date(generation.scope.valid_until)) : '不设截止时间' }}
@@ -60,11 +60,13 @@ async function revoke() {
         <p class="guide">撤销后将停止后续外发。再次生成时需重新授权。</p>
         <div class="controls">
           <button class="link" type="button" :disabled="generation.authorizing" @click="confirmRevoke = false">取消</button>
-          <button class="link revoke" type="button" :disabled="generation.busy" @click="revoke">确认撤销</button>
+          <button class="link revoke" type="button" :disabled="generation.busy" @click="revoke">
+            {{ generation.authorizing ? '正在撤销…' : '确认撤销' }}
+          </button>
         </div>
       </template>
       <div v-else class="controls">
-        <button v-if="generation.attempt?.progress !== 'processing'" type="button" class="link"
+        <button v-if="generation.canManage" type="button" class="link"
                 :disabled="generation.busy" @click="emit('manage')">管理授权</button>
         <button v-if="generation.scope && !generation.expired" type="button" class="link revoke"
                 :disabled="generation.busy" @click="confirmRevoke = true">撤销授权</button>

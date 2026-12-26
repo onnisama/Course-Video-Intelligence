@@ -37,6 +37,7 @@ const generation = props.teacher ? createVideoGeneration(props.video, {
   sessionExpired: () => emit('sessionExpired'),
   accessDenied: () => emit('accessDenied'),
 }) : null
+const blockClose = computed(() => sending.value || generation?.authorizing)
 const publication = computed(() => generation?.publication ?? props.video.status)
 const reviewAction = computed(() => {
   if (publication.value === 'published') return '查看视频'
@@ -93,11 +94,6 @@ function proceed() {
 function closeDetails() {
   panel.value = undefined
   generation?.setOpen(false)
-  if (generation?.authorizing) {
-    // 关闭抽屉不会撤回已发送的授权变更，等写入完成后再判断能否生成。
-    generation.uncertain()
-    generation.invalidate()
-  }
   if (document.activeElement === document.body) row.value?.querySelector<HTMLButtonElement>('.video-actions button:enabled')?.focus()
 }
 </script>
@@ -151,10 +147,10 @@ function closeDetails() {
         </div>
         <dialog v-if="panel" ref="drawer" :class="{ compact: panel !== 'details' }"
                 :aria-labelledby="'video-detail-' + video.id" @close="closeDetails"
-                @cancel="sending && $event.preventDefault()">
+                @cancel="blockClose && $event.preventDefault()">
           <header>
             <h2 :id="'video-detail-' + video.id" tabindex="-1">{{ panelTitle }}</h2>
-            <button class="link" type="button" autofocus :disabled="sending" @click="drawer?.close()">关闭</button>
+            <button class="link" type="button" autofocus :disabled="blockClose" @click="drawer?.close()">关闭</button>
           </header>
           <h3 class="video-name">{{ video.title }}</h3>
           <template v-if="panel === 'details'">

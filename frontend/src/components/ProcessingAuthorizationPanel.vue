@@ -11,6 +11,8 @@ const reviewed = ref(false)
 const error = ref('')
 const sending = defineModel<boolean>('sending', { required: true })
 const busy = computed(() => props.generation.busy || sending.value)
+const message = computed(() => error.value || props.generation.authorizationError ||
+  (props.start ? props.generation.rejection : ''))
 const submitLabel = computed(() => {
   if (sending.value) return '正在提交…'
   if (!props.start) return '仅保存授权'
@@ -20,6 +22,7 @@ const submitLabel = computed(() => {
 watch([full, expires], () => {
   reviewed.value = false
   error.value = ''
+  props.generation.clearAuthorizationError()
 })
 
 async function submit() {
@@ -93,9 +96,7 @@ async function submit() {
       <input v-model="reviewed" type="checkbox" required :disabled="busy">
       <span>我已核对素材来源与授权、隐私要求、学校规定及平台条款，同意按上述范围处理本视频。</span>
     </label>
-    <p v-if="error || generation.authorizationError" class="error" role="alert">
-      {{ error || generation.authorizationError }}
-    </p>
+    <p v-if="message" class="error" role="alert">{{ message }}</p>
     <div class="buttons">
       <button class="secondary" type="button" :disabled="sending" @click="emit('cancel')">取消</button>
       <button class="primary" type="submit" :disabled="busy || !reviewed">{{ submitLabel }}</button>
