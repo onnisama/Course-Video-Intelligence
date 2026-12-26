@@ -703,6 +703,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改并采纳。
 - **修改或拒绝说明：** 软件测试复现了重试请求等待锁期间误用新失败状态的问题。增加锁前快照和锁内核对，重试只针对请求开始时已失败的那次尝试。C 的处理器通过进程内注入接入，未接入时符合受理条件的请求返回 503 且不建任务。实际 #86 媒体处理和教师端进度界面待联调。
 
+##### AI-A-035｜补齐生成批次完整性校验、A-06/A-08 边界及真实 PostgreSQL 并发回归
+
+- **日期：** 2026-12-26
+- **项目阶段：** v0.2 内容结构化、审核与发布
+- **AI 工具及模型：** Antigravity
+- **使用目的：** 同步最新 `dev`（含 PR #97），补齐成员 A 主责模块在详细设计 `生成任务管理.md §3.4`、`A-06`、`A-08` 与 `测试计划.md` `ADV-03`/`ADV-05` 中的代码与测试缺口。
+- **输入内容摘要：** `origin/dev`（`136ac84`）的 `generation_worker.py`、`generation_tasks.py`、`processing_authorization.py`、`generation_runner.py`、`models.py` 与既有测试，`origin/main`（PR #98）的 `生成任务管理.md` 与 `测试计划.md`。所有测试均使用合成数据与隔离临时 Schema。
+- **AI 产出：** 增强 `generation_worker._verify_batch`（新增 `_valid_text` 拦截非字符串/NUL/UTF-8 孤立代理项并校验章节标题 1–200 字、摘要 1–2000 字，查询改为按 `generation_task_id` 与 `video_id` 双向检查混批）；扩展 `test_generation_tasks.py` 中的 `A-06` 双路径边界（含章节单表混批与 `_valid_text` 单测）及 `A-08` 空文件/存储不可用/查询 DB 失败用例；新增 `test_generation_postgres.py`（真实 PG 下验证 0006 ARRAY/部分唯一索引约束、并发续签与回滚、并发首次生成与重试、`_save` 与超时恢复锁序互斥及混批拒收）。
+- **AI 参与比例估计：** 80%
+- **人工审核：** 人工确认相关功能完善，而且基本没有 bug。
+- **验证方式与结果：** OpenAPI 校验输出 `openapi.yaml: OK`；本地 PostgreSQL 17.12 连接检查输出 `1`，`alembic upgrade head` 与 `alembic current --check-heads` 输出 `0009 (head)`；全量真实 PG 回归 `pytest -m postgres` 通过（`22 passed, 569 deselected`，含 `test_generation_postgres.py` 5 项）；前端 `pnpm test && pnpm run build` 通过（`132 passed`，`vue-tsc --noEmit` 与 `vite build` 通过）。非 PG 全量在相同生产代码下首轮 `568 passed, 1 failed, 6 subtests passed`（唯一失败为 `pysqlite` 驱动本身拒绝绑定孤立代理项 `"\ud800"`），拆为纯单测 `test_valid_text_rejects_nul_blank_overlength_and_lone_surrogate` 后重跑 `test_generation_tasks.py` 得 `39 passed`。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 修改删除部分与项目目的无关的改动。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿

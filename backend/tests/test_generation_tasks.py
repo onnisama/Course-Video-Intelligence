@@ -79,17 +79,32 @@ def _attempts(engine):
         return conn.execute(sa.select(_TASKS).order_by(_TASKS.c.attempt_no)).mappings().all()
 
 
-def _persist_batch(engine, request, *, end=12, summary="合成摘要"):
+def _persist_batch(
+    engine, request, *, end=12, title="合成章节", summary="合成摘要", text="合成字幕",
+    sequence_no=1, video_id=None, task_id=None, relax_fk=False, relax_checks=False,
+):
+    target_video = request.video_id if video_id is None else video_id
+    target_task = request.task_id if task_id is None else task_id
     with engine.begin() as conn:
-        conn.execute(models.videos.update().where(models.videos.c.video_id == request.video_id).values(
-            duration_seconds=12,
-        ))
-        common = dict(
-            generation_task_id=request.task_id, video_id=request.video_id, sequence_no=1,
-            start_seconds=0, end_seconds=end, updated_at=datetime.now(UTC),
-        )
-        conn.execute(models.subtitle_segments.insert().values(**common, segment_id=uuid4(), text="合成字幕"))
-        conn.execute(models.chapters.insert().values(**common, chapter_id=uuid4(), title="合成章节", summary=summary))
+        if relax_fk:
+            conn.exec_driver_sql("PRAGMA foreign_keys = OFF")
+        if relax_checks:
+            conn.exec_driver_sql("PRAGMA ignore_check_constraints = ON")
+        try:
+            conn.execute(models.videos.update().where(models.videos.c.video_id == request.video_id).values(
+                duration_seconds=12,
+            ))
+            common = dict(
+                generation_task_id=target_task, video_id=target_video, sequence_no=sequence_no,
+                start_seconds=0, end_seconds=end, updated_at=datetime.now(UTC),
+            )
+            conn.execute(models.subtitle_segments.insert().values(**common, segment_id=uuid4(), text=text))
+            conn.execute(models.chapters.insert().values(**common, chapter_id=uuid4(), title=title, summary=summary))
+        finally:
+            if relax_checks:
+                conn.exec_driver_sql("PRAGMA ignore_check_constraints = OFF")
+            if relax_fk:
+                conn.exec_driver_sql("PRAGMA foreign_keys = ON")
     return generation_worker.GenerationSuccess(request.task_id, 1, 1, 12)
 
 
@@ -391,25 +406,163 @@ def test_get_start_and_retry_check_role_origin_and_video_ownership(engine, scena
 
 
 @pytest.mark.parametrize("batch, result", [
-    ("complete", "succeeded"), ("bad_end", "failed"), ("missing_summary", "failed"), ("missing", "failed"),
+    ("complete", "succeeded"),
+    ("max_lengths_with_unicode_space", "succeeded"),
+    ("bad_end", "failed"),
+    ("unicode_blank", "failed"),
+    ("mixed_batch_same_video", "failed"),
+    ("mixed_chapter_batch_same_video", "failed"),
+    ("mixed_video_same_task", "failed"),
+    ("title_too_long", "failed"),
+    ("summary_too_long", "failed"),
+    ("missing", "failed"),
 ])
 def test_recovery_validates_database_batch_and_never_dispatches(engine, scenario, batch, result):
+    teacher, course_id, video_id, _ = scenario
     url = _url(scenario)
     processor = Mock(side_effect=RuntimeError("模拟回报丢失"))
     with _client(processor) as http:
-        _login(http, scenario[0])
-        _authorize(http, url)
-        assert http.post(url + "/generation", headers=_HEADERS).status_code == 202
+        _login(http, teacher)
+        auth_id = _authorize(http, url)
+        if batch in ("mixed_batch_same_video", "mixed_chapter_batch_same_video"):
+            old_task_id = uuid4()
+            now = datetime.now(UTC)
+            with engine.begin() as conn:
+                conn.execute(_TASKS.insert().values(
+                    task_id=old_task_id, video_id=video_id, attempt_no=1, progress="failed",
+                    failure_reason="历史尝试残留。", authorization_id=auth_id, started_at=now, finished_at=now,
+                ))
+            assert http.post(url + "/generation/retry", headers=_HEADERS).status_code == 202
+        else:
+            assert http.post(url + "/generation", headers=_HEADERS).status_code == 202
         request = processor.call_args.args[0]
-        if batch != "missing":
-            _persist_batch(engine, request, end=13 if batch == "bad_end" else 12,
-                           summary="\t" if batch == "missing_summary" else "合成摘要")
+        if batch == "complete":
+            _persist_batch(engine, request)
+        elif batch == "max_lengths_with_unicode_space":
+            # SQLite 的 trim() 仅裁剪 ASCII 空格，临时放宽检查约束以验证 _verify_batch 的 Unicode strip 语义。
+            _persist_batch(
+                engine, request,
+                title="\u3000" + ("标" * 200) + "\t\n",
+                summary="\u00a0" + ("摘" * 2000) + "\u3000",
+                relax_checks=True,
+            )
+        elif batch == "bad_end":
+            _persist_batch(engine, request, end=13)
+        elif batch == "unicode_blank":
+            _persist_batch(engine, request, summary="\u3000\t\n\u00a0")
+        elif batch == "mixed_batch_same_video":
+            _persist_batch(engine, request, sequence_no=2, task_id=old_task_id)
+            _persist_batch(engine, request, sequence_no=1)
+        elif batch == "mixed_chapter_batch_same_video":
+            _persist_batch(engine, request, sequence_no=1)
+            with engine.begin() as conn:
+                conn.execute(models.chapters.insert().values(
+                    chapter_id=uuid4(), generation_task_id=old_task_id, video_id=video_id, sequence_no=2,
+                    title="历史残留章节", summary="历史残留摘要",
+                    start_seconds=0, end_seconds=12, updated_at=datetime.now(UTC),
+                ))
+        elif batch == "mixed_video_same_task":
+            other_video = add_video(engine, course_id, teacher.id)
+            _persist_batch(engine, request, sequence_no=1)
+            _persist_batch(engine, request, sequence_no=1, video_id=other_video, relax_fk=True)
+        elif batch == "title_too_long":
+            _persist_batch(engine, request, title="\u3000" + ("标" * 201) + "\u3000", relax_checks=True)
+        elif batch == "summary_too_long":
+            _persist_batch(engine, request, summary="\n" + ("摘" * 2001) + "\t", relax_checks=True)
+
+        if result == "failed":
+            # 路径 1：收到成功回报但批次不完整，不得推进至待审核。
+            assert not generation_worker.record_outcome(
+                engine, request, generation_worker.GenerationSuccess(request.task_id, 1, 1, 12),
+            )
+            # 路径 2：回报丢失且未到超时阈值时维持 processing + draft。
+            assert generation_worker.recover_processing_tasks(engine, timedelta(seconds=60)) == 0
+            pending = http.get(url + "/generation").json()
+            assert pending["generation"]["progress"] == "processing"
+            assert pending["video_status"] == "draft"
+
         assert generation_worker.recover_processing_tasks(engine, timedelta(0)) == 1
         assert generation_worker.recover_processing_tasks(engine, timedelta(0)) == 0
         status = http.get(url + "/generation").json()
         assert status["generation"]["progress"] == result
         assert status["video_status"] == ("pending_review" if result == "succeeded" else "draft")
+        assert status["generation"]["finished_at"] is not None
+        if result == "failed":
+            assert status["generation"]["failure_reason"]
         assert not generation_worker.record_outcome(engine, request, generation_worker.GenerationFailure("迟到回报"))
+        if batch == "missing":
+            retry = http.post(url + "/generation/retry", headers=_HEADERS)
+            assert retry.status_code == 202 and retry.json()["attempt_no"] == 2
+            assert processor.call_count == 2
+        else:
+            processor.assert_called_once()
+
+
+def test_valid_text_rejects_nul_blank_overlength_and_lone_surrogate():
+    assert generation_worker._valid_text("正常标题 😀", 200)
+    assert generation_worker._valid_text("\u3000" + ("标" * 200) + "\t\n", 200)
+    assert not generation_worker._valid_text(None)
+    assert not generation_worker._valid_text(123)
+    assert not generation_worker._valid_text("   \u3000\t\n")
+    assert not generation_worker._valid_text("含\x00字符")
+    assert not generation_worker._valid_text("异常\ud800标题")
+    assert not generation_worker._valid_text("标" * 201, 200)
+
+
+@pytest.mark.parametrize("entry", ["first", "retry"])
+@pytest.mark.parametrize("problem, status, code", [
+    ("empty_file", 409, "TASK_NOT_RETRYABLE"),
+    ("storage_unavailable", 503, "VIDEO_SERVICE_UNAVAILABLE"),
+])
+def test_admission_blocks_empty_file_and_unavailable_storage(
+    engine, scenario, monkeypatch, tmp_path, entry, problem, status, code,
+):
+    teacher, _, _, source = scenario
+    url = _url(scenario)
+    processor = Mock(return_value=generation_worker.GenerationFailure("首次处理失败。"))
+    with _client(processor) as http:
+        _login(http, teacher)
+        _authorize(http, url)
+        if entry == "retry":
+            assert http.post(url + "/generation", headers=_HEADERS).status_code == 202
+            before = _attempts(engine)
+            endpoint = url + "/generation/retry"
+            expected_calls = 1
+        else:
+            before = []
+            endpoint = url + "/generation"
+            expected_calls = 0
+
+        if problem == "empty_file":
+            source.write_bytes(b"")
+        else:
+            monkeypatch.setenv("VIDEO_STORAGE_DIR", str(tmp_path / "missing-storage-root"))
+
+        _conflict(http.post(endpoint, headers=_HEADERS), code, status)
+        assert _attempts(engine) == before
+        assert processor.call_count == expected_calls
+
+
+def test_generation_status_db_failure_returns_503_without_mutating_task(engine, scenario, monkeypatch):
+    url = _url(scenario)
+    processor = Mock(side_effect=RuntimeError("模拟任务仍在执行"))
+    with _client(processor) as http:
+        _login(http, scenario[0])
+        _authorize(http, url)
+        assert http.post(url + "/generation", headers=_HEADERS).status_code == 202
+        before = _attempts(engine)
+
+        def fail_read(*_args, **_kwargs):
+            raise sa.exc.SQLAlchemyError("模拟数据库暂时不可读")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(generation_tasks, "read_status", fail_read)
+            _conflict(http.get(url + "/generation"), "VIDEO_SERVICE_UNAVAILABLE", 503)
+
+        assert _attempts(engine) == before
+        current = http.get(url + "/generation").json()
+        assert current["generation"]["progress"] == "processing"
+        assert current["video_status"] == "draft"
     processor.assert_called_once()
 
 

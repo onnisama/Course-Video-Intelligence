@@ -32,6 +32,8 @@ _AUTHORIZATION_FAILURES = {
 _RECOVERY_INTERVAL = 60
 _GENERATION_TIMEOUT_SECONDS = 1800
 _GENERATION_TIMEOUT = timedelta(seconds=_GENERATION_TIMEOUT_SECONDS)
+_CHAPTER_TITLE_MAX_LENGTH = 200
+_CHAPTER_SUMMARY_MAX_LENGTH = 2000
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,17 @@ def _lock_current(connection: Connection, video_id: UUID, task_id: UUID) -> RowM
     return task
 
 
+def _valid_text(value: object, max_length: int | None = None) -> bool:
+    if not isinstance(value, str) or "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    trimmed = value.strip()
+    return bool(trimmed) and (max_length is None or len(trimmed) <= max_length)
+
+
 def _verify_batch(connection: Connection, video_id: UUID, task_id: UUID) -> GenerationSuccess | None:
     duration = connection.execute(
         sa.select(_VIDEOS.c.duration_seconds).where(_VIDEOS.c.video_id == video_id)
@@ -77,19 +90,25 @@ def _verify_batch(connection: Connection, video_id: UUID, task_id: UUID) -> Gene
     if duration is None or not isfinite(duration) or duration <= 0:
         return None
     counts = []
-    for table, fields in ((models.subtitle_segments, ("text",)), (models.chapters, ("title", "summary"))):
+    checks = (
+        (models.subtitle_segments, (("text", None),)),
+        (models.chapters, (("title", _CHAPTER_TITLE_MAX_LENGTH), ("summary", _CHAPTER_SUMMARY_MAX_LENGTH))),
+    )
+    for table, rules in checks:
         rows = connection.execute(sa.select(
-            table.c.video_id, table.c.start_seconds, table.c.end_seconds, *(table.c[field] for field in fields),
-        ).where(table.c.generation_task_id == task_id)).mappings()
+            table.c.video_id, table.c.generation_task_id, table.c.start_seconds, table.c.end_seconds,
+            *(table.c[field] for field, _ in rules),
+        ).where(sa.or_(table.c.generation_task_id == task_id, table.c.video_id == video_id))).mappings()
         count = 0
         for row in rows:
             start, end = row["start_seconds"], row["end_seconds"]
             if (
                 row["video_id"] != video_id
+                or row["generation_task_id"] != task_id
                 or start is None or end is None
                 or not isfinite(start) or not isfinite(end)
                 or not 0 <= start < end <= duration
-                or any(not (row[field] or "").strip() for field in fields)
+                or any(not _valid_text(row[field], limit) for field, limit in rules)
             ):
                 return None
             count += 1
