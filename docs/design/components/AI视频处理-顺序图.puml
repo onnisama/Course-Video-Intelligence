@@ -1,12 +1,12 @@
 @startuml
-' 第 7 课 · Task #85 · v0.2
+' 第 7 课 · Task #85 · 选型变更 #99 · v0.2
 ' 生成任务管理.md §3.2–3.5。先提交受理事务，再异步派发，随后返回 202。进度查询只读。
 ' 对照 AI视频处理.md §2–§5、接口设计说明 §3.1–3.2、ADR-001 §6.2–6.4。
 ' 以 C-01、C-04、C-05 为三条互斥路径。T1 / T2 是同一视频的两次任务。
 ' A、C 在同一个 FastAPI 进程内交接。FFmpeg 在后端本地运行。
-' 按 ADR-001 §7.1，学校 Whisper 仅返回分段转写文本。后端按 25 秒音频分段和字数比例估算句级时间戳。
-' 逐段调用 Whisper，汇总并编号后调用 DeepSeek 两次，先校正字幕，再按校正稿分章并生成摘要。
-' 校正与分章共用同一条 DeepSeek 生命线。每次发送或重发都要按本次用途检查任务绑定的授权。
+' #99 选型调整。百炼只接收 PCM 音频，返回定稿文本与字词时间戳。后端负责断句、时间换算与排序。
+' 学校 DeepSeek 对带序号的字幕逐批校正，最后根据完整校正稿分章。单批共两次请求。
+' 转写与文本处理均复核任务绑定的授权。失败后停止，不自动重发。
 ' 导出：java -jar plantuml.jar -charset UTF-8 -tpng AI视频处理-顺序图.puml
 !pragma teoz true
 skinparam backgroundColor #FFFFFF
@@ -18,7 +18,7 @@ skinparam titleFontStyle bold
 skinparam titleFontColor #172F49
 skinparam shadowing false
 skinparam roundCorner 7
-skinparam dpi 150
+skinparam dpi 132
 skinparam sequenceMessageAlign center
 skinparam NoteBackgroundColor #F3F7FB
 skinparam NoteBorderColor #B8CBDC
@@ -79,9 +79,11 @@ participant "教师处理页" as UI #EAF3FC
 participant "生成任务管理" as Task #EAF3FC
 participant "AI 视频处理" as Media #DCF2EB
 participant "PostgreSQL" as DB #EEF3F7
+box "阿里云百炼" #EAF7F3
+    participant "fun-asr-realtime" as ASR #DCF2EB
+end box
 box "同济大学人工智能服务平台" #FAF9FE
-    participant "Whisper API" as ASR #EFEAFA
-    participant "DeepSeek API" as LLM #EFEAFA
+    participant "DeepSeek-V4.1-Flash" as LLM #EFEAFA
 end box
 
 == 任务受理与语音转写 ==
@@ -91,37 +93,46 @@ Task -> DB : 校验教师权限、原视频和外发授权后，创建任务 T1
 DB --> Task : T1 已提交，任务处理中，视频保持草稿
 Task ->> Media : 派发 T1，附视频标识、存储键和授权标识
 Task --> UI : 202 已受理，返回 T1
-Media -> Media : 只读原视频，用 FFmpeg 提取音频和时长
-loop 按 25 秒分段，逐段转写
-    Media -> Task : 复核 T1 绑定的音频外发授权
-    Task --> Media : 允许发送本段音频
-    Media -> ASR : 发送本段音频，请求转写
-    ASR --> Media : 返回本段转写文本，不含句级时间戳
+Media -> Media : 读取原视频，用 FFmpeg 提取 PCM 音频\n记录视频时长和音轨偏移
+Media -> Task : 建连前复核 T1 的音频外发授权
+Task --> Media : 允许百炼处理音频
+Media -> ASR : 建立 WSS 连接并启动转写
+ASR --> Media : task-started
+loop 首包前验权，之后每发送 10 秒音频复核一次
+    Media -> Task : 复核原授权和当前任务
+    Task --> Media : 允许继续
+    Media -> ASR : 发送下一组 PCM 音频包，每包最多 100 ms
+    ASR --> Media : 流式返回识别事件，仅采纳终稿和字词时间戳
 end
-Media -> Media : 按分段位置和字数比例估算每句起止时间\n换算到原视频时间轴，校验、排序并编号
+Media -> ASR : finish-task
+ASR --> Media : 返回剩余终稿及 task-finished
+Media -> Media : 核对终稿和字词时间，按字词边界断句\n换算到视频时间轴，校验、排序并编号
+& rnote over ASR, LLM #F2EFFB
+    <color:#5C4891>**传输中复核失败立即停发**</color>
+    关闭连接，清理临时音频并回报失败。
+    断流或字词时间无效时不调用 DeepSeek。
+end rnote
 
 == 字幕校正与章节生成 ==
 
-Media -> Task : 复核字幕外发授权，用于校正
-& rnote over ASR, LLM #F2EFFB
-    <color:#5C4891>**每次发送或重发前都要验权**</color>
-    原授权被撤销、续签或失效时，
-    停止后续外发，回报失败。
-end rnote
-Task --> Media : 允许发送原始字幕文本
-Media -[#5C4891]> LLM : <color:#5C4891>**第 1 次调用 · 字幕校正**</color>　发送带序号的原始字幕文本
-LLM --> Media : 按原序号返回校正后的字幕文本
-Media -> Media : 核对序号和文本，按原序号关联时间戳
+loop 校正每一批字幕（最多 50 条且正文不超过 8,000 字符）
+    Media -> Task : 复核本批字幕的外发授权
+    Task --> Media : 允许校正
+    Media -[#5C4891]> LLM : <color:#5C4891>**校正字幕**</color>　发送本批原始字幕和全局序号
+    LLM --> Media : 按原序号返回校正文本
+    Media -> Media : 核对序号、顺序和正文，沿用原时间戳
+end
+Media -> Media : 汇总校正稿，核对全局序号和字幕数量
 & rnote over UI, Task #EDF5FC
-    <color:#255D9A>**只校正文字，沿用后端估算的时间戳**</color>
-    序号无法一一对应或文本为空时，
-    停止分章，回报失败。
+    <color:#255D9A>**只有全部校正通过才分章**</color>
+    授权失效、编号不符或文本为空时，
+    停止后续请求，丢弃临时结果并回报失败。
 end rnote
-Media -> Task : 再次复核字幕外发授权，用于分章和摘要
-Task --> Media : 允许发送校正后的字幕文本
-Media -[#5C4891]> LLM : <color:#5C4891>**第 2 次调用 · 分章与摘要**</color>　发送带序号的校正字幕文本
+Media -> Task : 分章前再次复核字幕外发授权
+Task --> Media : 允许分章
+Media -[#5C4891]> LLM : <color:#5C4891>**分章与摘要**</color>　一次发送完整校正稿和全局序号
 LLM --> Media : 返回各章标题、摘要和首尾字幕序号
-Media -> Media : 校验章节内容和序号，计算章节起止时间
+Media -> Media : 检查章节连续覆盖全部字幕\n按引用范围计算最早起点和最晚终点
 & rnote over UI, Task #EDF5FC
     <color:#255D9A>**章节时间示例**</color>
     两条字幕分别为 0–5 秒、5–12 秒。
@@ -170,7 +181,7 @@ else #F5F9FF <color:#255D9A>03　回报恢复</color>　整批已提交，成功
     Task -> DB : 先锁视频，再锁任务，按视频编号和 T1 核对同批结果
     & rnote over ASR, LLM #E6F0FC
         <color:#255D9A>**复用完整批次**</color>
-        不再调用 Whisper 或 DeepSeek。
+        不再调用 Fun-ASR 或 DeepSeek。
         不重复写入字幕和章节。
     end rnote
     DB --> Task : T1 仍在处理，结果完整
