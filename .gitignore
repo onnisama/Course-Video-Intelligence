@@ -47,6 +47,7 @@ coverage/
 playwright-report/
 test-results/
 backend/tests/.cli-fixture-*.db
+backend/pytest-of-1
 
 # Private keys and certificates
 *.pem
