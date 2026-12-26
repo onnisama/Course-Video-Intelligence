@@ -54,6 +54,7 @@
 | [工程实现规范](./engineering-guidelines.md) | 接口契约、后端、前端、数据库与测试的工程约定 |
 | [团队角色与分工](./roles-and-responsibilities.md) | 成员角色、职责与任务分配 |
 | [开发计划与分工](./development-plan-and-task-division.md) | 分版本开发计划与成员任务分工 |
+| [AI 使用报告](./AI使用报告.md) · [两页 PDF](./AI使用报告.pdf) · [统计明细](./AI使用统计明细.csv) | 八阶段参与估计、人工评审案例与团队反思（第八课评审稿） |
 | [AI 使用规约与使用记录](./AI-usage.md) | AI 使用边界、人工核验要求和真实使用记录 |
 
 ## 课程材料

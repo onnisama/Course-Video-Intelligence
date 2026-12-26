@@ -335,7 +335,7 @@ dc exec -T backend python -m alembic current --check-heads
 
 [用户故事 Issue](https://github.com/onnisama/Course-Video-Intelligence/issues?q=is%3Aissue%20label%3Astory) · [SRS v1.0 Release](https://github.com/onnisama/Course-Video-Intelligence/releases/tag/srs-v1.0) · [里程碑](https://github.com/onnisama/Course-Video-Intelligence/milestones) · [版本标签（Tags）](https://github.com/onnisama/Course-Video-Intelligence/tags) · [CI 状态与运行记录](https://github.com/onnisama/Course-Video-Intelligence/actions/workflows/ci.yml)
 
-- **项目与过程** · [项目实施与协作说明](docs/project-implementation.md)、[团队角色与分工](docs/roles-and-responsibilities.md)、[AI 使用规约与使用记录](docs/AI-usage.md)、[AGENTS.md](AGENTS.md)、[课程要求](docs/requirements/)、[阶段个人作业](docs/homework/)。
+- **项目与过程** · [项目实施与协作说明](docs/project-implementation.md)、[团队角色与分工](docs/roles-and-responsibilities.md)、[AI 使用报告](docs/AI使用报告.md)（[PDF](docs/AI使用报告.pdf)）、[AI 使用规约与使用记录](docs/AI-usage.md)、[AGENTS.md](AGENTS.md)、[课程要求](docs/requirements/)、[阶段个人作业](docs/homework/)。
 - **需求与分析** · [软件需求规约（SRS）](docs/srs/SRS.md)（[PDF](docs/srs/SRS.pdf)）、[需求追溯矩阵](docs/srs/需求追溯矩阵.md)、[全组用例图](docs/srs/全组用例图.png)、[需求调研与竞品分析报告](docs/research/课程视频平台需求调研与竞品分析报告.md)、[分析模型源文件](models/)。
 - **概要设计** · [概要设计规约](docs/design/概要设计规约.md)、[ADR-001 系统架构选型](docs/adr/ADR-001-系统架构选型.md)、[系统架构图](docs/design/系统架构图.png)、[数据库总体设计](docs/design/数据库总体设计.md)、[数据库 ER 图](docs/design/数据库ER图.png)、[接口设计说明](docs/design/接口设计说明.md)。
 - **详细设计与部署** · [详细设计规约](docs/design/详细设计规约.md)、[四份构件设计](docs/design/components/)、[AI 视频处理顺序图](docs/design/components/AI视频处理-顺序图.png)、[系统部署图](docs/design/部署图.png)、[设计评审讨论（PR #98）](https://github.com/onnisama/Course-Video-Intelligence/pull/98)。
