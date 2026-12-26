@@ -2,17 +2,21 @@
 
 from datetime import UTC, datetime, timedelta
 from functools import partial
+import json
 from shutil import which
 from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 import sqlalchemy as sa
 
 from app import auth, auth_routes, courses, generation_tasks, generation_worker, models, permissions, processing_authorization
+from app.generation_providers import configured_processor
 from app.generation_runner import run_generation
 from app.main import create_app
+from tests import bailian_sample
 from tests.generation_sample import SampleASR, SampleLLM, make_sample
 from tests.support import add_course, add_video
 
@@ -28,6 +32,10 @@ _TASKS = models.generation_tasks
 
 @pytest.fixture
 def teacher_course(engine, monkeypatch, tmp_path):
+    return _teacher_course(engine, monkeypatch, tmp_path)
+
+
+def _teacher_course(engine, monkeypatch, tmp_path):
     monkeypatch.setattr(auth_routes, "_auth_engine", lambda: engine)
     monkeypatch.setattr(generation_worker, "get_engine", lambda: engine)
     monkeypatch.setenv("VIDEO_STORAGE_DIR", str(tmp_path))
@@ -187,6 +195,143 @@ def test_media_handoff(engine, teacher_course, tmp_path, sample_mp4, monkeypatch
                 assert len(entries) == count
                 assert all(row.confirmation == "pending" and row.version == 1
                            and str(row.generation_task_id) == completed["generation"]["task_id"] for row in entries)
+
+
+@pytest.mark.parametrize("who", [
+    None, {}, {"asr": "tongji", "llm": "tongji"}, {"asr": "bailian"}, {"asr": "bailian", "llm": "other"},
+])
+@pytest.mark.parametrize("retry", [False, True])
+def test_missing_or_unconfirmed_recipients_block_before_dispatch(engine, scenario, monkeypatch, who, retry):
+    teacher, course, video, _ = scenario
+    url = _url(scenario)
+    connect = Mock()
+    school = Mock()
+    monkeypatch.setattr("app.bailian_asr._DirectConnection", connect)
+    lookup = None if who is None else lambda db, vid, aid: who
+    processor = configured_processor(
+        bailian_sample.SETTINGS, recipients_for=lookup, transport=httpx.MockTransport(school),
+    )
+    with _client(processor) as http:
+        _login(http, teacher)
+        _authorize(http, url)
+        if retry:
+            failed = generation_tasks.admit_generation(engine, course, video, retry=False, processor_ready=True)
+            generation_worker.record_outcome(engine, failed, generation_worker.GenerationFailure("模拟失败"))
+        path = url + ("/generation/retry" if retry else "/generation")
+        _conflict(http.post(path, headers=_HEADERS), "AUTHORIZATION_SCOPE_INSUFFICIENT")
+    connect.assert_not_called()
+    school.assert_not_called()
+    assert len(_attempts(engine)) == int(retry)
+
+
+@pytest.mark.parametrize("database", ["engine", pytest.param("postgres_engine", marks=pytest.mark.postgres)])
+@pytest.mark.parametrize("case", [
+    "ok", "during_audio", "after_asr", "after_edit", "invalid_edit", "bad_chapters",
+    "renew", "changed_recipient", "limited",
+])
+def test_bailian_handoff(request, database, sample_mp4, tmp_path, case, monkeypatch, caplog):
+    """真实抽音、授权和入库。仅替换百炼的 WebSocket 连接和学校的 HTTP 传输。"""
+    engine = request.getfixturevalue(database)
+    teacher, course = _teacher_course(engine, monkeypatch, tmp_path)
+    inputs = []
+    ws = bailian_sample.Socket(bailian_sample.sentence())
+    connect = Mock(return_value=ws)
+    monkeypatch.setattr("app.bailian_asr._DirectConnection", connect)
+    original_send = ws.send
+
+    approvals = {}
+
+    def revoke():
+        processing_authorization.revoke_authorization(engine, course, video, teacher.id)
+
+    async def send(data):
+        await original_send(data)
+        if case == "during_audio" and len(ws.chunks) == 100:
+            revoke()
+        if len(ws.commands) == 2:
+            if case == "after_asr":
+                revoke()
+            if case == "renew":
+                processing_authorization.confirm_authorization(
+                    engine, course, video, teacher.id, processing_authorization.AuthorizationInput(**_SCOPE),
+                )
+            if case == "changed_recipient":
+                approvals.clear()
+
+    ws.send = send
+
+    def school(r):
+        assert str(r.url) == "https://agi.tongji.edu.cn/v1/chat/completions"
+        assert r.headers["authorization"] == "Bearer school-fixture"
+        body = json.loads(r.content)
+        assert body["model"] == "DeepSeek-V4.1-Flash"
+        inputs.append(json.loads(body["messages"][1]["content"]))
+        if len(inputs) == 1:
+            if case == "after_edit":
+                revoke()
+            if case == "limited":
+                return httpx.Response(429, text="private limit details")
+            payload = {"subtitles": [{"id": 1, "text": "今天讲测试。"}, {"id": 2, "text": "检查 ASR。"}]}
+            if case == "invalid_edit":
+                payload["subtitles"][1]["id"] = 1
+        else:
+            payload = {"chapters": [{"title": "测试", "summary": "核对字幕", "first": 1,
+                                     "last": 1 if case == "bad_chapters" else 2}]}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(payload)}}]})
+
+    processor = configured_processor(
+        bailian_sample.SETTINGS, transport=httpx.MockTransport(school),
+        recipients_for=lambda db, vid, aid: approvals.get((vid, aid)),
+    )
+    with _client(processor) as http:
+        _login(http, teacher)
+        videos = f"/api/courses/{course}/videos"
+        upload = http.post(videos, headers=_HEADERS, files={"file": ("hidden.mp4", sample_mp4, "video/mp4")})
+        assert upload.status_code == 201
+        video = UUID(upload.json()["video_id"])
+        url = f"{videos}/{video}"
+        _conflict(http.post(url + "/generation", headers=_HEADERS), "AUTHORIZATION_MISSING")
+        connect.assert_not_called()
+        approval = _authorize(http, url)
+        approvals[video, approval] = {"asr": "bailian", "llm": "tongji"}
+        assert http.post(url + "/generation", headers=_HEADERS).status_code == 202
+        state = http.get(url + "/generation").json()
+    connect.assert_called_once()
+    assert ws.closed and len(ws.chunks) == (100 if case == "during_audio" else 120)
+    assert len(inputs) == {
+        "during_audio": 0, "after_asr": 0, "renew": 0, "changed_recipient": 0,
+        "after_edit": 1, "invalid_edit": 1, "limited": 1,
+    }.get(case, 2)
+    assert (tmp_path / str(course) / f"{video}.mp4").read_bytes() == sample_mp4
+    assert all(s not in caplog.text + str(state) for s in (
+        "school-fixture", "speech-fixture", "今天讲测式", "检查 ASR", "hidden.mp4",
+    ))
+    with engine.connect() as db:
+        subs = db.execute(sa.select(models.subtitle_segments).order_by(models.subtitle_segments.c.sequence_no)).all()
+        chapters = db.execute(sa.select(models.chapters)).all()
+    if case != "ok":
+        assert state["video_status"] == "draft" and state["generation"]["progress"] == "failed"
+        reason = state["generation"]["failure_reason"]
+        if case in {"during_audio", "after_asr", "after_edit", "renew"}:
+            assert "已撤销" in reason
+        if case == "changed_recipient":
+            assert "接收平台" in reason
+        if case == "limited":
+            assert "受限" in reason and "private" not in reason
+        assert not subs and not chapters
+        return
+    assert state["generation"]["progress"] == "succeeded" and state["video_status"] == "pending_review"
+    assert inputs == [
+        [{"id": 1, "text": "今天讲测式。"}, {"id": 2, "text": "检查 ASR！"}],
+        [{"id": 1, "text": "今天讲测试。"}, {"id": 2, "text": "检查 ASR。"}],
+    ]
+    assert [(s.text, float(s.start_seconds), float(s.end_seconds)) for s in subs] == [
+        ("今天讲测试。", 0.3, 1.23), ("检查 ASR。", 1.59, 2.8),
+    ]
+    chapter, = chapters
+    assert chapter.start_seconds == subs[0].start_seconds and chapter.end_seconds == subs[-1].end_seconds
+    assert all(row.confirmation == "pending" and row.version == 1
+               and str(row.generation_task_id) == state["generation"]["task_id"] for row in subs + chapters)
 
 
 def test_unknown_outcome_warns_without_leaking_payload_or_marking_failed(engine, scenario, caplog):

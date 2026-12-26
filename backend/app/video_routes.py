@@ -21,6 +21,7 @@ from app import (
     subtitle_review, video_playback, video_upload, videos,
 )
 from app.courses import PermissionDenied
+from app.generation_providers import ExternalProcessor
 
 _UPLOAD_BODY = {
     "required": True,
@@ -492,6 +493,9 @@ def create_video_router(
     ) -> generation_tasks.GenerationRequest:
         accepted = generation_tasks.admit_generation(
             session.engine, course_id, video_id, retry=retry, processor_ready=generation_processor is not None,
+            require_recipients=(
+                generation_processor.require_recipients if isinstance(generation_processor, ExternalProcessor) else None
+            ),
         )
         if generation_processor is not None:
             background.add_task(generation_worker.dispatch, session.engine, accepted, generation_processor)
