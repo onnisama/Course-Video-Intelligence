@@ -2,6 +2,7 @@
 
 from fastapi import FastAPI
 
+from app import processing_authorization
 from app.auth_routes import create_auth_router, get_auth_cookie_name
 from app.course_member_routes import create_course_member_router
 from app.course_routes import create_course_router
@@ -35,4 +36,8 @@ def create_app(*, generation_processor: GenerationProcessor | None = None) -> Fa
     return app
 
 
-app = create_app(generation_processor=configured_processor(load_settings()))
+app = create_app(
+    generation_processor=configured_processor(
+        load_settings(), recipients_for=processing_authorization.recipients_for,
+    ),
+)

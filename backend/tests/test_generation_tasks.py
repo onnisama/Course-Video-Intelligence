@@ -25,6 +25,7 @@ _HEADERS = {"Origin": _ORIGIN}
 _PASSWORD = "fixture-generation-only"
 _SCOPE = {
     "services": ["asr", "llm"], "data_categories": ["audio", "subtitle_text"],
+    "recipients": {"asr": "bailian", "llm": "tongji"},
     "purpose": "subtitle_and_chapter_generation",
 }
 _TASKS = models.generation_tasks
@@ -358,6 +359,89 @@ def test_bailian_handoff(request, database, sample_mp4, tmp_path, case, monkeypa
     assert chapter.start_seconds == subs[0].start_seconds and chapter.end_seconds == subs[-1].end_seconds
     assert all(row.confirmation == "pending" and row.version == 1
                and str(row.generation_task_id) == state["generation"]["task_id"] for row in subs + chapters)
+
+
+@pytest.mark.parametrize("database", ["engine", pytest.param("postgres_engine", marks=pytest.mark.postgres)])
+def test_bailian_handoff_with_persisted_recipients(request, database, sample_mp4, tmp_path, monkeypatch):
+    """接入真实 recipients_for 查询，验证新授权放行、历史空 recipients 阻止首次生成与重试。"""
+    engine = request.getfixturevalue(database)
+    teacher, course = _teacher_course(engine, monkeypatch, tmp_path)
+    ws = bailian_sample.Socket(bailian_sample.sentence())
+    connect = Mock(return_value=ws)
+    monkeypatch.setattr("app.bailian_asr._DirectConnection", connect)
+
+    calls = 0
+
+    def school(req):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            payload = {"subtitles": [{"id": 1, "text": "今天讲测试。"}, {"id": 2, "text": "检查 ASR。"}]}
+        else:
+            payload = {"chapters": [{"title": "测试", "summary": "核对字幕", "first": 1, "last": 2}]}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(payload)}}]})
+
+    processor = configured_processor(
+        bailian_sample.SETTINGS,
+        recipients_for=processing_authorization.recipients_for,
+        transport=httpx.MockTransport(school),
+    )
+    with _client(processor) as http:
+        _login(http, teacher)
+        videos = f"/api/courses/{course}/videos"
+        upload = http.post(videos, headers=_HEADERS, files={"file": ("legacy.mp4", sample_mp4, "video/mp4")})
+        assert upload.status_code == 201
+        video = UUID(upload.json()["video_id"])
+        url = f"{videos}/{video}"
+        legacy_auth = _authorize(http, url)
+        with engine.begin() as db:
+            db.execute(
+                models.external_processing_authorizations.update()
+                .where(models.external_processing_authorizations.c.authorization_id == legacy_auth)
+                .values(recipients=sa.null())
+            )
+        _conflict(http.post(url + "/generation", headers=_HEADERS), "AUTHORIZATION_SCOPE_INSUFFICIENT")
+        assert not _attempts(engine)
+
+        # 模拟历史上已失败的任务，验证旧授权缺失 recipients 时重试也被拒绝。
+        with engine.begin() as db:
+            now = datetime.now(UTC)
+            db.execute(models.generation_tasks.insert().values(
+                task_id=uuid4(), video_id=video, attempt_no=1, authorization_id=legacy_auth,
+                progress="failed", started_at=now, finished_at=now, failure_reason="模拟历史失败",
+            ))
+        _conflict(http.post(url + "/generation/retry", headers=_HEADERS), "AUTHORIZATION_SCOPE_INSUFFICIENT")
+        assert len(_attempts(engine)) == 1
+        connect.assert_not_called()
+
+        renewed = _authorize(http, url)
+        assert renewed != legacy_auth
+        started = http.post(url + "/generation/retry", headers=_HEADERS)
+        assert started.status_code == 202 and started.json()["attempt_no"] == 2
+        state = http.get(url + "/generation").json()
+        assert state["generation"]["progress"] == "succeeded" and state["video_status"] == "pending_review"
+    connect.assert_called_once()
+
+
+def test_main_wires_processing_authorization_recipients_for(monkeypatch):
+    import importlib
+
+    from app import database, generation_providers, main as app_main
+
+    captured = {}
+
+    def fake_configured_processor(settings, *, recipients_for=None, transport=None):
+        captured["recipients_for"] = recipients_for
+        return None
+
+    monkeypatch.setattr(generation_providers, "configured_processor", fake_configured_processor)
+    monkeypatch.setattr(database, "load_settings", lambda: {})
+    try:
+        importlib.reload(app_main)
+        assert captured["recipients_for"] is processing_authorization.recipients_for
+    finally:
+        monkeypatch.undo()
+        importlib.reload(app_main)
 
 
 def test_unknown_outcome_warns_without_leaking_payload_or_marking_failed(engine, scenario, caplog):

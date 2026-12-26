@@ -1,5 +1,6 @@
 """视频级外发授权及任务受理、外部调用共用的校验。"""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Literal
@@ -14,6 +15,10 @@ from app import models
 Service = Literal["asr", "llm"]
 DataCategory = Literal["audio", "subtitle_text"]
 _PROVIDER_DATA: dict[Service, DataCategory] = {"asr": "audio", "llm": "subtitle_text"}
+_ALLOWED_RECIPIENTS: dict[Service, frozenset[str]] = {
+    "asr": frozenset({"bailian"}),
+    "llm": frozenset({"tongji"}),
+}
 _TABLE = models.external_processing_authorizations
 _COLUMNS = _TABLE.c
 
@@ -39,6 +44,7 @@ class AuthorizationScope(BaseModel):
 class AuthorizationInput(AuthorizationScope):
     model_config = ConfigDict(extra="forbid")
     purpose: ProcessingPurpose
+    recipients: dict[Service, str]
 
     @field_validator("services")
     @classmethod
@@ -59,6 +65,11 @@ class AuthorizationInput(AuthorizationScope):
         required_data = {_PROVIDER_DATA[service] for service in self.services}
         if not required_data.issubset(self.data_categories):
             raise ValueError("数据范围必须覆盖选定服务所需的数据。")
+        if set(self.recipients.keys()) != set(self.services):
+            raise ValueError("接收平台必须与选定服务一一对应。")
+        for service, recipient in self.recipients.items():
+            if recipient not in _ALLOWED_RECIPIENTS[service]:
+                raise ValueError("接收平台不受支持。")
         return self
 
     @field_validator("valid_until", mode="before")
@@ -77,6 +88,7 @@ class AuthorizationRecord(AuthorizationScope):
     confirmed_at: AwareDatetime
     revoked_at: None
     purpose: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    recipients: dict[str, str] | None = None
 
     @field_validator("confirmed_at", "valid_until", mode="before")
     @classmethod
@@ -162,14 +174,35 @@ def _require_scope(row: RowMapping | None, services: set[Service], purpose: Proc
     if _is_expired(row, datetime.now(UTC)):
         raise ProcessingAuthorizationError(409, "AUTHORIZATION_EXPIRED")
     categories = {_PROVIDER_DATA[service] for service in services}
+    recipients = row["recipients"]
     if (
         row["purpose"] != purpose.value
         or (purpose is ProcessingPurpose.SUBTITLE_GENERATION and "llm" in services)
         or not services.issubset(row["services"])
         or not categories.issubset(row["data_categories"])
+        or not isinstance(recipients, Mapping)
+        or any(recipients.get(service) not in _ALLOWED_RECIPIENTS[service] for service in services)
     ):
         raise ProcessingAuthorizationError(409, "AUTHORIZATION_SCOPE_INSUFFICIENT")
     return row["authorization_id"]
+
+
+def recipients_for(connection: Connection, video_id: UUID, authorization_id: UUID) -> Mapping[str, str] | None:
+    """只读查询已受理任务原授权确认的接收平台。未撤销、未过期且属于该视频时返回映射，否则返回 None。"""
+    row = connection.execute(
+        sa.select(_TABLE).where(_unrevoked(video_id), _COLUMNS.authorization_id == authorization_id),
+    ).mappings().one_or_none()
+    if row is None or _is_expired(row, datetime.now(UTC)):
+        return None
+    recipients = row["recipients"]
+    if not isinstance(recipients, Mapping):
+        return None
+    confirmed = {
+        service: recipient
+        for service, recipient in recipients.items()
+        if service in row["services"] and isinstance(recipient, str) and recipient
+    }
+    return confirmed or None
 
 
 def require_generation_authorization(connection: Connection, course_id: UUID, video_id: UUID) -> UUID:

@@ -18,8 +18,18 @@ _PASSWORD = "fixture-only-course26"
 _FULL_PURPOSE = authorization.ProcessingPurpose.SUBTITLE_AND_CHAPTER_GENERATION
 _SUBTITLE_PURPOSE = authorization.ProcessingPurpose.SUBTITLE_GENERATION
 _LEGACY_PURPOSE = "仅用于字幕校对，不授权生成章节和摘要"
-_SCOPE = {"services": ["asr", "llm"], "data_categories": ["audio", "subtitle_text"], "purpose": _FULL_PURPOSE}
-_ASR_SCOPE = {"services": ["asr"], "data_categories": ["audio"], "purpose": _SUBTITLE_PURPOSE}
+_SCOPE = {
+    "services": ["asr", "llm"],
+    "data_categories": ["audio", "subtitle_text"],
+    "recipients": {"asr": "bailian", "llm": "tongji"},
+    "purpose": _FULL_PURPOSE,
+}
+_ASR_SCOPE = {
+    "services": ["asr"],
+    "data_categories": ["audio"],
+    "recipients": {"asr": "bailian"},
+    "purpose": _SUBTITLE_PURPOSE,
+}
 _TABLE = models.external_processing_authorizations
 
 
@@ -152,6 +162,15 @@ def test_teacher_cannot_mutate_video_through_another_course_or_origin(engine, sc
     {"services": ["asr"], "data_categories": ["subtitle_text"]},
     {"services": ["asr", "llm"], "data_categories": ["audio"]},
     {"services": ["asr", "llm"], "data_categories": ["subtitle_text"]},
+    {"recipients": None},
+    {"recipients": {}},
+    {"recipients": {"asr": "bailian"}},
+    {"recipients": {"asr": "other", "llm": "tongji"}},
+    {"recipients": {"asr": "bailian", "llm": "other"}},
+    {"recipients": {"asr": "bailian", "llm": "tongji", "extra": "bailian"}},
+    {"services": ["asr"], "data_categories": ["audio"], "recipients": {"asr": "bailian", "llm": "tongji"}},
+    {"services": ["asr"], "data_categories": ["audio"], "recipients": {"asr": "other"}},
+    {"services": ["asr"], "data_categories": ["audio"], "recipients": {"llm": "tongji"}},
     {"purpose": _LEGACY_PURPOSE},
     {"purpose": ""},
     {"purpose": "  "},
@@ -167,6 +186,16 @@ def test_invalid_confirmation_leaves_previous_record_unchanged(engine, scenario,
     url = _url(course_id, video_id)
     current = _confirm(client, url)
     _error(client.post(url, headers=_HEADERS, json={**_SCOPE, **invalid_field}), 422, "INVALID_REQUEST")
+    assert client.get(url).json() == current
+    assert len(_rows(engine)) == 1
+
+
+def test_missing_recipients_field_leaves_previous_record_unchanged(engine, scenario):
+    client, _, course_id, video_id = scenario
+    url = _url(course_id, video_id)
+    current = _confirm(client, url)
+    payload = {key: value for key, value in _SCOPE.items() if key != "recipients"}
+    _error(client.post(url, headers=_HEADERS, json=payload), 422, "INVALID_REQUEST")
     assert client.get(url).json() == current
     assert len(_rows(engine)) == 1
 
@@ -229,6 +258,7 @@ def test_renewal_rolls_back_revocation_if_insert_fails(engine, scenario, monkeyp
     ("asr_only", "AUTHORIZATION_SCOPE_INSUFFICIENT"),
     ("different_purpose", "AUTHORIZATION_SCOPE_INSUFFICIENT"),
     ("legacy_purpose", "AUTHORIZATION_SCOPE_INSUFFICIENT"),
+    ("missing_recipients", "AUTHORIZATION_SCOPE_INSUFFICIENT"),
 ])
 def test_admission_blocks_generation_and_retry_without_provider_calls(engine, scenario, state, code):
     client, _, course_id, video_id = scenario
@@ -243,6 +273,10 @@ def test_admission_blocks_generation_and_retry_without_provider_calls(engine, sc
         with engine.begin() as connection:
             connection.execute(_TABLE.update().values(purpose=_LEGACY_PURPOSE))
         assert client.get(url).json()["purpose"] == _LEGACY_PURPOSE
+    if state == "missing_recipients":
+        with engine.begin() as connection:
+            connection.execute(_TABLE.update().values(recipients=None))
+        assert client.get(url).json()["recipients"] is None
     if state == "expired":
         _expire(engine)
     if state == "revoked":
@@ -333,3 +367,45 @@ def test_subtitle_only_purpose_never_allows_llm_even_with_complete_scope(engine,
     authorization.require_provider_authorization(engine, video_id, authorization_id, "asr", purpose=_SUBTITLE_PURPOSE)
     with pytest.raises(authorization.ProcessingAuthorizationError, match="AUTHORIZATION_SCOPE_INSUFFICIENT"):
         authorization.require_provider_authorization(engine, video_id, authorization_id, "llm", purpose=_SUBTITLE_PURPOSE)
+
+
+def test_recipients_for_checks_video_revocation_renewal_expiry_and_legacy_null(engine, scenario, monkeypatch):
+    client, teacher, course_id, video_id = scenario
+    url = _url(course_id, video_id)
+    deadline = datetime(2099, 1, 1, tzinfo=UTC)
+    full = _confirm(client, url, {**_SCOPE, "valid_until": "2099-01-01T08:00:00+08:00"})
+    full_id = UUID(full["authorization_id"])
+    other_video = add_video(engine, course_id, teacher.id)
+
+    with engine.connect() as db:
+        assert authorization.recipients_for(db, video_id, full_id) == {"asr": "bailian", "llm": "tongji"}
+        assert authorization.recipients_for(db, other_video, full_id) is None
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return current_time.astimezone(tz)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(authorization, "datetime", FrozenDateTime)
+        current_time = deadline - timedelta(microseconds=1)
+        with engine.connect() as db:
+            assert authorization.recipients_for(db, video_id, full_id) == {"asr": "bailian", "llm": "tongji"}
+        current_time = deadline
+        with engine.connect() as db:
+            assert authorization.recipients_for(db, video_id, full_id) is None
+
+    asr_only = _confirm(client, url, _ASR_SCOPE)
+    asr_id = UUID(asr_only["authorization_id"])
+    with engine.connect() as db:
+        assert authorization.recipients_for(db, video_id, full_id) is None
+        assert authorization.recipients_for(db, video_id, asr_id) == {"asr": "bailian"}
+
+    with engine.begin() as db:
+        db.execute(_TABLE.update().where(_TABLE.c.authorization_id == asr_id).values(recipients=None))
+    with engine.connect() as db:
+        assert authorization.recipients_for(db, video_id, asr_id) is None
+
+    client.delete(url, headers=_HEADERS)
+    with engine.connect() as db:
+        assert authorization.recipients_for(db, video_id, asr_id) is None
