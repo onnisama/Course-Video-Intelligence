@@ -1443,6 +1443,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** ① 初版 `ReviewConfirmInput.confirm_all` 采用 `Literal[True]` 导致整数 `1` 被误判为 `True` 放行，改为 `bool | None` 严格校验并补测；② 第一轮独立复审指出 PostgreSQL 并发发布测试串行 `.result()` 导致 `Barrier(2)` 死锁、超大页码引发 SQL `OFFSET` 溢出（500/503）、`get_video_review` 在 PostgreSQL `READ COMMITTED` 下多语句读裂及 `-0.0` 写入留痕，随即改为先提交双线程再取结果、越界页码短路返回空列表、PostgreSQL 读稿启用 `REPEATABLE READ READ ONLY` 事务并规范 `-0.0`；③ 第二轮独立复审实测出孤立 UTF-16 代理项（`\ud800`）绕过文本校验触发未捕获 `UnicodeEncodeError` 500 且缺 `no-store`、极端 `Numeric`（`1e1000`/`1e-1000`）转 `float` 溢出/下溢及高精度假差量、运行时 `/openapi.json` `video_status` 必填与错误码枚举漂移、`数据库总体设计.md` Mermaid 标注残留「规划」及 PG 并发/读写快照测试盲区，逐项补齐严格 UTF-8 校验、路由未预期异常安全兜底与 `no-store`、`float` 往返边界校验、运行时与静态契约对照测试及扩展 PG 回归；④ 第三轮独立复审指出 `GET /review` 读稿路径未拦截极端已存时间导致输出 JSON `null`、批内微秒步进晚于基准时间以及 PG 读快照与连接池复用用例存在概率性，随即在读稿与章节修订序列化前统一复核 `_validated_range_floats`、将批内微秒改为向 `now` 前递推递增，并将 PG 快照与单连接池属性复位测试改为确定性交错与同 `pg_backend_pid()` 校验，最终在本地 Docker `postgres:17.12-bookworm` 上实跑全部通过。
 
+##### AI-D-017｜字幕校对批次一致性、时长守卫与极端数值防护修复（#104）
+
+- **日期：** 2026-12-26
+- **项目阶段：** 缺陷修复与回归测试
+- **AI 工具及模型：** Antigravity（Gemini Neon）、DeepSeek-flash（独立只读代码复审）
+- **使用目的：** 修复 Issue `#104` 中 `backend/app/subtitle_review.py` 缺少批次一致性校验、`duration_seconds <= 0` 与非有限值守卫及极端 `Numeric`/越界旧时间纯改文本防护的问题，与 `content_review.py` 及 `PR #101` 收敛全链路口径，并补充 SQLite 与真实 PostgreSQL 回归测试。
+- **输入内容摘要：** Issue `#104` 问题描述与验收标准、`origin/dev@136ac84` 的 `subtitle_review.py`、`content_review.py`、`video_routes.py`、`models.py`、`openapi.yaml`、`test_subtitle_review.py`、`test_content_review.py`、`test_review_postgres.py`、`review_browser.py`、`PR #101` 的 `generation_worker.py` 差异及独立复审意见（不含密钥、真实环境凭据或真实课程媒体）。
+- **AI 产出：** 在 `content_review.py` 抽取共用的 `check_consistent_batch()`、`compute_time_range_delta()` 与 `_conflict_range_floats()`（统一拦截负值、非正区间及两端非零下溢归零）；在 `subtitle_review.py` 接入批次一致性与 `Decimal` 时长守卫，移除写前 `Segment.model_validate(row)` 并新增 `_serialize_segment()`、`_serialize_segment_conflict()` 与更新后有效态校验以支持损坏时间/文本的合法 `PATCH` 修复与无损差量留痕；更新 `test_subtitle_review.py`、`test_content_review.py` 并扩展 `test_review_postgres.py`（含极端数值修复闭环、微小起点下溢及字幕修订/教师发布跨模块并发用例）。
+- **AI 参与比例估计：** 80%
+- **人工审核：** 成员 D 审阅代码改动、全链路口径一致性、独立复审补充修订与 SQLite/PostgreSQL 验证结果，并授权登记使用记录、提交推送分支及创建面向 `dev` 的 PR。
+- **验证方式与结果：** 运行 `python docs/design/check_openapi.py` 返回 `openapi.yaml: OK`；运行 `python -m pytest -m "not postgres"` 全部通过（`582 passed`）；在本地临时隔离 Docker `postgres:17.12-bookworm` 容器运行 `python -m app.database`（输出 `1`）、`alembic upgrade head`、`alembic current --check-heads`（`0009 (head)`）及 `REQUIRE_POSTGRES_TESTS=1 python -m pytest -m postgres -v` 全部通过（`19 passed`）；运行 `review_browser` 共享夹具建表与读稿冒烟通过；前端 `pnpm test`（`132 passed`）与 `pnpm run build` 通过；`git diff --check` 通过。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** ① 初版在约束 SQLite 表直接写入 `Decimal("1e-1000")` 被驱动转为 `0.0` 触发 `ck_subtitle_segments_time`，拆分至自定义 `_DecimalAsText` 无约束单测并由真实 PostgreSQL `Numeric` 用例覆盖；② 初版 `review_schema()` 使用 `table.to_metadata()` 丢失了 `external_processing_authorizations` 的 `ddl_if(dialect="postgresql")` 约束导致 `review_browser.py` 在 SQLite 建表失败，改为直接复用生产 `MetaData` 并补充冒烟验证；③ 独立复审指出 `start_seconds = -1e-1000` / `1e-1000` 经浮点投影归零后在版本冲突路径被误判为 `CONTENT_CONFLICT`，遂抽取 `_conflict_range_floats()` 先校验原始 `Decimal` 符号并拒绝两端非零下溢归零，同步收敛字幕与章节冲突及有效范围校验并补齐 SQLite 与 PostgreSQL 回归用例。
+
 
 ## 7. 迭代检查与违规处理
 

@@ -132,21 +132,34 @@ def _valid_stored_text(value: object, *, max_length: int | None = None) -> bool:
     return max_length is None or len(cleaned) <= max_length
 
 
-def _validated_range_floats(start_raw: object, end_raw: object, duration: Decimal) -> tuple[float, float] | None:
+def _conflict_range_floats(start_raw: object, end_raw: object) -> tuple[float, float] | None:
+    """校验冲突展示用时间范围：要求原始 Decimal 非负且 start < end，且两端无溢出或非零下溢归零。"""
     start = _as_decimal(start_raw)
     end = _as_decimal(end_raw)
     if start is None or end is None or not start.is_finite() or not end.is_finite():
         return None
-    if not Decimal(0) <= start < end <= duration:
+    if not Decimal(0) <= start < end:
         return None
     start_f = _as_json_float(start)
     end_f = _as_json_float(end)
-    duration_f = _as_json_float(duration)
-    if start_f is None or end_f is None or duration_f is None:
+    if start_f is None or end_f is None:
         return None
-    if not 0.0 <= start_f < end_f <= duration_f:
+    if (start != 0 and start_f == 0.0) or (end != 0 and end_f == 0.0):
+        return None
+    if not 0.0 <= start_f < end_f:
         return None
     return start_f, end_f
+
+
+def _validated_range_floats(start_raw: object, end_raw: object, duration: Decimal) -> tuple[float, float] | None:
+    bounds = _conflict_range_floats(start_raw, end_raw)
+    if bounds is None:
+        return None
+    end = _as_decimal(end_raw)
+    duration_f = _as_json_float(duration)
+    if end is None or duration_f is None or not end <= duration or not bounds[1] <= duration_f:
+        return None
+    return bounds
 
 
 def _valid_stored_range(start_raw: object, end_raw: object, duration: Decimal) -> bool:
@@ -586,14 +599,10 @@ def _serialize_chapter_conflict(row: RowMapping) -> dict[str, Any]:
         or not _is_valid_utf8(summary)
     ):
         raise ReviewError(409, "CONTENT_NOT_READY")
-    start = _as_decimal(row["start_seconds"])
-    end = _as_decimal(row["end_seconds"])
-    if start is None or end is None or not start.is_finite() or not end.is_finite():
+    bounds = _conflict_range_floats(row["start_seconds"], row["end_seconds"])
+    if bounds is None:
         raise ReviewError(409, "CONTENT_NOT_READY")
-    start_f = _as_json_float(start)
-    end_f = _as_json_float(end)
-    if start_f is None or end_f is None or not 0.0 <= start_f < end_f:
-        raise ReviewError(409, "CONTENT_NOT_READY")
+    start_f, end_f = bounds
     return ReviewChapter(
         chapter_id=row["chapter_id"],
         sequence_no=row["sequence_no"],
@@ -607,63 +616,116 @@ def _serialize_chapter_conflict(row: RowMapping) -> dict[str, Any]:
     ).model_dump(mode="json")
 
 
-def _require_consistent_batch(connection: Connection, video_id: UUID) -> tuple[RowMapping, int, int]:
-    """校验最新生成尝试已成功、无旧批次残留混批，且字幕与章节均非空。"""
+def compute_time_range_delta(
+    row: RowMapping,
+    start_dec: Decimal,
+    end_dec: Decimal,
+    new_bounds: tuple[float, float],
+    duration: Decimal,
+) -> tuple[dict[str, Decimal], dict[str, float | str], dict[str, float]]:
+    """计算时间字段更新量与无损留痕差量。"""
+    db_updates: dict[str, Decimal] = {}
+    old_delta: dict[str, float | str] = {}
+    new_delta: dict[str, float] = {}
+    new_start_f, new_end_f = new_bounds
+    old_range_valid = _valid_stored_range(row["start_seconds"], row["end_seconds"], duration)
+    for field_name, raw_old, new_dec, new_f in (
+        ("start_seconds", row["start_seconds"], start_dec, new_start_f),
+        ("end_seconds", row["end_seconds"], end_dec, new_end_f),
+    ):
+        old_dec = _as_decimal(raw_old)
+        old_log_val = _stored_time_for_log(raw_old)
+        if not old_range_valid and old_dec is not None and isinstance(old_log_val, float):
+            if _as_decimal(old_log_val) != old_dec:
+                old_log_val = _exact_decimal_str(old_dec)
+        if new_f != old_log_val:
+            db_updates[field_name] = new_dec
+            old_delta[field_name] = old_log_val
+            new_delta[field_name] = new_f
+        elif not old_range_valid and (old_dec is None or old_dec != new_dec):
+            db_updates[field_name] = new_dec
+            old_delta[field_name] = _exact_decimal_str(old_dec) if old_dec is not None else str(raw_old)
+            new_delta[field_name] = new_f
+    return db_updates, old_delta, new_delta
+
+
+def check_consistent_batch(
+    connection: Connection,
+    video_id: UUID,
+    *,
+    tasks: sa.Table = _TASKS,
+    segments: sa.Table = _SEGMENTS,
+    chapters: sa.Table = _CHAPTERS,
+) -> tuple[RowMapping, int, int] | None:
+    """校验最新生成尝试已成功、无旧批次残留混批，且字幕与章节均非空；不满足时返回 None。"""
+    task_cols = [tasks.c.task_id, tasks.c.attempt_no, tasks.c.progress]
+    for optional_name in ("failure_reason", "finished_at"):
+        col = tasks.c.get(optional_name)
+        if col is not None:
+            task_cols.append(col)
     latest_task = connection.execute(
-        sa.select(
-            _TASKS.c.task_id,
-            _TASKS.c.attempt_no,
-            _TASKS.c.progress,
-            _TASKS.c.failure_reason,
-            _TASKS.c.finished_at,
-        )
-        .where(_TASKS.c.video_id == video_id)
-        .order_by(_TASKS.c.attempt_no.desc())
+        sa.select(*task_cols)
+        .where(tasks.c.video_id == video_id)
+        .order_by(tasks.c.attempt_no.desc())
         .limit(1)
     ).mappings().one_or_none()
     if latest_task is None or latest_task["progress"] != "succeeded":
-        raise ReviewError(409, "CONTENT_NOT_READY")
+        return None
 
     latest_task_id = latest_task["task_id"]
     other_segments = int(
         connection.scalar(
             sa.select(sa.func.count())
-            .select_from(_SEGMENTS)
-            .where(_SEGMENTS.c.video_id == video_id, _SEGMENTS.c.generation_task_id != latest_task_id)
+            .select_from(segments)
+            .where(
+                segments.c.video_id == video_id,
+                sa.or_(segments.c.generation_task_id != latest_task_id, segments.c.generation_task_id.is_(None)),
+            )
         )
         or 0
     )
     other_chapters = int(
         connection.scalar(
             sa.select(sa.func.count())
-            .select_from(_CHAPTERS)
-            .where(_CHAPTERS.c.video_id == video_id, _CHAPTERS.c.generation_task_id != latest_task_id)
+            .select_from(chapters)
+            .where(
+                chapters.c.video_id == video_id,
+                sa.or_(chapters.c.generation_task_id != latest_task_id, chapters.c.generation_task_id.is_(None)),
+            )
         )
         or 0
     )
     if other_segments > 0 or other_chapters > 0:
-        raise ReviewError(409, "CONTENT_NOT_READY")
+        return None
 
     seg_total = int(
         connection.scalar(
             sa.select(sa.func.count())
-            .select_from(_SEGMENTS)
-            .where(_SEGMENTS.c.video_id == video_id, _SEGMENTS.c.generation_task_id == latest_task_id)
+            .select_from(segments)
+            .where(segments.c.video_id == video_id, segments.c.generation_task_id == latest_task_id)
         )
         or 0
     )
     chap_total = int(
         connection.scalar(
             sa.select(sa.func.count())
-            .select_from(_CHAPTERS)
-            .where(_CHAPTERS.c.video_id == video_id, _CHAPTERS.c.generation_task_id == latest_task_id)
+            .select_from(chapters)
+            .where(chapters.c.video_id == video_id, chapters.c.generation_task_id == latest_task_id)
         )
         or 0
     )
     if seg_total == 0 or chap_total == 0:
-        raise ReviewError(409, "CONTENT_NOT_READY")
+        return None
 
     return latest_task, seg_total, chap_total
+
+
+def _require_consistent_batch(connection: Connection, video_id: UUID) -> tuple[RowMapping, int, int]:
+    """校验最新生成尝试已成功、无旧批次残留混批，且字幕与章节均非空。"""
+    result = check_consistent_batch(connection, video_id)
+    if result is None:
+        raise ReviewError(409, "CONTENT_NOT_READY")
+    return result
 
 
 def _require_ready_batch(connection: Connection, video_id: UUID, duration: Decimal) -> UUID:
@@ -857,22 +919,12 @@ def edit_chapter(
             old_delta["summary"] = row["summary"]
             new_delta["summary"] = edit.summary
         if start_dec is not None and end_dec is not None and new_bounds is not None:
-            new_start_f, new_end_f = new_bounds
-            old_range_valid = _valid_stored_range(row["start_seconds"], row["end_seconds"], duration)
-            for field_name, raw_old, new_dec, new_f in (
-                ("start_seconds", row["start_seconds"], start_dec, new_start_f),
-                ("end_seconds", row["end_seconds"], end_dec, new_end_f),
-            ):
-                old_dec = _as_decimal(raw_old)
-                old_log_val = _stored_time_for_log(raw_old)
-                if new_f != old_log_val:
-                    db_updates[field_name] = new_dec
-                    old_delta[field_name] = old_log_val
-                    new_delta[field_name] = new_f
-                elif not old_range_valid and (old_dec is None or old_dec != new_dec):
-                    db_updates[field_name] = new_dec
-                    old_delta[field_name] = _exact_decimal_str(old_dec) if old_dec is not None else str(raw_old)
-                    new_delta[field_name] = new_f
+            time_updates, time_old, time_new = compute_time_range_delta(
+                row, start_dec, end_dec, new_bounds, duration,
+            )
+            db_updates.update(time_updates)
+            old_delta.update(time_old)
+            new_delta.update(time_new)
 
         if not db_updates:
             raise ReviewError(422, "INVALID_REQUEST")
