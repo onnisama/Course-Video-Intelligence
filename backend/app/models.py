@@ -115,6 +115,7 @@ external_processing_authorizations = sa.Table(
     sa.Column("confirmed_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("services", postgresql.ARRAY(sa.Text()).with_variant(sa.JSON(), "sqlite"), nullable=False),
     sa.Column("data_categories", postgresql.ARRAY(sa.Text()).with_variant(sa.JSON(), "sqlite"), nullable=False),
+    sa.Column("recipients", postgresql.JSONB(astext_type=sa.Text()).with_variant(sa.JSON(), "sqlite"), nullable=True),
     sa.Column("purpose", sa.Text(), nullable=False),
     sa.Column("valid_until", sa.DateTime(timezone=True)),
     sa.Column("revoked_at", sa.DateTime(timezone=True)),
@@ -129,6 +130,12 @@ external_processing_authorizations = sa.Table(
         "data_categories IN (ARRAY['audio'], ARRAY['subtitle_text'], "
         "ARRAY['audio', 'subtitle_text'], ARRAY['subtitle_text', 'audio'])",
         name="ck_external_auth_categories",
+    ).ddl_if(dialect="postgresql"),
+    sa.CheckConstraint(
+        "recipients IS NULL"
+        " OR (services = ARRAY['asr'] AND recipients = '{\"asr\": \"bailian\"}'::jsonb)"
+        " OR (services = ARRAY['asr', 'llm'] AND recipients = '{\"asr\": \"bailian\", \"llm\": \"tongji\"}'::jsonb)",
+        name="ck_external_auth_recipients",
     ).ddl_if(dialect="postgresql"),
     sa.UniqueConstraint("authorization_id", "video_id", name="uq_external_auth_id_video"),
     sa.Index(

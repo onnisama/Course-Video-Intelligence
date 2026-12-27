@@ -1,5 +1,6 @@
 """首次生成、原视频重试和任务状态的持久化。"""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
@@ -123,6 +124,7 @@ def _next_attempt(
 
 def admit_generation(
     engine: Engine, course_id: UUID, video_id: UUID, *, retry: bool, processor_ready: bool,
+    require_recipients: Callable[[Connection, UUID, UUID], None] | None = None,
 ) -> GenerationRequest:
     """仅在同一事务确认视频、当前尝试和授权后才写任务。"""
     try:
@@ -136,6 +138,8 @@ def admit_generation(
             if video["video_status"] != "draft" or not video["storage_key"]:
                 raise GenerationError(409, "TASK_NOT_RETRYABLE")
             authorization_id = processing_authorization.require_generation_authorization(connection, course_id, video_id)
+            if require_recipients is not None:
+                require_recipients(connection, video_id, authorization_id)
             _check_source(video["storage_key"])
             if not processor_ready:
                 raise GenerationError(503, "VIDEO_SERVICE_UNAVAILABLE")

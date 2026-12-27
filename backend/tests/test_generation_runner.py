@@ -29,6 +29,7 @@ def tables():
 def authorize(engine, course_id, video_id, teacher_id):
     return authz.confirm_authorization(engine, course_id, video_id, teacher_id, authz.AuthorizationInput(
         services=["asr", "llm"], data_categories=["audio", "subtitle_text"],
+        recipients={"asr": "bailian", "llm": "tongji"},
         purpose=authz.ProcessingPurpose.SUBTITLE_AND_CHAPTER_GENERATION,
     )).authorization_id
 
@@ -196,8 +197,11 @@ def test_authorization_changes(engine, tables, job, services, media, change, mes
             assert authorize(engine, job.course_id, job.video_id, teacher) != job.authorization_id
         else:
             now = datetime.now(UTC)
-            values = (dict(services=["asr"], data_categories=["audio"]) if change == "partial"
-                      else dict(confirmed_at=now - timedelta(hours=2), valid_until=now - timedelta(hours=1)))
+            values = (
+                dict(services=["asr"], data_categories=["audio"], recipients={"asr": "bailian"})
+                if change == "partial"
+                else dict(confirmed_at=now - timedelta(hours=2), valid_until=now - timedelta(hours=1))
+            )
             with engine.begin() as db:
                 db.execute(models.external_processing_authorizations.update().values(**values))
 
@@ -222,7 +226,8 @@ def test_preflight_only_checks_original_authorization(engine, tables, job, servi
     teacher = rows(engine, tables["videos"])[0].uploaded_by
     if replacement == "asr_only":
         authz.confirm_authorization(engine, job.course_id, job.video_id, teacher, authz.AuthorizationInput(
-            services=["asr"], data_categories=["audio"], purpose=authz.ProcessingPurpose.SUBTITLE_GENERATION,
+            services=["asr"], data_categories=["audio"], recipients={"asr": "bailian"},
+            purpose=authz.ProcessingPurpose.SUBTITLE_GENERATION,
         ))
     else:
         renewed = authorize(engine, job.course_id, job.video_id, teacher)

@@ -12,6 +12,12 @@ from sqlalchemy.pool import StaticPool
 from app import models
 
 
+@pytest.fixture(autouse=True)
+def isolate_default_database(monkeypatch):
+    # 启动恢复不能误连开发者 .env 中的数据库。任务测试注入隔离引擎，PG 用例另读 TEST_POSTGRES_URL。
+    monkeypatch.setenv("POSTGRES_PASSWORD", "")
+
+
 def _enable_foreign_keys(engine):
     """让该引擎的每个新连接都启用外键约束，覆盖命令行测试的多次连接。"""
 

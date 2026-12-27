@@ -14,7 +14,7 @@ from app.generation_tasks import GenerationRequest
 from app.generation_worker import CheckSend, DispatchAction, GenerationFailure, GenerationOutcome, GenerationSuccess
 from app.video_generation import (
     ChapterGenerator, DispatchStopped, GeneratedContent, GenerationError,
-    SpeechRecognizer, authorization_failure, generate_content,
+    Recognizer, authorization_failure, generate_content,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -112,7 +112,7 @@ def _forget_finished(db: Connection, tasks: sa.Table, awaiting: dict[UUID, Dispa
 
 
 def run_generation(
-    request: GenerationRequest, *, engine: Engine, asr: SpeechRecognizer, llm: ChapterGenerator,
+    request: GenerationRequest, *, engine: Engine, asr: Recognizer, llm: ChapterGenerator,
     check_send: CheckSend | None = None,
 ) -> GenerationOutcome:
     """只处理已受理的当前尝试。ignored 不回报，reconcile 由任务模块核对批次。"""

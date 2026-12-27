@@ -163,7 +163,7 @@ python -m alembic upgrade head
 python -m alembic current --check-heads
 ```
 
-连接检查应输出 `1`，迁移状态应显示 `0009 (head)`。前五次迁移建立账号、登录会话、课程、课程成员和视频表，并支持上传幂等校验。`0006` 新增视频外发授权表，`0007` 新增生成任务表，`0008` 新增字幕片段和章节表并为视频补充时长字段，`0009` 新增审核提交记录表、修订留痕表并为视频补充发布时间和内容版本字段。测试账号通过下列命令另行创建。
+连接检查应输出 `1`，迁移状态应显示 `0010 (head)`。前五次迁移建立账号、登录会话、课程、课程成员和视频表，并支持上传幂等校验。`0006` 新增视频外发授权表，`0007` 新增生成任务表，`0008` 新增字幕片段和章节表并为视频补充时长字段，`0009` 新增审核提交记录表、修订留痕表并为视频补充发布时间和内容版本字段，`0010` 为外发授权补充教师确认的接收平台字段。测试账号通过下列命令另行创建。
 
 在同一个 `backend/` 终端创建本地测试账号。按提示自设测试密码，输入时终端不会显示字符。已有同名测试账号时，可用原密码登录，或换一个测试账号名。
 
@@ -276,17 +276,46 @@ ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=25" -f lavfi -i "sine=frequency=
 安装后端开发依赖并将 `ffmpeg`、`ffprobe` 加入 PATH，在 `backend/` 运行以下命令。测试使用临时目录和隔离的 SQLite 内存库，无需共享数据库或 AI 服务密钥。缺少媒体工具时，带样片的测试会跳过。
 
 ```bash
-python -m pytest -q -rs tests/test_video_generation.py tests/test_generation_runner.py tests/test_generation_tasks.py tests/test_processing_authorization.py
+python -m pytest -q -rs -m "not postgres" tests/test_video_generation.py tests/test_generation_runner.py tests/test_generation_tasks.py tests/test_processing_authorization.py tests/test_tongji_generation.py tests/test_bailian_asr.py
 ```
 
 [接口联调测试](backend/tests/test_generation_tasks.py)中的 `test_media_handoff` 将 12 秒合成 MP4 上传到课程，先验证无授权时拒绝创建任务，再确认授权并发起生成。FFmpeg 实际提取单声道 16 kHz 音频。[模拟服务](backend/tests/generation_sample.py)返回两条字幕（0–5 秒、5–12 秒）和一个带摘要的章节（0–12 秒）。任务成功后，视频进入待审核，教师可分段预览原视频。其余场景验证语音识别超时、转写后撤权、原视频重试和回报中断恢复。
 
 [音频边界测试](backend/tests/test_video_generation.py)用实际提取的 WAV 时长作为末条字幕终点，覆盖音轨从头开始和延迟 2 秒两种情况。提取时扣除音轨相对视频起点的偏移，按剩余时长裁掉超出视频末尾的 AAC 填充采样。字幕终点仍须在视频时长内。
 
+[百炼联调测试](backend/tests/test_generation_tasks.py)中的 `test_bailian_handoff` 使用真实上传、抽音和数据库写入，以本地 WebSocket 和 HTTP 替身模拟模型。测试按视频和授权 ID 提供已确认的接收方，覆盖传输中撤权、转写后续签、校正后撤权、编号错误和章节不完整。缺少接收方或接收方不匹配时，首次生成和重试都返回 `409 AUTHORIZATION_SCOPE_INSUFFICIENT`，不建任务。设置指向隔离测试库的 `TEST_POSTGRES_URL` 后运行 `python -m pytest -m postgres` 可检查 PostgreSQL 行为。自动化测试不调用真实 AI 服务。
+
+**百炼 Fun-ASR 和学校 DeepSeek**
+
+[选型依据与实验记录](https://github.com/onnisama/Course-Video-Intelligence/issues/99#issuecomment-8083492657)及 [ADR-001 §7.1](https://github.com/onnisama/Course-Video-Intelligence/blob/8d01885/docs/adr/ADR-001-系统架构选型.md#L156)说明了模型、处理阶段和验收边界。
+
+**外发授权。** [#26](https://github.com/onnisama/Course-Video-Intelligence/issues/26) 通过 [0010 迁移](backend/alembic/versions/0010_processing_authorization_recipients.py)保存教师确认的接收平台（`recipients`）。音频由阿里云百炼接收（`asr=bailian`），带序号的字幕文本由同济大学 AI 平台接收（`llm=tongji`）。[应用入口](backend/app/main.py)向[处理器](backend/app/generation_providers.py)传入 `processing_authorization.recipients_for(db, video_id, authorization_id)`，只读取该视频绑定的、未撤销且未过期的授权。
+
+历史授权的接收平台留空，须由教师重新确认。首次生成或重试时，如果已有授权未记录平台或平台不匹配，接口返回 `409 AUTHORIZATION_SCOPE_INSUFFICIENT`，不创建任务。已受理的任务在外发前再次核对原授权。若教师中途撤销或更换授权，系统停止后续外发，记录失败并保留草稿和原视频。不要用部署配置或测试数据替教师补填接收平台。
+
+| 后端配置 | 用途 |
+|---|---|
+| `GENERATION_PROVIDER=tongji`、`ASR_PROVIDER=bailian` | 须同时指定。任一缺失或不匹配时不受理任务，不切换接收平台 |
+| `TONGJI_AGI_API_KEY` | 仅用于学校的 DeepSeek-V4.1-Flash |
+| `BAILIAN_WORKSPACE_ID`、`BAILIAN_API_KEY` | 同一北京地域工作空间的 ID（以 `ws-` 开头）及密钥 |
+| `BAILIAN_ASR_MODEL=fun-asr-realtime` | 唯一支持的语音模型 |
+| `BAILIAN_ASR_TIMEOUT_SECONDS`、`DEEPSEEK_TIMEOUT_SECONDS` | 流式任务总超时默认 900 秒，DeepSeek 单次读取超时默认 180 秒。可设 1 至 1800 的整数秒 |
+
+在后端进程或工作树根目录未跟踪的 `.env` 中配置。百炼工作空间 ID 格式错误或任一服务的超时设置无效时，后端记录警告并暂停受理首次生成和重试。健康检查和已发布视频播放仍可用。修正配置后重启后端。
+
+只用已获准的 MP4 验证。教师确认授权后发起生成，成功时视频进入待审核，字幕和章节均为待确认。失败时保留草稿、原视频和失败记录，清理临时音频，不自动重发。
+
+[百炼适配器](backend/app/bailian_asr.py)通过[北京地域 WebSocket 接口](https://help.aliyun.com/zh/model-studio/fun-asr-realtime-websocket-api)发送 16 kHz 单声道 16 位 PCM，每包最多 100 毫秒音频。建连前、握手后首包前、每发满 10 秒音频后的下一包前，以及每次向学校发送文本前均复核原任务和授权。仅采纳带字词时间戳的最终识别结果，按标点、停顿和长度在词边界断句，加上音轨起点偏移。不发送原视频、文件名或用户标识。
+
+识别请求开启 `heartbeat`，持续发送静音音频时保持连接，心跳事件不计入字幕。若百炼报告请求超时，教师会看到「语音识别超时，请稍后重试」，后端停止本次处理，不调用 DeepSeek。
+
+[学校适配器](backend/app/tongji_generation.py)先按序校正字幕，再根据完整校正稿分章并生成摘要。单批共 2 次请求。每批最多 50 条、8,000 个正文字符，分为 K 批时共 K + 1 次。原始稿和校正稿的正文各限 12 万字符。校正只替换同一编号的文字，时间戳保持不变。编号缺失、重复、乱序或新增均停止处理。章节首尾编号须连续覆盖全部字幕，章节时间由后端计算。长视频仍需用获准的真实样片校准超时及分批参数。
+
 **联调配置**
 
-- PostgreSQL 需先应用 [0007 任务迁移](backend/alembic/versions/0007_generation_tasks.py) 和 [0008 内容迁移](backend/alembic/versions/0008_generation_content.py)。旧视频的时长保留为 `NULL`。在独立的本地测试库运行 `python -m alembic upgrade head` 后，用 `python -m alembic current --check-heads` 检查版本。
-- 测试通过 `create_app(generation_processor=partial(run_generation, asr=asr, llm=llm))` 注入模拟服务。默认启动不启用模拟服务。未配置处理器时，满足受理条件的生成请求返回 `503 VIDEO_SERVICE_UNAVAILABLE`，不创建任务。服务商、模型和超时参数仍待团队确认。
+- PostgreSQL 需先应用 [0007 任务迁移](backend/alembic/versions/0007_generation_tasks.py)、[0008 内容迁移](backend/alembic/versions/0008_generation_content.py)、[0009 审核迁移](backend/alembic/versions/0009_review_and_publish.py) 和 [0010 接收平台迁移](backend/alembic/versions/0010_processing_authorization_recipients.py)。旧视频的时长保留为 `NULL`。在独立的本地测试库运行 `python -m alembic upgrade head` 后，用 `python -m alembic current --check-heads` 检查版本。
+- 测试通过 `create_app(generation_processor=partial(run_generation, asr=asr, llm=llm))` 注入模拟服务。默认启动不启用模拟服务。未配置处理器时，满足受理条件的生成请求返回 `503 VIDEO_SERVICE_UNAVAILABLE`，不创建任务。
+- 后端启动时和运行期间都会核对已受理的任务，即使生成服务已停用。结果完整时恢复到待审核，结果不完整且已超时时标记失败并保留草稿。恢复过程不重新调用模型或写入字幕、章节。
 - 首次生成和原视频重试共用 [`run_generation`](backend/app/generation_runner.py)。任务模块在受理事务提交后派发请求，处理器在提取音频前按任务绑定的授权 ID 核对完整范围，在发送音频、发送字幕前分别核对当前尝试并调用 `check_send`。续签只对新尝试生效。
 - 字幕、章节标题和摘要包含 NUL 字符时，整批结果校验失败。含 NUL 的字幕不会发送给章节生成服务。服务超时、调用异常和结果校验失败时，警告日志仅记录任务 ID、服务类型、失败类别和耗时，不记录课程内容、凭据或原始异常。
 
@@ -297,14 +326,14 @@ python -m pytest -q -rs tests/test_video_generation.py tests/test_generation_run
 | `ignored` | 重复或过期的派发直接结束，不改状态。 |
 | `reconcile` | 已有内容或提交结果不确定，由恢复任务核对数据库。恢复前不重发、不开放审核。 |
 
-[处理器测试](backend/tests/test_generation_runner.py)另行验证进程内重复派发、批次约束和事务回滚。联调样片只验证处理流程，真实转写和摘要质量需在服务接入后评估。
+[处理器测试](backend/tests/test_generation_runner.py)另行验证进程内重复派发、批次约束和事务回滚。合成样片验证处理流程，真实转写和摘要质量另用获准样片评估。
 
 ### 9. 验收字幕校对与审核页
 
 按上节「本地验证字幕与章节生成」配置隔离环境并注入模拟服务，用合成视频验证以下流程。
 
 1. 教师上传后可暂存草稿。在视频列表选择「生成字幕与章节」，核对接收平台、数据及用途，按需设置授权期限。取消时不保存授权，也不创建任务。
-2. 勾选声明并点击「确认授权并开始生成」。页面先保存授权，再核对任务及授权并提交一次生成请求。只想保存或调整授权时，从「详情」进入「管理授权」。仅授权语音识别时无法启动完整生成。
+2. 勾选声明并点击「确认授权并开始生成」。页面先保存本次确认的接收平台（音频交给阿里云百炼，带序号的字幕交给同济大学 AI 平台），再核对任务与授权并提交一次生成请求。历史授权缺少平台或与本次平台不一致时，首次生成和重试都需要教师重新确认。只想保存或调整授权时，从「详情」进入「管理授权」。选择「仅语音识别」时只保存百炼的音频处理授权，不提交生成任务。
 3. 「生成进度」显示「处理中」时，视频仍是「草稿」。失败后检查原因。授权有效时可选择「使用原视频重试」，授权失效时先点「重新授权」，核对后点击「确认授权并重试」。生成成功后应显示「已就绪」和「待审核」。
 4. 教师选择「审核内容」，助教选择「校对内容」。点击时间码核对原声，修改文本或时间后保存。已发布的视频可通过「查看视频」进入预览。修改已发布的内容须同意暂停学生访问，重新确认、发布后才会恢复。
 

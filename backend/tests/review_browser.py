@@ -12,7 +12,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.pool import StaticPool
 
-from app import auth_routes, models, subtitle_review
+from app import auth_routes, generation_worker, models, subtitle_review
 from app.main import create_app
 from tests.test_subtitle_review import ORIGIN, prepare, read, review_schema
 
@@ -94,7 +94,8 @@ def route_test_page(route, client, case):
 def walk_through(page):
     page.goto(ORIGIN)
     page.get_by_role("button", name="查看视频 软件测试基础").click()
-    page.get_by_role("button", name="校对字幕：软件测试示例").click()
+    review_button = page.get_by_role("button", name="校对内容：软件测试示例")
+    review_button.click()
     page.get_by_role("button", name="定位到 5 秒").click()
     page.wait_for_function("Math.abs(document.querySelector('video').currentTime - 5) < 0.1")
     assert page.locator(".active").get_attribute("data-index") == "1"
@@ -121,7 +122,7 @@ def walk_through(page):
     page.get_by_text("审核记录 · 1 条", exact=False).wait_for()
     assert page.locator("summary").evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
     page.get_by_role("button", name="‹ 视频列表").click()
-    page.get_by_role("button", name="校对字幕：软件测试示例").click()
+    review_button.click()
     page.get_by_text(corrected).wait_for()
     page.get_by_text("人工已修订", exact=False).wait_for()
     assert page.locator(".active .badge").all_text_contents() == ["AI 生成", "人工已修订", "待审核"]
@@ -156,6 +157,7 @@ def run():
             case = prepare(engine)
             seed(case, Path(tmp))
             patch.setenv("VIDEO_STORAGE_DIR", tmp)
+            patch.setattr(generation_worker, "get_engine", lambda: engine)
             patch.setattr(auth_routes, "require_authenticated_session",
                           lambda _: auth_routes.AuthenticatedSession(case.ta, engine))
             with TestClient(create_app(), base_url=ORIGIN) as client:

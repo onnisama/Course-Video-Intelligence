@@ -14,13 +14,28 @@ export interface GenerationStatus {
   video_status: VideoStatus
 }
 
+const platforms = { asr: 'bailian', llm: 'tongji' } as const
+
 export function authorizationInput(full: boolean, validUntil: string | null): ProcessingAuthorizationInput {
   return {
     services: full ? ['asr', 'llm'] : ['asr'],
     data_categories: full ? ['audio', 'subtitle_text'] : ['audio'],
+    recipients: full ? { ...platforms } : { asr: platforms.asr },
     purpose: full ? 'subtitle_and_chapter_generation' : 'subtitle_generation',
     valid_until: validUntil,
   }
+}
+
+// 只认可授权记录中明确保存的平台，不用当前配置补全历史记录。
+export function recipientProblem(record: ProcessingAuthorization): string {
+  const { services, recipients } = record
+  if (!recipients) return '原授权没有记录接收平台，请重新确认。'
+  if (!Array.isArray(services) || !services.includes('asr') ||
+      Object.keys(recipients).length !== services.length ||
+      services.some(service => !Object.hasOwn(platforms, service) || recipients[service] !== platforms[service])) {
+    return '本次接收平台与原授权不一致，请重新确认。'
+  }
+  return ''
 }
 
 export function authorizationProblem(record: ProcessingAuthorization | null, now: number): string {
@@ -32,7 +47,7 @@ export function authorizationProblem(record: ProcessingAuthorization | null, now
   }
   if (!Array.isArray(record.data_categories) || !record.data_categories.includes('audio') ||
       !record.data_categories.includes('subtitle_text')) return '生成内容需要使用音频和字幕文本。'
-  return ''
+  return recipientProblem(record)
 }
 
 export function permitsGeneration(record: ProcessingAuthorization | null, now: number): boolean {

@@ -32,6 +32,7 @@ def _full_scope(valid_until: datetime | None = None) -> authorization.Authorizat
     return authorization.AuthorizationInput(
         services=["asr", "llm"],
         data_categories=["audio", "subtitle_text"],
+        recipients={"asr": "bailian", "llm": "tongji"},
         purpose=authorization.ProcessingPurpose.SUBTITLE_AND_CHAPTER_GENERATION,
         valid_until=valid_until.isoformat() if valid_until is not None else None,
     )

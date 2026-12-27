@@ -5,7 +5,8 @@ import {
   type CourseVideo, type ProcessingAuthorization, type ProcessingAuthorizationInput,
 } from './api.ts'
 import {
-  acceptsAttempt, authorizationInput, authorizationProblem, canStart, generationApi, permitsGeneration, type GenerationStatus,
+  acceptsAttempt, authorizationInput, authorizationProblem, canStart, generationApi, permitsGeneration,
+  recipientProblem, type GenerationStatus,
 } from './generation.ts'
 
 // 同一课程的可见行共享并发限制。离开视口的排队任务在执行前再次检查可见性。
@@ -204,7 +205,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
         }
         setScope(record)
         if (start && problem.value) {
-          rejection.value = record ? problem.value + '本次未提交，请重新确认。' : '外发授权已失效，本次未提交。'
+          rejection.value = record ? problem.value + '本次未提交。' : '外发授权已失效，本次未提交。'
           return
         }
         if (expectedAuthorization && record?.authorization_id !== expectedAuthorization) {
@@ -295,7 +296,8 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
       } else {
         const record = await confirmProcessingAuthorization(video.courseId, video.id, input, signal)
         if (disposed) return false
-        if (!record?.authorization_id || !Array.isArray(record.services) || !Array.isArray(record.data_categories) ||
+        if (!record?.authorization_id || !Array.isArray(record.data_categories) || recipientProblem(record) ||
+            record.purpose !== input.purpose || record.recipients?.llm !== input.recipients.llm ||
             (input.purpose === 'subtitle_and_chapter_generation' && !permitsGeneration(record, Date.now()))) {
           uncertain()
           return false

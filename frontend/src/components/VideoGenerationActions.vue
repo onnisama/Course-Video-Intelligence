@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { recipientProblem } from '../generation'
 import type { VideoGeneration } from '../videoGeneration'
 
 const props = defineProps<{ generation: VideoGeneration; publication: string; reviewAction: string; uploading: boolean }>()
@@ -10,8 +11,10 @@ const scopeLabel = computed(() => {
   const grant = props.generation.scope
   if (props.generation.expired) return '授权已过期'
   if (!grant) return '暂无有效授权'
-  if (grant.purpose === 'subtitle_generation') return '仅语音识别'
-  return props.generation.problem || '字幕、章节和摘要'
+  const notice = recipientProblem(grant)
+  if (notice) return notice
+  if (grant.purpose === 'subtitle_generation') return '仅语音识别 · 阿里云百炼'
+  return props.generation.problem || '字幕、章节和摘要 · 阿里云百炼、同济大学 AI 平台'
 })
 
 async function revoke() {

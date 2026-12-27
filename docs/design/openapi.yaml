@@ -2226,6 +2226,12 @@ components:
           items:
             type: string
             enum: [audio, subtitle_text]
+        recipients:
+          type: [object, 'null']
+          additionalProperties:
+            type: string
+            minLength: 1
+          description: 教师确认的各服务接收平台映射，如 {"asr":"bailian","llm":"tongji"}。历史旧记录可为 null，须重新确认后才可外发。
         purpose:
           type: string
           minLength: 1
@@ -2238,7 +2244,8 @@ components:
     ProcessingAuthorizationInput:
       allOf:
         - $ref: '#/components/schemas/ProcessingAuthorizationScope'
-        - properties:
+        - required: [recipients]
+          properties:
             purpose:
               type: string
               enum: [subtitle_generation, subtitle_and_chapter_generation]
@@ -2255,12 +2262,30 @@ components:
               data_categories:
                 contains:
                   const: subtitle_text
+              recipients:
+                type: object
+                required: [asr, llm]
+                additionalProperties: false
+                properties:
+                  asr:
+                    const: bailian
+                  llm:
+                    const: tongji
+          else:
+            properties:
+              recipients:
+                type: object
+                required: [asr]
+                additionalProperties: false
+                properties:
+                  asr:
+                    const: bailian
       unevaluatedProperties: false
     ProcessingAuthorization:
       allOf:
         - $ref: '#/components/schemas/ProcessingAuthorizationScope'
         - type: object
-          required: [authorization_id, confirmed_by, confirmed_at, valid_until, revoked_at]
+          required: [authorization_id, confirmed_by, confirmed_at, recipients, valid_until, revoked_at]
           properties:
             authorization_id:
               type: string

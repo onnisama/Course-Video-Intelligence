@@ -91,6 +91,7 @@ def generation_outage(engine, tmp_path, monkeypatch, fault):
         engine, course_id, draft, teacher.id,
         processing_authorization.AuthorizationInput(
             services=["asr", "llm"], data_categories=["audio", "subtitle_text"],
+            recipients={"asr": "bailian", "llm": "tongji"},
             purpose="subtitle_and_chapter_generation",
         ),
     )

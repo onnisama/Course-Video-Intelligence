@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
+import { recipientProblem } from '../generation'
 import type { VideoGeneration } from '../videoGeneration'
 
 const props = defineProps<{ generation: VideoGeneration; start: boolean }>()
@@ -13,6 +14,8 @@ const sending = defineModel<boolean>('sending', { required: true })
 const busy = computed(() => props.generation.busy || sending.value)
 const message = computed(() => error.value || props.generation.authorizationError ||
   (props.start ? props.generation.rejection : ''))
+const platformNotice = computed(() => props.generation.scope && !props.generation.expired
+  ? recipientProblem(props.generation.scope) : '')
 const submitLabel = computed(() => {
   if (sending.value) return '正在提交…'
   if (!props.start) return '仅保存授权'
@@ -59,6 +62,7 @@ async function submit() {
       </select>
     </label>
     <p v-if="!full" class="hint">只保存语音识别授权，暂不生成字幕和章节。</p>
+    <p v-if="platformNotice && !message" class="hint">{{ platformNotice }}</p>
     <p class="intro">原视频保留在课程中，仅发送以下内容。</p>
     <ul class="recipients">
       <li>
@@ -69,7 +73,7 @@ async function submit() {
         </span>
         <div>
           <strong>阿里云百炼</strong>
-          <p>接收视频中的音频，用于语音识别。</p>
+          <p>接收视频中的音频，用于语音识别（Fun-ASR）。</p>
         </div>
       </li>
       <li v-if="full">
@@ -81,7 +85,7 @@ async function submit() {
         </span>
         <div>
           <strong>同济大学 AI 平台</strong>
-          <p>接收带序号的字幕文本，用于校正字幕、划分章节和生成摘要。</p>
+          <p>接收带序号的字幕文本，由 DeepSeek 校正字幕、划分章节和生成摘要。</p>
         </div>
       </li>
     </ul>
@@ -94,7 +98,7 @@ async function submit() {
     </details>
     <label class="consent">
       <input v-model="reviewed" type="checkbox" required :disabled="busy">
-      <span>我已核对素材来源与授权、隐私要求、学校规定及平台条款，同意按上述范围处理本视频。</span>
+      <span>我已核对素材来源与授权、隐私要求、学校规定及平台条款，同意上述平台按所列用途处理相应数据。</span>
     </label>
     <p v-if="message" class="error" role="alert">{{ message }}</p>
     <div class="buttons">

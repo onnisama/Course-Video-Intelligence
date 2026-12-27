@@ -4,6 +4,18 @@
 
 个人预览模板默认使用 `coursemind_preview_session`，组员环境所用的生产模板默认使用 `coursemind_production_session`。同一主机名下的实例即使端口不同，也要使用不同的 Cookie 名。需要另选名称时，在对应环境文件设置 `AUTH_COOKIE_NAME`，再按该环境的 Compose 发布流程重新创建后端容器。部署含此次配置的版本前，管理员按现有流程核对 `source-path` 所指检出的 Compose 与发布提交一致。
 
+## 可选的字幕与章节生成服务
+
+功能分支可以先在本机验证。共享环境按 `main` 的发布流程部署。发布前，管理员须将目标环境的 Compose 文件与本次提交同步，部署脚本会校验文件内容。个人预览用 `deploy/compose.yaml`，组员联调用 `docker-compose.prod.yml`。
+
+后端须同时指定 `ASR_PROVIDER=bailian` 和 `GENERATION_PROVIDER=tongji`，配置 `BAILIAN_WORKSPACE_ID`、`BAILIAN_API_KEY`、`BAILIAN_ASR_MODEL=fun-asr-realtime` 和 `TONGJI_AGI_API_KEY`。允许后端通过 WSS 访问百炼北京工作空间，通过 HTTPS 访问学校 DeepSeek。任一平台未启用时不自动回退到其他平台。
+
+启用前须接入授权模块按视频和授权 ID 查询的真实接收方。当前未提供该查询时，首次生成与重试均会拒绝仅有服务类别的授权。教师须明确同意阿里云百炼处理音频、同济大学 AI 平台处理字幕。不要沿用接收方不明的旧授权。
+
+这些变量只传入后端。用 `docker compose config --quiet` 验证配置，再重新创建后端容器。不要打印含凭据的解析结果。默认关闭生成时，上传和播放仍可使用。
+
+首次验证使用合成或获准的样片，先确认外发授权，再检查生成进度和待审核结果。服务返回限流提示时先核对额度，避免重复提交。流式转写、校正分批与超时参数见[本地验证字幕与章节生成](../README.md#本地验证字幕与章节生成86)。
+
 ## 启动与验收
 
 ```bash

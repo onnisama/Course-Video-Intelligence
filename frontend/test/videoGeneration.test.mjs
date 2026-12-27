@@ -8,6 +8,7 @@ const video = { courseId: '11111111-1111-4111-8111-111111111111', id: '22222222-
 const base = `/api/courses/${video.courseId}/videos/${video.id}/`
 const grant = {
   services: ['asr', 'llm'], data_categories: ['audio', 'subtitle_text'],
+  recipients: { asr: 'bailian', llm: 'tongji' },
   purpose: 'subtitle_and_chapter_generation', valid_until: null, revoked_at: null,
 }
 const draft = { generation: null, video_status: 'draft' }
@@ -222,7 +223,9 @@ test('课程内限制并发，同一待处理行只排一次，已离开视口�
 
 const emptyScope = { authorization: null }
 const saved = { ...grant, authorization_id: 'saved-authorization' }
-const partial = { ...saved, services: ['asr'], data_categories: ['audio'], purpose: 'subtitle_generation' }
+const partial = {
+  ...saved, services: ['asr'], data_categories: ['audio'], recipients: { asr: 'bailian' }, purpose: 'subtitle_generation',
+}
 const freshTask = { task_id: 'new-task', attempt_no: 1 }
 const writeCalls = calls => calls.filter(c => !c.startsWith('GET'))
 
@@ -236,6 +239,7 @@ test('一次确认按顺序保存完整授权并开始生成，连点不重复�
   assert.deepEqual(writeCalls(calls), ['POST processing-authorization', 'POST generation'])
   assert.deepEqual(bodies, [{
     services: ['asr', 'llm'], data_categories: ['audio', 'subtitle_text'],
+    recipients: { asr: 'bailian', llm: 'tongji' },
     purpose: 'subtitle_and_chapter_generation', valid_until: null,
   }])
   assert.equal(state.progress, '处理中')
@@ -252,6 +256,7 @@ test('失败后重新授权直接重试原视频，保留教师设定的期限',
   await state.refresh()
   await state.authorizeAndStart(until)
   assert.equal(bodies[0].valid_until, until)
+  assert.deepEqual(bodies[0].recipients, { asr: 'bailian', llm: 'tongji' })
   assert.deepEqual(writeCalls(calls), ['POST processing-authorization', 'POST generation/retry'])
   assert.equal(state.attempt.attempt_no, 2)
 })
@@ -265,11 +270,61 @@ test('只保存语音识别授权和撤销都不创建生成任务', async t => 
   assert.deepEqual(calls.slice(2), ['GET generation', 'GET processing-authorization', 'POST processing-authorization'])
   assert.equal(state.allowed, false)
   assert.deepEqual(bodies, [{
-    services: ['asr'], data_categories: ['audio'], purpose: 'subtitle_generation', valid_until: null,
+    services: ['asr'], data_categories: ['audio'], recipients: { asr: 'bailian' },
+    purpose: 'subtitle_generation', valid_until: null,
   }])
   assert.equal(await state.revokeAuthorization(), true)
   assert.equal(state.scope, null)
   assert.deepEqual(writeCalls(calls), ['POST processing-authorization', 'DELETE processing-authorization'])
+})
+
+for (const [name, status, result, endpoint] of [
+  ['首次生成', draft, freshTask, 'generation'],
+  ['失败重试', failed, accepted, 'generation/retry'],
+]) {
+  test(name + '前遇到无接收平台的旧记录，只有重新确认后才写入新授权并提交', async t => {
+    const old = { ...grant, authorization_id: 'legacy', recipients: null }
+    const { state, calls, bodies } = setup(t, [status, old, status, old, saved, status, saved, result])
+    await state.refresh()
+    assert.equal(state.needsAuthorization, true)
+    assert.match(state.problem, /没有记录接收平台.*重新确认/)
+    await state.submit()
+    assert.deepEqual(calls, ['GET generation', 'GET processing-authorization'])
+    assert.equal(state.scope.recipients, null)
+    await state.authorizeAndStart(null)
+    assert.deepEqual(bodies[0].recipients, { asr: 'bailian', llm: 'tongji' })
+    assert.deepEqual(writeCalls(calls), ['POST processing-authorization', 'POST ' + endpoint])
+    assert.equal(state.progress, '处理中')
+  })
+}
+
+test('已授权重试前复查发现语音接收平台不匹配，拦截重试并要求重新确认', async t => {
+  const other = { ...saved, recipients: { asr: 'other', llm: 'tongji' } }
+  const { state, calls } = setup(t, [failed, saved, failed, other])
+  await state.refresh()
+  assert.equal(state.allowed, true)
+  await state.submit()
+  assert.equal(state.needsAuthorization, true)
+  assert.match(state.rejection, /接收平台.*不一致/)
+  assert.deepEqual(writeCalls(calls), [])
+})
+
+test('授权保存后复查发现字幕接收平台不匹配，弹窗说明原因且不发起生成', async t => {
+  const other = { ...saved, recipients: { asr: 'bailian', llm: 'other' } }
+  const { state, calls } = setup(t, [draft, emptyScope, draft, emptyScope, saved, draft, other])
+  await state.refresh()
+  await state.authorizeAndStart(null)
+  assert.match(state.rejection, /接收平台.*未提交/)
+  assert.deepEqual(writeCalls(calls), ['POST processing-authorization'])
+})
+
+test('仅保存语音识别授权时，回执缺少接收平台不能当作保存成功', async t => {
+  const { state, calls } = setup(t, [draft, emptyScope, draft, emptyScope, { ...partial, recipients: null }])
+  await state.refresh()
+  assert.equal(await state.saveAuthorization(false, null), false)
+  assert.equal(state.scopeLoaded, false)
+  assert.match(state.error, /授权结果待核对/)
+  assert.deepEqual(writeCalls(calls), ['POST processing-authorization'])
 })
 
 test('保存前发现任务变化，不更换已绑定的授权或重试其他任务', async t => {

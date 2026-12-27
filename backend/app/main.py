@@ -1,13 +1,30 @@
 """FastAPI 应用入口。"""
 
+import logging
+
 from fastapi import FastAPI
 
+from app import processing_authorization
 from app.auth_routes import create_auth_router, get_auth_cookie_name
 from app.course_member_routes import create_course_member_router
 from app.course_routes import create_course_router
+from app.database import load_settings
+from app.generation_providers import configured_processor
 from app.generation_worker import GenerationProcessor, recovery_lifespan
 from app.review_routes import create_review_router
 from app.video_routes import create_video_router
+
+_LOG = logging.getLogger(__name__)
+
+
+def _load_generation_processor() -> GenerationProcessor | None:
+    settings = load_settings()
+    try:
+        return configured_processor(settings, recipients_for=processing_authorization.recipients_for)
+    except ValueError:
+        # 配置校验失败只停用新任务，不输出可能含凭据的配置值或原始异常。
+        _LOG.warning("生成服务配置无效，暂停受理生成任务。请检查百炼工作空间 ID 和两项服务的超时设置。")
+        return None
 
 
 def read_health() -> dict[str, str]:
@@ -21,7 +38,8 @@ def read_health() -> dict[str, str]:
 def create_app(*, generation_processor: GenerationProcessor | None = None) -> FastAPI:
     app = FastAPI(
         title="Course Video Intelligence API", version="0.1.0",
-        lifespan=recovery_lifespan if generation_processor is not None else None,
+        # 恢复只核对数据库中已受理的任务，不依赖外部服务或凭据。
+        lifespan=recovery_lifespan,
     )
     app.add_api_route("/api/health", read_health, methods=["GET"])
     cookie_name = get_auth_cookie_name()
@@ -33,4 +51,4 @@ def create_app(*, generation_processor: GenerationProcessor | None = None) -> Fa
     return app
 
 
-app = create_app()
+app = create_app(generation_processor=_load_generation_processor())

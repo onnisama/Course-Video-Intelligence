@@ -45,19 +45,25 @@ export interface PublishedCourseVideo {
 
 export type ProcessingPurpose = 'subtitle_generation' | 'subtitle_and_chapter_generation'
 
+export type AsrRecipient = 'bailian'
+export type LlmRecipient = 'tongji'
+export type ProcessingRecipients = { asr: AsrRecipient; llm?: LlmRecipient }
+
 export interface ProcessingAuthorizationInput {
   services: ('asr' | 'llm')[]
   data_categories: ('audio' | 'subtitle_text')[]
+  recipients: ProcessingRecipients
   purpose: ProcessingPurpose
   valid_until: string | null
 }
 
-export interface ProcessingAuthorization extends Omit<ProcessingAuthorizationInput, 'purpose'> {
+export interface ProcessingAuthorization extends Omit<ProcessingAuthorizationInput, 'purpose' | 'recipients'> {
   authorization_id: string
   confirmed_by: string
   confirmed_at: string
   revoked_at: null
   purpose: string
+  recipients: Record<string, string> | null
 }
 
 export class ApiError extends Error {

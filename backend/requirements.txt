@@ -6,3 +6,5 @@ alembic==1.20.1
 python-dotenv==1.2.4
 argon2-cffi==25.1.0
 python-multipart==0.0.34
+httpx==0.28.1
+websockets==17.4
