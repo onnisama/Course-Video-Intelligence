@@ -39,7 +39,8 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
   const publication = ref<GenerationStatus['video_status']>()
   const scope = ref<ProcessingAuthorization | null>(null)
   const scopeLoaded = ref(false)
-  const scopeFailure = ref('')
+  // 只有写入结果未知时才必须等授权回读。普通查询失败会在下一次刷新时重置。
+  const unconfirmedWrite = ref('')
   const authorizationError = ref('')
   const failure = ref('')
   const conflict = ref('')
@@ -59,7 +60,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
   const rejection = ref('')
   const problem = computed(() => rejection.value || (scopeLoaded.value ? authorizationProblem(scope.value, now.value) : ''))
   const expired = computed(() => !!scope.value?.valid_until && !(Date.parse(scope.value.valid_until) > now.value))
-  const error = computed(() => failure.value || scopeFailure.value || conflict.value)
+  const error = computed(() => failure.value || unconfirmedWrite.value || conflict.value)
   const action = computed(() => submitting.value ? '正在提交…' : attempt.value ? '使用原视频重试' : '生成字幕与章节')
   const actionable = computed(() => canStart(status.value) && scopeLoaded.value && !error.value)
   const canManage = computed(() => !!status.value && scopeLoaded.value && !error.value &&
@@ -90,7 +91,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
     scope.value = record
     rejection.value = ''
     scopeLoaded.value = true
-    scopeFailure.value = ''
+    unconfirmedWrite.value = ''
     checkExpiry()
   }
 
@@ -102,7 +103,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
   function uncertain() {
     authorizationReceipt = ''
     forgetScope()
-    scopeFailure.value = '授权结果待核对，请重新查询。'
+    unconfirmedWrite.value = '授权结果待核对，请重新查询。'
   }
 
   function schedule() {
@@ -187,16 +188,20 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
     try {
       await read(signal)
       signal.throwIfAborted()
-      if (start && (!canStart(status.value) || previous?.task_id !== attempt.value?.task_id ||
-          previous?.attempt_no !== attempt.value?.attempt_no)) {
+      const attemptChanged = previous?.task_id !== attempt.value?.task_id ||
+        previous?.attempt_no !== attempt.value?.attempt_no
+      if (attemptChanged || previous?.progress !== attempt.value?.progress) {
+        // 已查到新任务或新进度，即使后续授权查询失败，旧回执也不能再解释当前状态。
+        authorizationReceipt = ''
+        conflict.value = ''
+      }
+      if (start && (!canStart(status.value) || attemptChanged)) {
         authorizationReceipt = ''
         conflict.value = '任务已变化，本次未提交，请核对最新进度。'
         return
       }
-      if (previous?.task_id !== attempt.value?.task_id || previous?.progress !== attempt.value?.progress) {
-        conflict.value = ''
-      }
       if (mode === 'authorize' && attempt.value?.progress === 'processing') {
+        authorizationReceipt = ''
         conflict.value = '任务已变化，视频正在处理，未修改授权。'
         return
       }
@@ -217,6 +222,9 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
           conflict.value = '授权已变化，本次未提交，请重新核对。'
           return
         }
+      } else if (!open) {
+        // 列表只查进度，成功后清掉旧提示。详情内同一次处理的轮询保留刚撤销的回执。
+        authorizationReceipt = ''
       }
       if (!start) return true
       step = 'submit'
@@ -269,7 +277,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
         }
       }
       if (step === 'scope') {
-        scopeFailure.value = notice + '外发授权查询失败，请重新查询。'
+        failure.value = notice + '外发授权查询失败，请重新查询。'
       } else {
         failure.value = notice + (step === 'submit' ? '提交结果待核对，请先刷新进度。' : '进度查询失败，请重新查询。')
       }
