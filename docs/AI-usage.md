@@ -718,6 +718,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 修改删除部分与项目目的无关的改动。
 
+##### AI-A-036｜v0.2 验收执行：隔离环境、自动化门禁、交叉验收与成员 A 验收记录
+
+- **日期：** 2026-12-27
+- **项目阶段：** v0.2 内容结构化、审核与发布测试验收
+- **AI 工具及模型：** DeepSeek Harness
+- **使用目的：** 按 Issue `#110` 与 Draft PR `#111`，在冻结基线 `origin/dev@7d47e34` 上完成成员 A（`@onnisama`）负责的自动化门禁、隔离环境搭建与造数、开发侧验证证据、交叉验收（`B-04`、`C-01`、`C-02`、`C-04`、`C-05`、`C-06`、`C-08`、`D-02`、`D-05`、`X-05`、`ADV-02`、`ADV-04`、`PR #105/#104` PG 复验、`PR #108/#75` 对接 `0010` 复验）及验收记录整理。
+- **输入内容摘要：** Issue `#110` 验收清单、Draft PR `#111`、`origin/main` 的 `docs/testing/测试计划.md` §5、`origin/dev@7d47e34` 的源码/测试/迁移/Compose、`docs/AI-usage.md` 既有记录与 `README.md`；全部使用合成数据、隔离库/容器与 Mock/本地替身，不含真实凭据、真实课程媒体或未授权数据。
+- **AI 产出：** 在本地隔离 Compose 项目 `cvi-v02a`（`127.0.0.1:18665`）构建并启动冻结基线镜像、执行 `0010` 迁移、用 `backend/tests/seed_v02_acceptance.py` 造数（2 课程、7 账号、8 视频、426 字幕、9 章节、M-01/M-02/M-03）；执行全量后端非 PG（729 passed + 6 subtests）/真实 PG（47 passed）、前端 `pnpm test`（173 passed）/`typecheck`/`build`、`check_openapi.py` 与覆盖率统计；完成 489 项次针对性自动化（去重 485）、真实 HTTP/DB 走查、35 次刷新与教师端 Playwright 走查，编写 `docs/testing/v0.2-acceptance/v0.2-acceptance-a.md`，更新验收 README 的 A 行与覆盖率摘要。未修改生产代码、测试断言、契约或迁移。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 人工复核确保验收流程完成。
+- **验证方式与结果：** 冻结基线隔离栈三容器 healthy、`/api/health` 200；容器内 `ffmpeg`/`ffprobe` 5.1.9、`/app/media` 可写、`nginx -t` 通过；`deploy/compose.yaml` 与 `docker-compose.prod.yml` 的 `config --quiet` 均 exit 0；`python -m app.database` 输出 `1`，`alembic current --check-heads` 为 `0010 (head)`；临时库复跑 `0009 → 0010` 保留 4 条历史授权且 `recipients` 全空、非法 recipients 被约束拒绝、降级再升级保留。自动化实测：后端非 PG `729 passed, 47 deselected, 6 subtests passed`（81.02s）、真实 PG `47 passed`（22.56s）、前端 `173 passed`、typecheck/build 通过、`openapi.yaml: OK`；A 开发侧针对性运行 `267 passed, 0 failed`（30 个真实 PG 标记用例）；交叉验收针对性运行 `489` 项次通过（去重 485，含 `test_subtitle_review.py` 59+1、`test_content_review.py` 70、真实 PG 目标 3 文件 35）；`#104` 审核相关真实 PG `15 passed`，损坏库态非 PG 过滤 `24 passed`；覆盖率（全量非 PG + 全量 PG 合并，仅语句覆盖）A 主责 v0.2 三模块 `421/451（93.35%）`，含 v0.1 五模块共 8 模块 `885/926（95.57%）`。真实 HTTP/DB 走查：D-02 `2/1 → 409`、`2/0 → 409`、`0/0 → 200` 与发布前后学生可见性；D-05 401/403/404/409/422 矩阵；X-05 重审瞬间学生列表排除与旧 Range 404、重发后 206；ADV-04 210 条字幕跨 3 页一次 `confirm_all` 归零与重复发布幂等；ADV-02 未配置外部 AI 时发布 200 且任务数不变。真实后端 UI：7 条种子视频 1366×768 同屏、390 宽无横向溢出；历史空 `recipients` 重确认、422 报错、真实 201+503 提示、跨标签页冲突不覆盖、撤销后锁定与重新授权重试；B-04 真实失败重试 503、注入 processing/查询 503/500/超时/提交回报中断/转写后撤权失败态均只允许“重新查询”或“重新授权”；35 次刷新动作中“4 条视频同时提示授权查询失败”0 次复现。详见 `docs/testing/v0.2-acceptance/v0.2-acceptance-a.md`。
+- **处理结论：** 采纳。
+- **修改或拒绝说明：** ① 任务提示假设 `test_processing_authorization.py` 含 PG 标记，实际该文件 57 例全为 SQLite、无 PG 标记，A 模块真实 PG 证据改在 `test_generation_postgres.py` 与 tasks 的 PG 参数中核验；② `C-04` 仅部分通过（缺 HTTP 层并发重试与 T2 完整处理器端到端断言）、`C-06` 正式套件缺 `_recover_once` 的 DB 不可读断言（该子项未验证）、`C-01` 正式套件无 1 ms 片段显式用例（该精度未验证），均建议补自动化；`ADV-04` 的 >50 条跨分页 `confirm_all` 由真实 HTTP 210 条补证；③ 06:47Z 首轮双标签页/撤销场景背景受并发后端验收临时改动影响，已在种子恢复后于 06:54–06:55Z 在干净状态重做；④ 观察项：撤销后列表行无独立“无有效授权”文案（详情区有、主操作正确），建议 `#75` 作者确认；隔离栈未配置生成 provider，B-04 的处理中/转写后撤权失败态为 `page.route` 注入，真实任务级链路与第六组真实 AI 外发未执行。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿
