@@ -1,0 +1,263 @@
+"""#28–#31 学生端浏览器走查。先构建 frontend/dist，再在 backend 运行 python -m tests.subtitle_search_browser。
+
+需要 Python Playwright、Chrome 和 ffmpeg。所有请求均由本地夹具响应，验证前端交互，不替代后端验权测试。
+设置 CVI_SEARCH_EVIDENCE 指定可选截图目录。
+"""
+
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
+
+from playwright.sync_api import expect, sync_playwright
+
+DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+ORIGIN = "http://127.0.0.1:5173"
+COURSE = str(UUID(int=1, version=4))
+BASE = f"/api/courses/{COURSE}"
+VIDEOS = [
+    {"video_id": str(UUID(int=i, version=4)), "title": title, "video_status": "published", "duration_seconds": None if i == 2 else 12}
+    for i, title in enumerate(("软件测试基础", "边界值练习"), 2)
+]
+KEYWORD = "边界"
+PAYLOAD = '<img src=x onerror="window.unsafeSubtitle=1">'
+LATEST = 8.125
+
+
+def _fixtures():
+    """第一页是视频一的 20 条字幕，第二页是视频二唯一的字幕。"""
+    samples = [
+        "边界值分析关注输入范围的上下边界。",
+        "先找出有效区间，再选择边界两侧的值。",
+        "用最低分和最高分来说明边界测试。",
+    ]
+    hits, responses = [], {}
+    for video, count in zip(VIDEOS, (20, 1), strict=True):
+        lines = []
+        for i in range(count):
+            start = i / 2 if count > 1 else 2
+            text = samples[i] if i < len(samples) else f"第 {i + 1} 处边界"
+            if count == 1:
+                text = "如何判断边界值是否有效？"
+            elif i == count - 1:
+                text += PAYLOAD
+            segment = str(UUID(int=100 + len(hits), version=4))
+            lines.append(dict(segment_id=segment, text=text, start_seconds=start, end_seconds=start + 0.5))
+            hits.append(dict(video_id=video["video_id"], video_title=video["title"],
+                             segment_id=segment, text=text, start_seconds=start))
+        for i, line in enumerate(lines):
+            path = f"{BASE}/videos/{video['video_id']}/subtitle-segments/{line['segment_id']}"
+            responses[path + "/context"] = dict(video_id=video["video_id"], hit_segment_id=line["segment_id"],
+                                                items=lines[max(0, i - 1):i + 2])
+    return hits, responses
+
+
+def _playback(route, media):
+    """Chrome 在 metadata 到达后定位需要可 Range 读取的媒体。"""
+    data = media.read_bytes()
+    offset = route.request.headers.get("range")
+    if not offset:
+        return route.fulfill(body=data, content_type="video/mp4", headers={"Accept-Ranges": "bytes"})
+    start, _, end = offset.removeprefix("bytes=").partition("-")
+    lo, hi = int(start), min(int(end) if end else len(data) - 1, len(data) - 1)
+    return route.fulfill(status=206, body=data[lo:hi + 1], content_type="video/mp4", headers={
+        "Accept-Ranges": "bytes", "Content-Range": f"bytes {lo}-{hi}/{len(data)}",
+    })
+
+
+def _walk(page, media, width):
+    hits, responses = _fixtures()
+    first = f"{BASE}/videos/{VIDEOS[0]['video_id']}"
+    second = f"{BASE}/videos/{VIDEOS[1]['video_id']}"
+    first_position = f"{first}/subtitle-segments/{hits[0]['segment_id']}/position"
+    position = f"{second}/subtitle-segments/{hits[-1]['segment_id']}/position"
+    responses.update({
+        "/api/auth/me": {"id": str(UUID(int=9, version=4)), "username": "demo_student"},
+        "/api/health": {"status": "ok"},
+        BASE: {"id": COURSE, "title": "软件测试与质量保障", "role": "student"},
+        BASE + "/published-videos": {"items": VIDEOS},
+        position: {"segment_id": hits[-1]["segment_id"], "start_seconds": LATEST},
+        first_position: {"segment_id": hits[0]["segment_id"], "start_seconds": 3},
+    })
+    queries = []
+    revoked = withdrawn = offline = False
+
+    def respond(route):
+        request = route.request
+        if request.method != "GET" or not request.url.startswith(ORIGIN + "/"):
+            return route.abort()
+        url = urlsplit(request.url)
+        path = url.path
+        if not path.startswith("/api/"):
+            asset = (DIST / (path.lstrip("/") or "index.html")).resolve()
+            return route.fulfill(path=asset) if asset.is_relative_to(DIST) and asset.is_file() else route.abort()
+        if revoked and path.startswith(BASE):
+            return route.fulfill(status=403, json={"detail": {"code": "FORBIDDEN"}})
+        if path == BASE + "/subtitle-search":
+            q = parse_qs(url.query)
+            keyword, number = q["keyword"][0], int(q["page"][0])
+            queries.append((keyword, number))
+            size = int(q["page_size"][0])
+            results = [hit for hit in hits if keyword in hit["text"]]
+            return route.fulfill(json=dict(items=results[(number - 1) * size:number * size],
+                                           page=number, page_size=size, total=len(results)))
+        if path == first_position and withdrawn:
+            return route.fulfill(status=404, json={"detail": {"code": "VIDEO_NOT_FOUND"}})
+        if path == second + "/playback" and offline:
+            return route.fulfill(status=503, body=b"")
+        if path in (first + "/playback", second + "/playback"):
+            return _playback(route, media)
+        return route.fulfill(json=responses[path]) if path in responses else route.abort()
+
+    def capture(name):
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if folder := os.getenv("CVI_SEARCH_EVIDENCE"):
+            Path(folder).mkdir(exist_ok=True, parents=True)
+            page.screenshot(path=Path(folder) / f"search-{width}-{name}.png", animations="disabled")
+
+    def search(value):
+        box.fill(value)
+        page.get_by_role("button", name="搜索", exact=True).click()
+
+    def context(row, expected, index):
+        row.get_by_text("展开上下文", exact=True).click()
+        lines = row.locator("ol.context-list > li")
+        expect(lines).to_have_count(len(expected))
+        for i, item in enumerate(expected):
+            expect(lines.nth(i)).to_contain_text(item["text"])
+        expect(lines.filter(has_text="命中字幕")).to_have_count(1)
+        expect(lines.nth(index)).to_contain_text("命中字幕")
+
+    page.route("**/*", respond)
+    page.goto(f"{ORIGIN}/?course={COURSE}")
+    expect(page.get_by_role("list", name="已发布课程视频合集")).to_be_visible()
+    switch = page.get_by_text("字幕搜索", exact=True).first
+    switch.click()
+    box = page.locator('input[type="search"]')
+    rows = page.locator("li.search-hit")
+    search(" \u3000 ")
+    expect(page.get_by_text("请输入关键词", exact=True)).to_be_visible()
+    assert not queries
+    search("无匹配示例")
+    expect(page.get_by_text("未找到匹配字幕", exact=True)).to_be_visible()
+    search(KEYWORD)
+    expect(rows).to_have_count(20)
+    expect(rows.first).to_contain_text(VIDEOS[0]["title"])
+    expect(rows.last).to_contain_text(PAYLOAD)
+    expect(rows.first.locator("mark")).to_have_count(2)
+    for i, sample, index in ((0, hits[:2], 0), (1, hits[:3], 1), (19, hits[18:20], 1)):
+        context(rows.nth(i), sample, index)
+        if i == 0:
+            capture("context")
+        if i == 19:
+            assert not rows.locator("img").count() and not page.evaluate("window.unsafeSubtitle")
+        rows.nth(i).get_by_text("收起上下文", exact=True).click()
+
+    # 修订后，第 4 条按起点排在第 1、2 条之间，不能按列表相邻关系拼接。
+    revised = f"{first}/subtitle-segments/{hits[3]['segment_id']}/context"
+    moved = dict(responses[revised]["items"][1], text="修订后的边界条件", start_seconds=0.25)
+    head = responses[first_position.replace("/position", "/context")]["items"]
+    responses[revised]["items"] = [head[0], moved, head[1]]
+    context(rows.nth(3), responses[revised]["items"], 1)
+    rows.nth(3).get_by_text("收起上下文", exact=True).click()
+    expect(rows.nth(3)).to_contain_text(moved["text"])
+    expect(rows.nth(3).locator(".hit-time")).to_contain_text("0:00.250")
+    page.get_by_text("下一页", exact=True).click()
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text(VIDEOS[1]["title"])
+    context(rows, hits[-1:], 0)
+    capture("single")
+    page.get_by_text("上一页", exact=True).click()
+    expect(rows).to_have_count(20)
+    page.get_by_text("下一页", exact=True).click()
+    expect(rows).to_have_count(1)
+    assert queries == [("无匹配示例", 1), (KEYWORD, 1), (KEYWORD, 2), (KEYWORD, 1), (KEYWORD, 2)]
+
+    # 结果页的旧时间为 2 秒。捕获浏览器真正 seeked 的瞬间，避免播放继续推进造成误差。
+    page.evaluate("""document.addEventListener('seeked', e => {
+        e.target.pause(); window.searchSeek = e.target.currentTime
+    }, {capture: true, once: true})""")
+    with page.expect_response(ORIGIN + position):
+        rows.locator("button.hit-time").click()
+    page.wait_for_function("Number.isFinite(window.searchSeek)")
+    actual = page.evaluate("window.searchSeek")
+    assert abs(actual - LATEST) <= 1, actual
+    assert page.locator("video").evaluate("v => v.currentSrc") == ORIGIN + second + "/playback"
+    expect(rows.locator("button.hit-time")).to_contain_text("0:08.125")
+    capture("position")
+
+    # 另一个视频的目录时长未知，真实媒体时长 12 秒。在新目标验证前保留原播放位置。
+    page.get_by_text("上一页", exact=True).click()
+    expect(rows).to_have_count(20)
+    responses[first_position]["start_seconds"] = 13
+    rows.first.locator(".hit-time").click()
+    expect(rows.first).to_contain_text("时间点无效，无法跳转")
+    player = page.locator("video")
+    expect(player).to_have_count(1)
+    assert player.evaluate("v => v.currentSrc") == ORIGIN + second + "/playback"
+    assert abs(player.evaluate("v => v.currentTime") - LATEST) < 0.1
+    responses[first_position]["start_seconds"] = 3
+    rows.first.locator(".hit-time").click()
+    page.wait_for_function("""path => {
+        const v = document.querySelector('video')
+        return v && v.currentSrc === path && !v.seeking && v.paused && Math.abs(v.currentTime - 3) < 0.1
+    }""", arg=ORIGIN + first + "/playback")
+    capture("switch")
+
+    # 搜索结果页仍开着时，发布状态发生变化。旧视频、命中总数和播放器都应立即清除。
+    withdrawn = True
+    responses[BASE + "/published-videos"] = {"items": VIDEOS[1:]}
+    with page.expect_response(ORIGIN + BASE + "/published-videos"):
+        rows.first.locator(".hit-time").click()
+    expect(page.get_by_text("该视频或内容暂不可用", exact=True)).to_be_visible()
+    expect(page.locator("video, li.search-hit")).to_have_count(0)
+    expect(page.get_by_text("找到 21 条字幕", exact=True)).to_have_count(0)
+    # 合集播放失败后，服务恢复时可以直接点击同一视频的搜索命中重新定位。
+    page.get_by_role("button", name="课程合集", exact=True).click()
+    offline = True
+    with page.expect_response(ORIGIN + BASE + "/published-videos"):
+        page.get_by_role("list", name="已发布课程视频合集").get_by_role("button").click()
+    expect(page.get_by_text("这段视频暂时无法播放", exact=True)).to_be_visible()
+    offline = False
+    switch.click()
+    search("如何判断")
+    expect(rows).to_have_count(1)
+    rows.locator(".hit-time").click()
+    page.wait_for_function("""([path, seconds]) => {
+        const v = document.querySelector('video')
+        return v && v.currentSrc === path && !v.seeking && v.paused && Math.abs(v.currentTime - seconds) < 0.1
+    }""", arg=[ORIGIN + second + "/playback", LATEST])
+    expect(player).to_be_visible()
+    revoked = True
+    with page.expect_response(lambda r: r.status == 403 and r.url.startswith(ORIGIN + BASE)):
+        rows.first.get_by_text("展开上下文", exact=True).click()
+    expect(page.get_by_text("此课程当前不可访问", exact=True)).to_be_visible()
+    expect(page.locator("video, li.search-hit, ol.context-list")).to_have_count(0)
+    capture("revoked")
+    print(f"{width}px: 检索、上下文、跨视频定位、越界保护、播放恢复与 404/403 清理通过，seeked={actual:.3f}s")
+
+
+def run():
+    if not (DIST / "index.html").exists():
+        raise RuntimeError("请先在 frontend 运行 pnpm run build")
+    with TemporaryDirectory() as tmp, sync_playwright() as pw:
+        media = Path(tmp) / "sample.mp4"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=12",
+            "-t", "12", "-an", "-c:v", "libx264", "-movflags", "+faststart", str(media),
+        ], check=True, timeout=30)
+        browser = pw.chromium.launch(channel="chrome", headless=True, args=["--mute-audio"])
+        try:
+            for width, height in ((1366, 768), (390, 844)):
+                page = browser.new_page(viewport={"width": width, "height": height}, locale="zh-CN")
+                page.set_default_timeout(6000)
+                _walk(page, media, width)
+                page.close()
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    run()

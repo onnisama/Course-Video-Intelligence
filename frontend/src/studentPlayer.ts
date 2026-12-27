@@ -213,10 +213,7 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
       if (status === 401) {
         options.onSessionExpired?.()
       } else if (status === 403 || (!course && status === 422)) {
-        options.onVerified?.(false)
-        selectedVideoId.value = null
-        playbackStatus.value = 'idle'
-        view.value = { kind: 'unavailable' }
+        denyAccess()
       } else if (course) {
         view.value = { kind: 'course', course, videos: null, videoError: true }
       } else {
@@ -225,6 +222,23 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     } finally {
       if (activeController === controller) activeController = null
     }
+  }
+
+  function denyAccess() {
+    dispose()
+    options.onVerified?.(false)
+    selectedVideoId.value = null
+    playbackStatus.value = 'idle'
+    view.value = { kind: 'unavailable' }
+  }
+
+  function updatePublished(videos: PublishedCourseVideo[]) {
+    if (view.value.kind !== 'course') return
+    if (!videos.some(video => video.id === selectedVideoId.value)) {
+      selectedVideoId.value = null
+      playbackStatus.value = 'idle'
+    }
+    view.value.videos = videos
   }
 
   function selectVideo(videoId: string): boolean {
@@ -269,6 +283,8 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     playbackFailed,
     playbackAttempt,
     loadCourse,
+    denyAccess,
+    updatePublished,
     selectVideo,
     setPlaybackStatus,
     markPlaybackFailed,

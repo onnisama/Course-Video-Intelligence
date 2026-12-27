@@ -392,7 +392,8 @@ onBeforeUnmount(() => {
   }">
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <StudentCourses v-if="studentCourseId !== null"
-                    :key="user.id" :course-id="studentCourseId" @verified="studentVerified = $event"
+                    :key="user.id" :course-id="studentCourseId" :is-current-session="isCurrentSession"
+                    @verified="studentVerified = $event"
                     @session-expired="handleSessionExpired" />
     <p v-else-if="checkingAccess && reviewVideo" role="status" class="state">正在核对课程权限…</p>
     <ReviewWorkspace v-else-if="reviewVideo && selectedCourse && (currentRole === 'teacher' || currentRole === 'ta')"
