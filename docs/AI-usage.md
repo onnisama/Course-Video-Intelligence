@@ -1548,6 +1548,21 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **修改或拒绝说明：** ① 初版将造数脚本中 `m02_legacy_auth` 的 `recipients` 直接传 Python `None`，在 SQLite 上通过但在真实 PostgreSQL 17 `0010` 上被 SQLAlchemy `JSONB` 绑定为 JSON `'null'::jsonb`，触发 `ck_external_auth_recipients` `CheckViolation`；参照 `test_generation_tasks.py` 改为显式 `sa.null()`，并修正 `except IntegrityError` 提示语避免将 `CheckViolation` 误报为唯一键冲突，重跑 PG 17 与 SQLite 均通过；② 放弃将脚本放入 `backend/app/` 以免混淆生产代码，改为放在 `backend/tests/`；③ `docs/testing/测试计划.md` 仅位于 `main` 未同步至 `dev`，改用 `main` 固定链接避免相对路径断链；④ 非回环主机须显式传 `--allow-non-loopback` 才放行，且在 `README.md` 与 `#110` 中明确区分静音 `M-03` 与需人工获准后执行的真人有声长视频抽查。
 
 
+##### AI-D-019｜v0.2 验收 D 负责条目的隔离复验与验收报告归档（#110）
+
+- **日期：** 2026-12-27
+- **项目阶段：** 测试验收
+- **AI 工具及模型：** DeepSeek Harness（DeepSeek 模型）
+- **使用目的：** 在冻结基线 `origin/dev@7d47e34` 上完成 `#110` 中 D（`Lrem1112`）负责的自动化门禁核对、真实 PostgreSQL 17 复验、独立 HTTP 与 Chrome 界面交叉验收、近期修复专项复跑，并归档 `v0.2-acceptance-d.md` 与真实后端截图证据。
+- **输入内容摘要：** `origin/dev@7d47e34` 的前后端代码、测试与 OpenAPI 契约；`origin/main` 的 `docs/testing/测试计划.md` §5；`#110`、`#100`/`PR #101`、`#107`、`#108`/`#75`、`#13` 的验收标准与复验要点；`AI-D-018` 的隔离造数脚本与合成数据口径。仅使用合成账号、合成样片、随机本地测试口令与 Mock 外部服务，不含真实凭据、共享环境数据或真实课程素材。
+- **AI 产出：** 在本机隔离 `postgres:17.12-bookworm` 容器、临时真实后端与 Chrome 159 中执行全部复验；编写仅保存在个人工作区 `drafts/v02-d/` 的独立 HTTP、Playwright 与 `X-04` 补测脚本；撰写 `docs/testing/v0.2-acceptance/v0.2-acceptance-d.md` 并归档 `docs/testing/v0.2-acceptance/evidence-d/` 下 11 张真实后端界面截图；更新验收 README 的 D 行状态与覆盖摘要。
+- **AI 参与比例估计：** 80%
+- **人工审核：** 成员 D 确认启动本机隔离 PostgreSQL 容器与临时后端/Chrome 进程的授权边界，审阅验收范围、实测结果与报告正文，并授权登记、提交与推送分支。
+- **验证方式与结果：** 后端非 PG `729 passed, 47 deselected, 6 subtests passed`；真实 PG 全量 `776 passed, 6 subtests passed, 0 failed, 0 skipped`；前端 `pnpm test 173/173`、类型检查与生产构建通过；`openapi.yaml: OK`；隔离 PG 17 空库升级至唯一 `0010 (head)`，`0009 -> 0010` 保留两条历史授权且 `recipients` 为 SQL `NULL`；`seed_v02_acceptance.py` 初始化 7 账号、2 课程、8 视频、426 字幕行、9 章节，`M-03` 实测 3600.000 s、210 字幕、3 章节。独立 HTTP 探针 90/90 通过；`#75` 真实后端界面 14/14 通过；`B-05`/`#77` 真实 `M-03` 审核工作台 21/21 通过并留存 1366×768 与 390×844 截图；`X-04` DB 不可读独立补测 4/4 通过；`playback_browser.py` 四类故障 4/4 通过；定向后端回归 508 项通过。D 负责范围内未发现新的 P0/P1/P2 缺陷；共享环境、真实 AI 外发与真人有声长视频抽查未执行。验收后已停止临时后端并删除隔离容器与临时口令目录。
+- **处理结论：** 采纳。
+- **修改或拒绝说明：** AI 生成的探针脚本初版存在期望值偏差（如编辑待审核章节后未确认数应保持 `2/1`、修订日志 `operator_id` 为 UUID 对象、确认接口 `targets` 与 `expected_content_version` 互斥），均按真实接口契约修正探针后重跑，未计为产品缺陷；报告初稿中的证据 UUID、用例参数计数已对照归档原始输出校正，结论以隔离环境最终复跑结果为准。
+
+
 ## 7. 迭代检查与违规处理
 
 每轮迭代回顾时， AI 使用负责人至少检查：
