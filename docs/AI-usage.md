@@ -1533,6 +1533,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** ① 初版在约束 SQLite 表直接写入 `Decimal("1e-1000")` 被驱动转为 `0.0` 触发 `ck_subtitle_segments_time`，拆分至自定义 `_DecimalAsText` 无约束单测并由真实 PostgreSQL `Numeric` 用例覆盖；② 初版 `review_schema()` 使用 `table.to_metadata()` 丢失了 `external_processing_authorizations` 的 `ddl_if(dialect="postgresql")` 约束导致 `review_browser.py` 在 SQLite 建表失败，改为直接复用生产 `MetaData` 并补充冒烟验证；③ 独立复审指出 `start_seconds = -1e-1000` / `1e-1000` 经浮点投影归零后在版本冲突路径被误判为 `CONTENT_CONFLICT`，遂抽取 `_conflict_range_floats()` 先校验原始 `Decimal` 符号并拒绝两端非零下溢归零，同步收敛字幕与章节冲突及有效范围校验并补齐 SQLite 与 PostgreSQL 回归用例。
 
+##### AI-D-018｜v0.2 验收总任务编制、归档目录与隔离造数脚本（#110）
+
+- **日期：** 2026-12-27
+- **项目阶段：** 测试准备与文档
+- **AI 工具及模型：** Antigravity（Gemini Helium）
+- **使用目的：** 针对冻结基线 `origin/dev@7d47e34`（Alembic `0010 (head)`）编制 `v0.2` 四人交叉验收总任务 `#110`、建立共享验收报告目录 `docs/testing/v0.2-acceptance/`，并补充复用现有测试夹具的本地隔离造数与 `M-03` 样片生成脚本 `backend/tests/seed_v02_acceptance.py`。
+- **输入内容摘要：** `origin/main` 的 `docs/testing/测试计划.md`、`origin/dev` 的 `models.py`、`video_upload.py`、`video_playback.py`、`processing_authorization.py`、`content_review.py`、`seed_course_roles.py`、`generation_sample.py`、`test_generation_tasks.py`、`docs/testing/v0.1-acceptance/README.md`、`.gitignore`、`docs/AI-usage.md`，以及 `PR #101`、`#105`、`#107`、`#108`、`#109` 与开放 Issue 列表（不含密钥、口令明文、真实环境凭据或真实课程媒体）。
+- **AI 产出：** 起草并创建验收总任务 `#110` 正文；编写 `docs/testing/v0.2-acceptance/README.md`（使用指向 `main` 的完整链接引用 `测试计划.md`，避免 `dev` 上相对路径断链）；编写 `backend/tests/seed_v02_acceptance.py`（硬拦截 `18081`/`28081` 端口与未显式授权的非回环主机，复用 `generation_sample.py` 并调用 `ffmpeg` 生成 3600 秒低码率静音 `M-03` MP4，在单事务内初始化 2 门课程、7 类测试账号、8 个视频样本及 210 条多分页字幕/3 章节数据）；起草面向 `dev` 的汇总 Draft PR 正文。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 成员 D 审阅验收范围拆分（含 `#109` 未验证边界、`#108` 对接 `0010`、`#77` 真后端取证与 `v0.1` 转入回归）、本地清理与分叉处理策略、造数脚本隔离保护，决定启动本地 Docker 对 PostgreSQL 17 `0010` 实测并审阅 `AI-D-018` 正文后授权提交推送并创建 Draft PR。
+- **验证方式与结果：** 在本地临时隔离 Docker `postgres:17.12-bookworm` 容器（`127.0.0.1:55439`）执行 `python -m app.database`（输出 `1`）、`python -m alembic upgrade head` 与 `python -m alembic current --check-heads`（`0010 (head)`），随后通过 CLI 实测 `python -m tests.seed_v02_acceptance`（完整 3600 秒 `M-03`）：写入 2 门课程、7 类账号（`inactive_user.is_active=false`）、8 个视频样本（含 `m02_failed` 失败任务与 `m02_legacy_auth` 历史空平台授权）；SQL 核验 `m02_legacy_auth` 的 `recipients IS NULL` 为 `true`（真 SQL `NULL`），`processing_authorization.get_authorization` 返回 `recipients=None` 且 `require_generation_authorization` 拦截 `409 AUTHORIZATION_SCOPE_INSUFFICIENT`，其余 5 个带完整授权样本通过 `require_generation_authorization`；`videos.list_uploaded_videos`/`list_published_videos`、`content_review.check_consistent_batch` 与 `_valid_duration`、210 条连续不重叠字幕（含 `118.0–120.0s`、末条 `3600`）与 3 章（含 `300.0–960.0s`）核验通过；重复执行拒收无残留文件；CLI 实测拒绝 `127.0.0.1:28081`；`ffprobe` 核验 `m01_no_audio.mp4`（`234,608 B`，`12.000s`，仅 `h264`）、`m02_sample.mp4`（`343,080 B`，`12.000s`，`h264`/`aac`）、`m03_silent_3600s.mp4`（`1,459,845 B`，`3600.000s`，`h264`/`aac`）；并在临时隔离 SQLite 复核 `sa.null()` 写入 `recipients IS NULL` 通过；`python docs/design/check_openapi.py` 输出 `openapi.yaml: OK`；`git diff --check` 通过。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** ① 初版将造数脚本中 `m02_legacy_auth` 的 `recipients` 直接传 Python `None`，在 SQLite 上通过但在真实 PostgreSQL 17 `0010` 上被 SQLAlchemy `JSONB` 绑定为 JSON `'null'::jsonb`，触发 `ck_external_auth_recipients` `CheckViolation`；参照 `test_generation_tasks.py` 改为显式 `sa.null()`，并修正 `except IntegrityError` 提示语避免将 `CheckViolation` 误报为唯一键冲突，重跑 PG 17 与 SQLite 均通过；② 放弃将脚本放入 `backend/app/` 以免混淆生产代码，改为放在 `backend/tests/`；③ `docs/testing/测试计划.md` 仅位于 `main` 未同步至 `dev`，改用 `main` 固定链接避免相对路径断链；④ 非回环主机须显式传 `--allow-non-loopback` 才放行，且在 `README.md` 与 `#110` 中明确区分静音 `M-03` 与需人工获准后执行的真人有声长视频抽查。
+
 
 ## 7. 迭代检查与违规处理
 
