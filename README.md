@@ -301,9 +301,13 @@ python -m pytest -q -rs -m "not postgres" tests/test_video_generation.py tests/t
 | `BAILIAN_ASR_MODEL=fun-asr-realtime` | 唯一支持的语音模型 |
 | `BAILIAN_ASR_TIMEOUT_SECONDS`、`DEEPSEEK_TIMEOUT_SECONDS` | 流式任务总超时默认 900 秒，DeepSeek 单次读取超时默认 180 秒。可设 1 至 1800 的整数秒 |
 
-在后端进程或工作树根目录未跟踪的 `.env` 中配置。只用已获准的 MP4 验证。教师确认授权后发起生成，成功时视频进入待审核，字幕和章节均为待确认。失败时保留草稿、原视频和失败记录，清理临时音频，不自动重发。
+在后端进程或工作树根目录未跟踪的 `.env` 中配置。百炼工作空间 ID 格式错误或任一服务的超时设置无效时，后端记录警告并暂停受理首次生成和重试。健康检查和已发布视频播放仍可用。修正配置后重启后端。
+
+只用已获准的 MP4 验证。教师确认授权后发起生成，成功时视频进入待审核，字幕和章节均为待确认。失败时保留草稿、原视频和失败记录，清理临时音频，不自动重发。
 
 [百炼适配器](backend/app/bailian_asr.py)通过[北京地域 WebSocket 接口](https://help.aliyun.com/zh/model-studio/fun-asr-realtime-websocket-api)发送 16 kHz 单声道 16 位 PCM，每包最多 100 毫秒音频。建连前、握手后首包前、每发满 10 秒音频后的下一包前，以及每次向学校发送文本前均复核原任务和授权。仅采纳带字词时间戳的最终识别结果，按标点、停顿和长度在词边界断句，加上音轨起点偏移。不发送原视频、文件名或用户标识。
+
+识别请求开启 `heartbeat`，持续发送静音音频时保持连接，心跳事件不计入字幕。若百炼报告请求超时，教师会看到「语音识别超时，请稍后重试」，后端停止本次处理，不调用 DeepSeek。
 
 [学校适配器](backend/app/tongji_generation.py)先按序校正字幕，再根据完整校正稿分章并生成摘要。单批共 2 次请求。每批最多 50 条、8,000 个正文字符，分为 K 批时共 K + 1 次。原始稿和校正稿的正文各限 12 万字符。校正只替换同一编号的文字，时间戳保持不变。编号缺失、重复、乱序或新增均停止处理。章节首尾编号须连续覆盖全部字幕，章节时间由后端计算。长视频仍需用获准的真实样片校准超时及分批参数。
 
@@ -311,6 +315,7 @@ python -m pytest -q -rs -m "not postgres" tests/test_video_generation.py tests/t
 
 - PostgreSQL 需先应用 [0007 任务迁移](backend/alembic/versions/0007_generation_tasks.py)、[0008 内容迁移](backend/alembic/versions/0008_generation_content.py)、[0009 审核迁移](backend/alembic/versions/0009_review_and_publish.py) 和 [0010 接收平台迁移](backend/alembic/versions/0010_processing_authorization_recipients.py)。旧视频的时长保留为 `NULL`。在独立的本地测试库运行 `python -m alembic upgrade head` 后，用 `python -m alembic current --check-heads` 检查版本。
 - 测试通过 `create_app(generation_processor=partial(run_generation, asr=asr, llm=llm))` 注入模拟服务。默认启动不启用模拟服务。未配置处理器时，满足受理条件的生成请求返回 `503 VIDEO_SERVICE_UNAVAILABLE`，不创建任务。
+- 后端启动时和运行期间都会核对已受理的任务，即使生成服务已停用。结果完整时恢复到待审核，结果不完整且已超时时标记失败并保留草稿。恢复过程不重新调用模型或写入字幕、章节。
 - 首次生成和原视频重试共用 [`run_generation`](backend/app/generation_runner.py)。任务模块在受理事务提交后派发请求，处理器在提取音频前按任务绑定的授权 ID 核对完整范围，在发送音频、发送字幕前分别核对当前尝试并调用 `check_send`。续签只对新尝试生效。
 - 字幕、章节标题和摘要包含 NUL 字符时，整批结果校验失败。含 NUL 的字幕不会发送给章节生成服务。服务超时、调用异常和结果校验失败时，警告日志仅记录任务 ID、服务类型、失败类别和耗时，不记录课程内容、凭据或原始异常。
 

@@ -67,11 +67,44 @@ def test_pcm_and_final_word_timestamps(stream):
     assert start["header"] == {"action": "run-task", "task_id": ws.task, "streaming": "duplex"}
     assert start["payload"] == {
         "task_group": "audio", "task": "asr", "function": "recognition", "input": {},
-        "model": "fun-asr-realtime", "parameters": {"sample_rate": 16000, "format": "pcm"},
+        "model": "fun-asr-realtime", "parameters": {"sample_rate": 16000, "format": "pcm", "heartbeat": True},
     }
     assert finish["header"]["action"] == "finish-task" and finish["header"]["task_id"] == ws.task
     assert list(map(len, ws.chunks)) == [3200] * 30 + [14]
     assert b"".join(ws.chunks) == b"\x01\x02" * 48_007
+
+
+def test_long_silence_heartbeat_preserves_last_sentence(stream):
+    # 两段各 3 秒的合成有声 PCM，中间 30 秒静音。模拟服务在上传中途回传心跳。
+    voiced = b"\x00\x20\x00\xe0" * 24_000
+    audio_file = BytesIO()
+    with wave.open(audio_file, "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", ""))
+        wav.writeframes(voiced + bytes(30 * 32000) + voiced)
+    audio_file.seek(0)
+    last = {
+        "sentence_id": 2, "sentence_end": True, "begin_time": 33000, "end_time": 35000,
+        "text": "继续讲解。", "words": [
+            {"begin_time": 33000, "end_time": 35000, "text": "继续讲解", "punctuation": "。"},
+        ],
+    }
+
+    class Paused(Socket):
+        async def send(self, message):
+            await super().send(message)
+            if isinstance(message, bytes):
+                if len(self.chunks) == 30:
+                    self.event("result-generated", sentence())
+                elif len(self.chunks) == 180:
+                    self.event("result-generated", {"heartbeat": True})
+
+    ws = Paused(last)
+    check = Mock()
+    lines = stream(ws, wav=audio_file, check=check)
+    assert ws.commands[0]["payload"]["parameters"]["heartbeat"] is True
+    assert len(ws.chunks) == 360 and check.call_count == 4
+    assert len(lines) == 3 and lines[0]["text"] == "今天讲测式。"
+    assert lines[-1] == {"text": "继续讲解。", "start_seconds": 33, "end_seconds": 35}
 
 
 def test_split_on_pause_or_length_without_splitting_words():
@@ -127,6 +160,7 @@ def test_reject_invalid_transcript(stream, fault):
 @pytest.mark.parametrize("fault, expected", [
     ("limit", RateLimited), ("wrong_task", InvalidResponse), ("early_end", InvalidResponse),
     ("bad_json", InvalidResponse), ("timeout", TimeoutError), ("provider", RuntimeError),
+    ("client_error", RuntimeError), ("provider_timeout", TimeoutError),
 ])
 def test_stop_on_connection_error(stream, fault, expected):
     class Broken(Socket):
@@ -140,6 +174,9 @@ def test_stop_on_connection_error(stream, fault, expected):
             self.events = asyncio.Queue()
             if fault == "early_end":
                 self.event("task-finished")
+            elif fault in {"client_error", "provider_timeout"}:
+                message = "invalid timeout setting" if fault == "client_error" else "request timeout after 23 seconds."
+                self.event("task-failed", error_code="CLIENT_ERROR", error_message=message)
             else:
                 self.event("task-failed", error_code="Throttling" if fault == "limit" else "Error",
                            error_message="private details")

@@ -12,7 +12,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.pool import StaticPool
 
-from app import auth_routes, models, subtitle_review
+from app import auth_routes, generation_worker, models, subtitle_review
 from app.main import create_app
 from tests.test_subtitle_review import ORIGIN, prepare, read, review_schema
 
@@ -157,6 +157,7 @@ def run():
             case = prepare(engine)
             seed(case, Path(tmp))
             patch.setenv("VIDEO_STORAGE_DIR", tmp)
+            patch.setattr(generation_worker, "get_engine", lambda: engine)
             patch.setattr(auth_routes, "require_authenticated_session",
                           lambda _: auth_routes.AuthenticatedSession(case.ta, engine))
             with TestClient(create_app(), base_url=ORIGIN) as client:

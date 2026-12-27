@@ -250,7 +250,7 @@ def recover_processing_tasks(engine: Engine, timeout: timedelta = _GENERATION_TI
                 started_at = started_at.replace(tzinfo=UTC)
             if _verify_batch(connection, video_id, task_id) is not None:
                 _finish_success(connection, task_id, video_id, now)
-            elif now >= started_at + timeout:
+            elif now - started_at >= timeout:
                 _finish_failure(connection, task_id, "生成超时：未收到完整结果，请使用原视频重试。", now)
             else:
                 continue
@@ -296,8 +296,10 @@ def _configured_seconds(settings: dict[str, str | None], name: str, default: int
         return default
     try:
         seconds = int(value)
-        if seconds > 0:
+        if 0 < seconds <= timedelta.max // timedelta(seconds=1):
             return seconds
     except ValueError:
         pass
-    raise ValueError(f"{name} 必须是正整秒。")
+    # 恢复扫描也在未启用外部服务时运行，计时参数写错不能阻断整个应用启动。
+    _LOG.warning("%s 配置无效，使用默认值 %d 秒。", name, default)
+    return default

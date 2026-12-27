@@ -148,6 +148,61 @@ def sample_mp4(tmp_path_factory):
     return source.read_bytes()
 
 
+@pytest.mark.parametrize("key, value", [
+    ("BAILIAN_WORKSPACE_ID", "invalid"),
+    ("BAILIAN_ASR_TIMEOUT_SECONDS", "0"),
+    ("DEEPSEEK_TIMEOUT_SECONDS", "abc"),
+])
+def test_invalid_generation_config_keeps_playback_available(
+    engine, scenario, sample_mp4, monkeypatch, caplog, key, value,
+):
+    """按实际入口加载错误配置，教师不能派发新任务，学生仍可播放已发布视频。"""
+    import runpy
+
+    from app import database, main
+
+    teacher, course, video, source = scenario
+    student = auth.create_account(engine, "playback-student", _PASSWORD)
+    courses.grant_course_role(engine, course, student.id, courses.CourseRole.STUDENT, teacher.id)
+    published = add_video(engine, course, teacher.id, status="published", size_bytes=len(sample_mp4))
+    source.with_name(f"{published}.mp4").write_bytes(sample_mp4)
+    connect, school, dispatch = Mock(), Mock(), Mock()
+    monkeypatch.setattr("app.bailian_asr._DirectConnection", connect)
+    monkeypatch.setattr("app.tongji_generation.TongjiServices._post", school)
+    monkeypatch.setattr(generation_worker, "dispatch", dispatch)
+    with monkeypatch.context() as config:
+        config.setattr(database, "load_settings", lambda: {**bailian_sample.SETTINGS, key: value})
+        app = runpy.run_path(main.__file__)["app"]
+
+    url = _url(scenario)
+    with TestClient(app, base_url=_ORIGIN) as http:
+        assert http.get("/api/health").status_code == 200
+        _login(http, teacher)
+        _authorize(http, url)
+        _conflict(http.post(url + "/generation", headers=_HEADERS), "VIDEO_SERVICE_UNAVAILABLE", 503)
+        assert not _attempts(engine)
+        previous = generation_tasks.admit_generation(engine, course, video, retry=False, processor_ready=True)
+        generation_worker.record_outcome(engine, previous, generation_worker.GenerationFailure("模拟历史失败"))
+        _conflict(http.post(url + "/generation/retry", headers=_HEADERS), "VIDEO_SERVICE_UNAVAILABLE", 503)
+        attempt, = _attempts(engine)
+        assert attempt["task_id"] == previous.task_id and attempt["progress"] == "failed"
+
+        _login(http, student)
+        listing = http.get(f"/api/courses/{course}/published-videos")
+        assert listing.status_code == 200
+        assert [item["video_id"] for item in listing.json()["items"]] == [str(published)]
+        media = f"/api/courses/{course}/videos/{published}/playback"
+        full = http.get(media)
+        assert full.status_code == 200 and full.content == sample_mp4
+        part = http.get(media, headers={"Range": "bytes=0-31"})
+        assert part.status_code == 206 and part.content == sample_mp4[:32]
+        assert part.headers["content-range"] == f"bytes 0-31/{len(sample_mp4)}"
+    dispatch.assert_not_called()
+    connect.assert_not_called()
+    school.assert_not_called()
+    assert "school-fixture" not in caplog.text and "speech-fixture" not in caplog.text
+
+
 @pytest.mark.parametrize("case", ["first", "asr_timeout", "revoked", "lost_callback"])
 def test_media_handoff(engine, teacher_course, tmp_path, sample_mp4, monkeypatch, case):
     """#86 与 #11/#12 的真实接口交接。仅模拟外部服务及指定故障。"""
@@ -254,7 +309,7 @@ def test_missing_or_unconfirmed_recipients_block_before_dispatch(engine, scenari
 @pytest.mark.parametrize("database", ["engine", pytest.param("postgres_engine", marks=pytest.mark.postgres)])
 @pytest.mark.parametrize("case", [
     "ok", "during_audio", "after_asr", "after_edit", "invalid_edit", "bad_chapters",
-    "renew", "changed_recipient", "limited",
+    "renew", "changed_recipient", "limited", "server_timeout",
 ])
 def test_bailian_handoff(request, database, sample_mp4, tmp_path, case, monkeypatch, caplog):
     """真实抽音、授权和入库。仅替换百炼的 WebSocket 连接和学校的 HTTP 传输。"""
@@ -273,6 +328,8 @@ def test_bailian_handoff(request, database, sample_mp4, tmp_path, case, monkeypa
 
     async def send(data):
         await original_send(data)
+        if case == "server_timeout" and isinstance(data, bytes) and len(ws.chunks) == 120:
+            ws.event("task-failed", error_code="CLIENT_ERROR", error_message="request timeout after 23 seconds.")
         if case == "during_audio" and len(ws.chunks) == 100:
             revoke()
         if len(ws.commands) == 2:
@@ -326,7 +383,7 @@ def test_bailian_handoff(request, database, sample_mp4, tmp_path, case, monkeypa
     connect.assert_called_once()
     assert ws.closed and len(ws.chunks) == (100 if case == "during_audio" else 120)
     assert len(inputs) == {
-        "during_audio": 0, "after_asr": 0, "renew": 0, "changed_recipient": 0,
+        "during_audio": 0, "after_asr": 0, "renew": 0, "changed_recipient": 0, "server_timeout": 0,
         "after_edit": 1, "invalid_edit": 1, "limited": 1,
     }.get(case, 2)
     assert (tmp_path / str(course) / f"{video}.mp4").read_bytes() == sample_mp4
@@ -345,6 +402,10 @@ def test_bailian_handoff(request, database, sample_mp4, tmp_path, case, monkeypa
             assert "接收平台" in reason
         if case == "limited":
             assert "受限" in reason and "private" not in reason
+        if case == "server_timeout":
+            assert reason == "语音识别超时，请稍后重试。"
+            assert "request timeout" not in caplog.text + str(state)
+            assert "CLIENT_ERROR" not in caplog.text + str(state)
         assert not subs and not chapters
         return
     assert state["generation"]["progress"] == "succeeded" and state["video_status"] == "pending_review"
@@ -855,25 +916,59 @@ def test_unverified_success_counts_wait_for_database_recovery(engine, scenario):
         assert http.get(url + "/generation").json()["video_status"] == "pending_review"
 
 
-def test_startup_recovery_publishes_complete_batch_to_review_without_redispatch(engine, scenario):
+def test_invalid_recovery_timers_use_defaults_without_blocking_startup(engine, monkeypatch, caplog):
+    monkeypatch.setenv("GENERATION_TASK_TIMEOUT_SECONDS", "99999999999999999999")
+    monkeypatch.setenv("GENERATION_RECOVERY_INTERVAL_SECONDS", "not-an-interval")
+    monkeypatch.setattr(generation_worker, "get_engine", lambda: engine)
+    scan = Mock(return_value=0)
+    monkeypatch.setattr(generation_worker, "recover_processing_tasks", scan)
+    with _client() as http:
+        assert http.get("/api/health").status_code == 200
+    scan.assert_called_once_with(engine, timedelta(seconds=1800))
+    assert "GENERATION_RECOVERY_INTERVAL_SECONDS" in caplog.text and "60 秒" in caplog.text
+    assert "99999999999999999999" not in caplog.text and "not-an-interval" not in caplog.text
+
+
+@pytest.mark.parametrize("enabled, complete", [(True, True), (False, True), (False, False)])
+def test_startup_recovery_without_redispatch(engine, scenario, monkeypatch, enabled, complete):
     url = _url(scenario)
 
     def processor(request, *, engine, check_send):
-        _persist_batch(engine, request)
-        raise RuntimeError("模拟提交批次后进程中断")
+        if complete:
+            _persist_batch(engine, request)
+        raise RuntimeError("模拟回报前进程中断")
 
     with _client(processor) as http:
         _login(http, scenario[0])
         _authorize(http, url)
         assert http.post(url + "/generation", headers=_HEADERS).status_code == 202
-        assert http.get(url + "/generation").json()["video_status"] == "draft"
+        interrupted = http.get(url + "/generation").json()
+        assert interrupted["video_status"] == "draft" and interrupted["generation"]["progress"] == "processing"
 
+    def stored_content():
+        with engine.connect() as db:
+            return [db.execute(sa.select(table)).all() for table in (models.subtitle_segments, models.chapters)]
+
+    before = stored_content()
+    assert [len(rows) for rows in before] == ([1, 1] if complete else [0, 0])
+    if not complete:
+        with engine.begin() as db:
+            db.execute(_TASKS.update().values(started_at=datetime.now(UTC) - timedelta(hours=2)))
+    dispatch = Mock()
+    monkeypatch.setattr(generation_worker, "dispatch", dispatch)
     after_restart = Mock()
-    with _client(after_restart) as http:
+    with _client(after_restart if enabled else None) as http:
         _login(http, scenario[0])
         resumed = http.get(url + "/generation").json()
-        assert resumed["generation"]["progress"] == "succeeded"
-        assert resumed["video_status"] == "pending_review"
+        assert resumed["generation"]["task_id"] == interrupted["generation"]["task_id"]
+        if complete:
+            assert resumed["generation"]["progress"] == "succeeded"
+            assert resumed["video_status"] == "pending_review"
+        else:
+            assert resumed["generation"]["progress"] == "failed" and resumed["video_status"] == "draft"
+            assert "生成超时" in resumed["generation"]["failure_reason"]
+    assert stored_content() == before and len(_attempts(engine)) == 1
+    dispatch.assert_not_called()
     after_restart.assert_not_called()
 
 

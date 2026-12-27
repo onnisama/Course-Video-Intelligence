@@ -90,7 +90,7 @@ def _command(task: str, action: str) -> str:
     payload = {"input": {}}
     if action == "run-task":
         payload.update(task_group="audio", task="asr", function="recognition", model=MODEL,
-                       parameters={"format": "pcm", "sample_rate": _RATE})
+                       parameters={"format": "pcm", "sample_rate": _RATE, "heartbeat": True})
     return json.dumps({"header": {"task_id": task, "action": action, "streaming": "duplex"}, "payload": payload})
 
 
@@ -106,7 +106,12 @@ async def _event(ws: ClientConnection, task: str) -> tuple[str, dict]:
             code = str(header.get("error_code", "")).lower()
             if code.startswith(("throttling", "ratequota", "limitrequests", "quotaexceeded", "429")):
                 raise RateLimited
-            if "timeout" in code:
+            # 服务端也会以通用 CLIENT_ERROR 表示请求超时。只识别约定前缀，不转发原文。
+            message = header.get("error_message")
+            if "timeout" in code or (
+                code == "client_error" and isinstance(message, str)
+                and re.match(r"\s*request\s+timeout\b", message, re.IGNORECASE)
+            ):
                 raise TimeoutError
             raise RuntimeError("语音识别失败")
         return event, data.get("payload", {})
