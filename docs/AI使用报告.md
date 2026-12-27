@@ -41,7 +41,7 @@ AI-B-010  ·  学生课程入口
 
 **复核**　退出后再返回，页面显示登录入口。撤权后再返回，只移除失去权限的课程。前端 46 项测试及构建通过，C 复审批准。
 
-[原始记录](https://github.com/onnisama/Course-Video-Intelligence/blob/203461d63d565968778d899ee449356ac7191086/docs/AI-usage.md#L823-L835) · [PR #61 的两轮评审](https://github.com/onnisama/Course-Video-Intelligence/pull/61) · [修复 3066def](https://github.com/onnisama/Course-Video-Intelligence/commit/3066defee47b1721aacb22da591d142fff12a4d4)
+[原始记录](https://github.com/onnisama/Course-Video-Intelligence/blob/203461d63d565968778d899ee449356ac7191086/docs/AI-usage.md#L823-L835) · [复审后记录](https://github.com/onnisama/Course-Video-Intelligence/blob/0a521cbfa41b666505931a0066c9b0561ea113f6/docs/AI-usage.md#L829-L841) · [PR #61 的两轮评审](https://github.com/onnisama/Course-Video-Intelligence/pull/61) · [修复 3066def](https://github.com/onnisama/Course-Video-Intelligence/commit/3066defee47b1721aacb22da591d142fff12a4d4)
 
 ### 02　字幕保存失败时，数据库会被改动吗？
 
@@ -57,7 +57,7 @@ AI-B-022  ·  字幕保存
 
 ## 三、团队反思（讨论稿）
 
-**工程师要把判断写进测试**　AI 可以快速写出常规流程，最容易遗漏的却是操作之间发生的变化。评审者把“退出后再后退”和“异常文本写入前后”变成可复现的步骤，开发者就能把修复固化成回归测试。
+**工程师要把判断写进测试**　AI 可以快速写出常规流程，但仍可能遗漏状态变化和异常输入带来的问题。评审者把“退出后再后退”和“异常文本写入前后”变成可复现的步骤，开发者就能把修复固化成回归测试。
 
 **下一轮怎样把关**　建议每个关键改动都保留一个失败样例、一条修复提交和一次复测结果。对权限与数据修改，除页面提示外，还要验证服务端返回值和数据库是否发生了不该发生的变化。
 
