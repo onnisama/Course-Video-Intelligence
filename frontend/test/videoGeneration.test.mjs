@@ -371,6 +371,108 @@ test('保存后另一份有效授权取代教师刚确认的记录，停止自�
   assert.match(state.error, /授权已变化/)
 })
 
+for (const revoke of [false, true]) {
+  const action = revoke ? '撤销' : '保存'
+  test(action + '成功后连续刷新失败仍提示操作结果，恢复后只认最新授权', async t => {
+    const { state, calls } = setup(t, [
+      draft, ...(revoke ? [saved, new Response(null, { status: 204 })] : [emptyScope, draft, emptyScope, saved]),
+      draft, denied(503, 'VIDEO_SERVICE_UNAVAILABLE'), () => { throw new Error('offline') },
+      draft, revoke ? saved : emptyScope, draft, denied(503, 'VIDEO_SERVICE_UNAVAILABLE'),
+    ])
+    await state.refresh()
+    assert.ok(await (revoke ? state.revokeAuthorization() : state.saveAuthorization(true, null)))
+    for (let i = 0; i < 2; i++) {
+      await state.refresh()
+      assert.match(state.error, new RegExp('授权已' + action + '.*重新查询'))
+      assert.equal(state.scopeLoaded, false)
+      assert.equal(state.scope, null)
+      assert.equal(state.canManage, false)
+      assert.equal(state.allowed, false)
+      await state.submit()
+    }
+    await state.refresh()
+    assert.equal(state.error, '')
+    assert.equal(state.allowed, revoke) // 刷新时另一页面已经反向操作。
+    await state.refresh()
+    assert.match(state.error, /暂时不可用/)
+    assert.doesNotMatch(state.error, /授权已保存|授权已撤销/)
+    assert.deepEqual(writeCalls(calls), [(revoke ? 'DELETE' : 'POST') + ' processing-authorization'])
+  })
+}
+
+for (const step of ['进度', '授权']) {
+  test('授权并生成时复查' + step + '失败，提示已保存但尚未提交，恢复后不自动生成', async t => {
+    const { state, calls } = setup(t, [
+      draft, emptyScope, draft, emptyScope, saved, ...(step === '授权' ? [draft] : []),
+      denied(503, 'VIDEO_SERVICE_UNAVAILABLE'), draft, saved,
+    ])
+    await state.refresh()
+    await state.authorizeAndStart(null)
+    assert.match(state.error, /授权已保存.*生成尚未提交.*重新查询/)
+    assert.equal(state.scopeLoaded, false)
+    assert.equal(state.allowed, false)
+    await state.submit()
+    await state.refresh()
+    assert.equal(state.error, '')
+    assert.ok(state.allowed)
+    assert.deepEqual(writeCalls(calls), ['POST processing-authorization'])
+  })
+}
+
+test('授权后重试前断网，恢复后保留原失败原因且不代替教师重试', async t => {
+  const { state, calls } = setup(t, [
+    failed, emptyScope, failed, emptyScope, saved, failed, () => { throw new Error('offline') }, failed, saved,
+  ])
+  await state.refresh()
+  await state.authorizeAndStart(null)
+  assert.match(state.error, /授权已保存.*重试尚未提交.*重新查询/)
+  await state.submit()
+  await state.refresh()
+  assert.equal(state.reason, attempt.failure_reason)
+  assert.equal(state.error, '')
+  assert.ok(state.allowed)
+  assert.deepEqual(writeCalls(calls), ['POST processing-authorization'])
+})
+
+test('保存后复查失去课程权限，不展示或沿用上一次的授权结果', async t => {
+  const { state, events } = setup(t, [
+    draft, emptyScope, draft, emptyScope, saved, draft, denied(403, 'FORBIDDEN'), denied(503, 'VIDEO_SERVICE_UNAVAILABLE'),
+  ])
+  await state.refresh()
+  await state.authorizeAndStart(null)
+  assert.deepEqual(events, ['accessDenied'])
+  assert.match(state.error, /没有处理该视频的权限/)
+  await state.refresh()
+  assert.doesNotMatch(state.error, /授权已保存/)
+  assert.equal(state.allowed, false)
+})
+
+test('生成已发出但回执丢失时不误报尚未提交', async t => {
+  const { state, calls } = setup(t, [
+    draft, emptyScope, draft, emptyScope, saved, draft, saved, () => { throw new Error('offline') },
+  ])
+  await state.refresh()
+  await state.authorizeAndStart(null)
+  assert.match(state.error, /授权已保存.*提交结果待核对/)
+  assert.doesNotMatch(state.error, /未提交/)
+  await state.submit()
+  assert.deepEqual(writeCalls(calls), ['POST processing-authorization', 'POST generation'])
+})
+
+test('保存后撤销回执丢失，查询失败也不再展示上一次的保存结果', async t => {
+  const { state, calls } = setup(t, [
+    draft, emptyScope, draft, emptyScope, saved, () => { throw new Error('offline') },
+    draft, denied(503, 'VIDEO_SERVICE_UNAVAILABLE'),
+  ])
+  await state.refresh()
+  assert.ok(await state.saveAuthorization(true, null))
+  assert.equal(await state.revokeAuthorization(), false)
+  assert.match(state.error, /授权结果待核对/)
+  await state.refresh()
+  assert.doesNotMatch(state.error, /授权已保存|授权已撤销/)
+  assert.deepEqual(writeCalls(calls), ['POST processing-authorization', 'DELETE processing-authorization'])
+})
+
 test('授权保存后生成服务不可用，刷新后可以沿用授权而不重复确认', async t => {
   const { state, calls } = setup(t, [
     draft, emptyScope, draft, emptyScope, saved, draft, saved, denied(503, 'VIDEO_SERVICE_UNAVAILABLE'),

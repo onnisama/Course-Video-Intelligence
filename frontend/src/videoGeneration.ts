@@ -67,6 +67,8 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
   const allowed = computed(() => actionable.value && !problem.value)
   const needsAuthorization = computed(() => actionable.value && !!problem.value)
   const busy = computed(() => reading.value || submitting.value || authorizing.value)
+  // 只在后续查询失败时说明上一次写入结果，不能用它判断当前授权是否有效。
+  let authorizationReceipt = ''
   let last: GenerationStatus['generation'] = null
   let request: AbortController | undefined
   let poll: ReturnType<typeof setTimeout> | undefined
@@ -98,6 +100,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
   }
 
   function uncertain() {
+    authorizationReceipt = ''
     forgetScope()
     scopeFailure.value = '授权结果待核对，请重新查询。'
   }
@@ -186,6 +189,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
       signal.throwIfAborted()
       if (start && (!canStart(status.value) || previous?.task_id !== attempt.value?.task_id ||
           previous?.attempt_no !== attempt.value?.attempt_no)) {
+        authorizationReceipt = ''
         conflict.value = '任务已变化，本次未提交，请核对最新进度。'
         return
       }
@@ -203,6 +207,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
         if (record && (!Array.isArray(record.services) || !Array.isArray(record.data_categories))) {
           throw new Error('外发授权范围无效')
         }
+        authorizationReceipt = ''
         setScope(record)
         if (start && problem.value) {
           rejection.value = record ? problem.value + '本次未提交。' : '外发授权已失效，本次未提交。'
@@ -226,7 +231,8 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
       if (disposed || request !== current) return
       if (step === 'status') status.value = null
       if (step !== 'submit') forgetScope()
-      const saved = step === 'submit' && expectedAuthorization ? '新授权已保存。' : ''
+      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) authorizationReceipt = ''
+      const notice = step === 'submit' && expectedAuthorization ? '新授权已保存。' : authorizationReceipt
       if (error instanceof ApiError) {
         if (error.status === 401) {
           status.value = null
@@ -251,11 +257,11 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
           return
         }
         if (error.status === 404 || error.code === 'VIDEO_SERVICE_UNAVAILABLE') {
-          failure.value = error.status === 404 ? '本课已找不到该视频。' : saved + '视频处理服务暂时不可用，请稍后重新查询。'
+          failure.value = error.status === 404 ? '本课已找不到该视频。' : notice + '视频处理服务暂时不可用，请稍后重新查询。'
           return
         }
         if (step === 'submit' && error.status === 409) {
-          conflict.value = saved + (error.code === 'TASK_NOT_RETRYABLE'
+          conflict.value = notice + (error.code === 'TASK_NOT_RETRYABLE'
             ? '当前无法重试，请核对原视频和任务状态。'
             : '任务已变化，请核对最新进度。')
           recheck = true
@@ -263,9 +269,9 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
         }
       }
       if (step === 'scope') {
-        scopeFailure.value = '外发授权查询失败，请重新查询。'
+        scopeFailure.value = notice + '外发授权查询失败，请重新查询。'
       } else {
-        failure.value = step === 'submit' ? saved + '提交结果待核对，请先刷新进度。' : '进度查询失败，请重新查询。'
+        failure.value = notice + (step === 'submit' ? '提交结果待核对，请先刷新进度。' : '进度查询失败，请重新查询。')
       }
     } finally {
       clearTimeout(timeout)
@@ -286,6 +292,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
       return false
     }
     setAuthorizing(true)
+    authorizationReceipt = ''
     authorizationError.value = ''
     try {
       const signal = AbortSignal.timeout(15000)
@@ -304,6 +311,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
         }
         setScope(record)
       }
+      authorizationReceipt = input ? '授权已保存。' : '授权已撤销。'
       return true
     } catch (error) {
       if (disposed) return false
@@ -341,6 +349,7 @@ export function createVideoGeneration(video: Pick<CourseVideo, 'id' | 'courseId'
 
   async function authorizeAndStart(validUntil: string | null) {
     if (!await saveAuthorization(true, validUntil, true)) return
+    authorizationReceipt = last ? '授权已保存，本次重试尚未提交。' : '授权已保存，本次生成尚未提交。'
     await update('submit', scope.value?.authorization_id)
   }
 
