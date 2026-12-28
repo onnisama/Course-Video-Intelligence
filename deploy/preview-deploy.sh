@@ -42,10 +42,15 @@ IFS= read -r -t 5 token || fail 'Missing registry credential.'
 exec 9>"$base/$target-deploy.lock"
 flock -n 9 || fail 'A deployment is already running for this target.'
 
+stage_hint="Ask an administrator to run deploy/stage-compose.sh $target $base <approved-checkout> $revision."
+[[ -r $base/source-path ]] || fail "Missing deployment source pointer. $stage_hint"
 source_path=$(< "$base/source-path")
 compose_file="$source_path/$compose_name"
+[[ -n $source_path && -f $compose_file && -r $compose_file ]] ||
+    fail "Missing staged $compose_name for $target. $stage_hint"
 read -r installed_hash _ < <(sha256sum -- "$compose_file")
-[[ $installed_hash == "$compose_hash" ]] || fail 'Server Compose file differs from the approved Compose in this commit.'
+[[ $installed_hash == "$compose_hash" ]] ||
+    fail "Server Compose digest mismatch for $target: expected $compose_hash, found $installed_hash. $stage_hint"
 
 compose=(docker compose --project-name "$project" --env-file "$base/.env" -f "$compose_file" "${compose_overrides[@]}")
 if ! "${compose[@]}" config --format json </dev/null | python3 -c '
@@ -85,8 +90,8 @@ start_application() {
 
 check_http() {
     local home_status health_response
-    home_status=$(curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' "$endpoint/") &&
-        health_response=$(curl -fsS --max-time 5 -w '\n%{http_code}' "$endpoint/api/health") &&
+    home_status=$(curl --noproxy '*' -fsS --max-time 5 -o /dev/null -w '%{http_code}' "$endpoint/") &&
+        health_response=$(curl --noproxy '*' -fsS --max-time 5 -w '\n%{http_code}' "$endpoint/api/health") &&
         [[ $home_status == 200 && $health_response == $'{"status":"ok"}\n200' ]]
 }
 
@@ -131,7 +136,7 @@ db_before=$("${compose[@]}" ps -q db)
 [[ -n $db_before ]] || fail 'Target database is not running.'
 previous_backend=$(running_image backend) || fail 'Previous backend image is not available for rollback.'
 previous_web=$(running_image web) || fail 'Previous web image is not available for rollback.'
-check_http || fail 'Existing deployment is unhealthy. Check it before deploying.'
+check_http || fail "Existing deployment is unhealthy at $endpoint. Check the host listener and Docker bridge route before retrying (deploy/README.md)."
 printf 'Current target=%s backend=%s web=%s\n' "$target" "$previous_backend" "$previous_web"
 write_override "$tmp/rollback.yaml" "$previous_backend" "$previous_web"
 write_override "$tmp/candidate.yaml" "$backend" "$web"

@@ -95,7 +95,7 @@ docker compose -p cvi-video-check --env-file .env.video-check exec -T backend fi
 
 ### 触发与验收
 
-合并后等待 `main` 的 CI 通过，再在 GitHub **Actions → 联调部署 → Run workflow** 选择 `main`，或运行 `gh workflow run deploy-preview.yml --ref main`。在对应运行记录核对 CI 链接、提交 SHA、两张镜像摘要与部署结果。如果 Compose 已修改，先由管理员审查并同步服务器的预览 Compose。
+合并后等待 `main` 的 CI 通过，再在 GitHub **Actions → 联调部署 → Run workflow** 选择 `main`，或运行 `gh workflow run deploy-preview.yml --ref main`。在对应运行记录核对 CI 链接、提交 SHA、两张镜像摘要与部署结果。如果 Compose 已修改，先按[准备已评审的 Compose](#准备已评审的-compose)更新预览环境的部署来源。
 
 部署前用候选镜像运行 `SELECT 1` 和 `alembic current --check-heads`。切换后在正在运行的新后端容器中执行同样的只读检查，两项都通过才记录部署成功。切换后检查失败则回滚。如果发现数据库版本不匹配，由团队评审迁移后再重试。
 
@@ -125,13 +125,52 @@ docker compose -p cvi-video-check --env-file .env.video-check exec -T backend fi
    coursemind-integration-deploy ALL=(root) NOPASSWD: /usr/local/sbin/coursemind-integration-deploy integration
    ```
 
-2. 核对 `/opt/course-video-prod-trial` 的 `source-path` 指向含已审查 `docker-compose.prod.yml` 的检出目录。该目录、部署脚本、`.env` 和 `loopback.yaml` 由管理员维护。继续使用 `course-video-prod-trial` 项目及其现有数据库卷。`loopback.yaml` 用 `!override` 将 Web 端口覆盖为 `127.0.0.1:18081:80`，脚本会检查生效配置，只允许这个映射。管理员手工操作该项目时，在基础 Compose 和 `loopback.yaml` 后追加生成的 `integration-images.yaml` 作为第三个 `-f` 文件。
+2. 按[准备已评审的 Compose](#准备已评审的-compose)设置 `/opt/course-video-prod-trial` 的 `source-path`。该目录、部署脚本、`.env` 和 `loopback.yaml` 由管理员维护。继续使用 `course-video-prod-trial` 项目及其现有数据库卷。`loopback.yaml` 用 `!override` 将 Web 端口覆盖为 `127.0.0.1:18081:80`，脚本会检查生效配置，只允许这个映射。管理员手工操作该项目时，在基础 Compose 和 `loopback.yaml` 后追加生成的 `integration-images.yaml` 作为第三个 `-f` 文件。
 
 3. 在 GitHub 创建 `integration` 环境，部署分支限制为 `main`。在该环境录入 `INTEGRATION_SSH_HOST`、`INTEGRATION_SSH_KEY` 和 `INTEGRATION_SSH_KNOWN_HOSTS`，分别使用服务器地址、组员联调专用私钥和经管理员核对的 `known_hosts` 主机公钥。准备完毕后，将仓库 Actions 变量 `INTEGRATION_CD_ENABLED` 设为 `true`。需要暂停自动发布时，将该变量改为 `false`。
 
 ### 验收
 
 启用后等待下一次 `main` 更新并通过 CI。如果设置变量时当前 `main` 的 CI 已结束，可以在该 `main` 提交对应的 **push CI** 页面重新运行 CI，触发首次自动部署。核对部署日志里的上游 CI、完整提交 SHA 和两张镜像摘要，以及服务器实际运行的镜像和部署前后的数据库容器与卷。通过组员原有 SSH 隧道打开 `18081` 对应页面，确认首页和 `/api/health` 返回 HTTP 200。发布脚本在切换前和切换后检查连库及迁移版本，新版本健康检查或数据库检查失败时自动回滚应用镜像。数据库需要迁移时由团队单独评审和执行。
+
+## 准备已评审的 Compose
+
+Compose 文件变化时，由管理员按环境选定已评审的提交。在服务器进入管理员维护的 Git 检出目录，确认该目录包含准备脚本，且 `HEAD` 是要投放的完整提交。以下是组员联调的命令。
+
+```bash
+approved_checkout=$(pwd -P)
+revision=$(git rev-parse HEAD)
+sudo bash deploy/stage-compose.sh integration /opt/course-video-prod-trial "$approved_checkout" "$revision"
+```
+
+个人预览将 `integration /opt/course-video-prod-trial` 替换为 `preview /opt/course-video-integration`。命令直接读取提交中的 Compose 文件，使用目标环境原有 `.env` 和 Compose 覆盖文件运行 `config --quiet`，获得部署锁后按提交归档并原子切换 `source-path`。输出包含提交和 Compose SHA-256 摘要。同一提交可重复准备，校验失败时原指针继续生效。
+
+准备命令供管理员使用。CD 继续按 `main` 的 Compose 摘要和允许的回环端口检查部署，并独立核验迁移状态。若因为尚未准备新 Compose 而失败，完成准备后重跑失败的部署任务。若候选镜像要求数据库迁移，按团队审批流程备份、迁移并验证数据库后再重跑。 新版部署诊断随 `preview-deploy.sh` 生效，由管理员按对应环境的安装步骤更新服务器上的命令。
+
+### 宿主机入口超时
+
+当容器显示 `healthy`、宿主机 `18081` 却超时时，依次核对容器内健康检查、宿主机监听和发往 Web 容器的路由。个人预览使用对应的容器、网络和 `18080`。
+
+```bash
+curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:18081/api/health
+docker exec course-video-prod-trial-web-1 wget -qO- http://127.0.0.1/api/health
+ss -ltnp '( sport = :18081 )'
+docker inspect --format '{{json .NetworkSettings.Networks}}' course-video-prod-trial-web-1
+docker network inspect --format '{{.Id}} {{json .IPAM.Config}}' course-video-prod-trial_default
+```
+
+对查到的容器 IPv4 地址运行 `ip -4 route get`。如果流量进入 VPN 设备，以组员联调环境的默认 Docker 网桥为例，可核对其地址和主路由表。
+
+```bash
+read -r network_id subnet gateway < <(docker network inspect \
+    --format '{{.Id}} {{(index .IPAM.Config 0).Subnet}} {{(index .IPAM.Config 0).Gateway}}' \
+    course-video-prod-trial_default)
+bridge="br-${network_id:0:12}"
+ip -4 addr show dev "$bridge"
+ip -4 route show table main exact "$subnet"
+```
+
+如果网络使用自定义网桥名，从 `docker network inspect` 的 `Options` 核对实际接口。确认该网桥仍持有这个 IPv4 网关，且主路由表缺失对应的直连子网后，管理员可执行 `sudo ip -4 route add "$subnet" dev "$bridge" scope link src "$gateway"`。重新检查容器 IP 的路由，以及宿主机上的首页和 `/api/health`。如果 VPN 重连会再次移除路由，由团队评审宿主机网络的持久化配置。
 
 ## 停止与回滚
 
