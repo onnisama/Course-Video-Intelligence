@@ -2,8 +2,10 @@
 
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -19,16 +21,27 @@ class ComposePreparationTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.base = self.root / "deployment directory"
-        self.base.mkdir()
+        self.preview_base = self.root / "preview deployment"
+        self.base = self.root / "integration deployment"
+        for base in (self.preview_base, self.base):
+            base.mkdir()
+            original = base / "original"
+            original.mkdir()
+            (base / "source-path").write_text(f"{original}\n")
+            (base / ".env").write_text("POSTGRES_PASSWORD=fixture\n")
+        self.original_source = self.base / "original"
+        (self.base / "loopback.yaml").touch()
         self.checkout = self.root / "approved checkout"
         self.checkout.mkdir()
-        self.pointer = self.base / "source-path"
-        self.original_source = self.base / "original"
-        self.original_source.mkdir()
-        self.pointer.write_text(f"{self.original_source}\n")
-        (self.base / ".env").write_text("POSTGRES_PASSWORD=fixture\n")
-        (self.base / "loopback.yaml").touch()
+
+        # Redirect the fixed target paths in a test-only copy. Production has no test override.
+        self.scripts = self.root / "scripts"
+        self.scripts.mkdir()
+        shutil.copyfile(DEPLOY_DIR / "stage-compose.sh", self.scripts / "stage-compose.sh")
+        deploy_script = (DEPLOY_DIR / "preview-deploy.sh").read_text()
+        deploy_script = deploy_script.replace("base=/opt/course-video-integration", f'base="{self.preview_base}"')
+        deploy_script = deploy_script.replace("base=/opt/course-video-prod-trial", f'base="{self.base}"')
+        (self.scripts / "preview-deploy.sh").write_text(deploy_script)
         (self.checkout / "deploy").mkdir()
         self.git("init", "--quiet")
         self.git("config", "user.name", "Deployment test")
@@ -45,9 +58,9 @@ class ComposePreparationTests(unittest.TestCase):
 printf '%s\\n' "$@" >> "$DOCKER_LOG"
 [[ ${1-} == compose ]] || exit 1
 case "${*: -2}" in
-    'config --quiet') [[ ! ${CONFIG_FAIL-} ]] ;;
     '--format json')
-        printf '%s\\n' '{"services":{"web":{"ports":[{"host_ip":"127.0.0.1","published":"18081","target":80,"protocol":"tcp"}]},"backend":{},"db":{}}}'
+        [[ ! ${CONFIG_FAIL-} ]] || exit 1
+        printf '%s\\n' "$COMPOSE_CONFIG"
         ;;
     '-q db') exit 0 ;;
     *) exit 1 ;;
@@ -60,27 +73,34 @@ esac
     def git(self, *args):
         return subprocess.check_output(["git", "-C", self.checkout, *args], text=True)
 
-    def prepare(self, target="integration", revision=None, config_fail=False):
-        env = {**self.env}
+    def port_binding(self, port):
+        return {"host_ip": "127.0.0.1", "published": str(port), "target": 80, "protocol": "tcp"}
+
+    def valid_config(self, target):
+        port = 18080 if target == "preview" else 18081
+        return {"services": {"web": {"ports": [self.port_binding(port)]}, "backend": {}, "db": {}}}
+
+    def prepare(self, target="integration", revision=None, base=None, config=None, config_fail=False):
+        if base is None:
+            base = self.preview_base if target == "preview" else self.base
+        env = {**self.env, "COMPOSE_CONFIG": json.dumps(config or self.valid_config(target))}
         if config_fail:
             env["CONFIG_FAIL"] = "1"
         return subprocess.run(
-            ["bash", DEPLOY_DIR / "stage-compose.sh", target, self.base, self.checkout, revision or self.revision],
+            ["bash", self.scripts / "stage-compose.sh", target, base, self.checkout, revision or self.revision],
             env=env, capture_output=True, text=True, timeout=10,
         )
 
-    def source_path(self):
-        return Path(self.pointer.read_text().strip())
+    def source_path(self, base=None):
+        return Path(((base or self.base) / "source-path").read_text().strip())
 
-    def deploy(self, expected_hash):
-        # Keep the production entry point hard-coded; only redirect its base in the fixture.
-        entry_point = DEPLOY_DIR / "preview-deploy.sh"
-        isolated_script = entry_point.read_text().replace("base=/opt/course-video-prod-trial", f'base="{self.base}"')
+    def deploy(self, expected_hash, config=None):
         digest = "sha256:" + "a" * 64
         request = f"{self.revision} {expected_hash} {digest} {digest} fixture\nfixture-token\n"
+        env = {**self.env, "COMPOSE_CONFIG": json.dumps(config or self.valid_config("integration"))}
         return subprocess.run(
-            ["bash", "-c", isolated_script, "preview-deploy.sh", "integration"],
-            input=request, env=self.env, capture_output=True, text=True, timeout=10,
+            ["bash", self.scripts / "preview-deploy.sh", "integration"],
+            input=request, env=env, capture_output=True, text=True, timeout=10,
         )
 
     def test_prepares_exact_git_bytes_and_can_repeat(self):
@@ -99,10 +119,11 @@ esac
     def test_preview_uses_its_own_compose(self):
         prepared = self.prepare(target="preview")
         self.assertEqual(prepared.returncode, 0, prepared.stderr)
-        self.assertEqual((self.source_path() / "deploy/compose.yaml").read_bytes(), PREVIEW_COMPOSE)
+        self.assertEqual((self.source_path(self.preview_base) / "deploy/compose.yaml").read_bytes(), PREVIEW_COMPOSE)
         arguments = self.docker_log.read_text().splitlines()
         self.assertIn("course-video-integration", arguments)
         self.assertNotIn(str(self.base / "loopback.yaml"), arguments)
+        self.assertEqual(self.source_path(), self.original_source)
 
     def test_config_error_preserves_previous_pointer(self):
         result = self.prepare(config_fail=True)
@@ -139,6 +160,51 @@ esac
         self.assertIn("already running", result.stderr)
         self.assertEqual(self.source_path(), self.original_source)
         self.assertFalse(self.docker_log.exists())
+
+    def test_wrong_target_preserves_both_pointers_even_with_deployment_lock_held(self):
+        alias = self.root / "alias to integration"
+        alias.symlink_to(self.base, target_is_directory=True)
+        for target, base in (("preview", self.base), ("integration", self.preview_base)):
+            with self.subTest(target=target, base=base):
+                result = self.prepare(target=target, base=base)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Deployment directory does not match", result.stderr)
+        with (self.base / "integration-deploy.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.prepare(target="preview", base=alias)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Deployment directory does not match preview", result.stderr)
+        self.assertEqual(self.source_path(), self.original_source)
+        self.assertEqual(self.source_path(self.preview_base), self.preview_base / "original")
+        self.assertFalse((self.base / "preview-deploy.lock").exists())
+        self.assertFalse((self.preview_base / "integration-deploy.lock").exists())
+        self.assertFalse(self.docker_log.exists())
+
+    def test_prepare_and_deploy_apply_the_same_port_policy(self):
+        expected = hashlib.sha256(PRODUCTION_COMPOSE).hexdigest()
+        (self.original_source / "docker-compose.prod.yml").write_bytes(PRODUCTION_COMPOSE)
+        allowed = self.port_binding(18081)
+        invalid = (
+            ("web", [self.port_binding(18082)]),
+            ("web", [{**allowed, "host_ip": "0.0.0.0"}]),
+            ("web", [{**allowed, "target": 81}]),
+            ("web", [{**allowed, "protocol": "udp"}]),
+            ("web", [allowed, self.port_binding(18082)]),
+            ("backend", [allowed]),
+            ("db", [allowed]),
+        )
+        for service, ports in invalid:
+            with self.subTest(service=service, ports=ports):
+                config = self.valid_config("integration")
+                config["services"][service]["ports"] = ports
+                prepared = self.prepare(config=config)
+                deployed = self.deploy(expected, config=config)
+                for result in (prepared, deployed):
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Expected only 127.0.0.1:18081 to be published", result.stderr)
+                self.assertEqual(self.source_path(), self.original_source)
+                self.assertEqual(list((self.base / "releases").iterdir()), [])
+        self.assertNotIn("ps", self.docker_log.read_text().splitlines())
 
     def test_deployment_reports_missing_and_mismatched_compose_before_docker(self):
         expected = hashlib.sha256(PRODUCTION_COMPOSE).hexdigest()

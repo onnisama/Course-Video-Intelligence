@@ -143,7 +143,7 @@ revision=$(git rev-parse HEAD)
 sudo bash deploy/stage-compose.sh integration /opt/course-video-prod-trial "$approved_checkout" "$revision"
 ```
 
-个人预览将 `integration /opt/course-video-prod-trial` 替换为 `preview /opt/course-video-integration`。命令直接读取提交中的 Compose 文件，使用目标环境原有 `.env` 和 Compose 覆盖文件运行 `config --quiet`，获得部署锁后按提交归档并原子切换 `source-path`。输出包含提交和 Compose SHA-256 摘要。同一提交可重复准备，校验失败时原指针继续生效。
+个人预览使用 `preview /opt/course-video-integration`，组员联调使用 `integration /opt/course-video-prod-trial`。脚本在锁定前核对目标与实际目录。获得该环境的部署锁后，脚本读取提交中的 Compose，用原有 `.env` 和覆盖文件渲染配置，并按正式部署的同一规则校验端口。只有 Web 可以发布目标环境对应的回环 TCP 端口（预览 `18080`、联调 `18081`），映射到容器 `80`。校验通过后按提交归档并原子切换 `source-path`，输出提交和 Compose SHA-256 摘要。同一提交可重复准备，目标、配置或端口校验失败时保留原指针。
 
 准备命令供管理员使用。CD 继续按 `main` 的 Compose 摘要和允许的回环端口检查部署，并独立核验迁移状态。若因为尚未准备新 Compose 而失败，完成准备后重跑失败的部署任务。若候选镜像要求数据库迁移，按团队审批流程备份、迁移并验证数据库后再重跑。 新版部署诊断随 `preview-deploy.sh` 生效，由管理员按对应环境的安装步骤更新服务器上的命令。
 

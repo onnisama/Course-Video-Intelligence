@@ -2,33 +2,17 @@
 set -euo pipefail
 umask 077
 
-fail() {
-    printf '%s\n' "$*" >&2
-    exit 1
-}
+source "$(dirname -- "${BASH_SOURCE[0]}")/preview-deploy.sh"
 
 [[ $# == 4 ]] || fail 'Usage: stage-compose.sh <preview|integration> <deployment-directory> <approved-checkout> <commit-sha>'
 target=$1
-base=$(cd -- "$2" && pwd -P)
+configure_target "$target"
+requested_base=$(cd -- "$2" && pwd -P) || fail "Cannot resolve deployment directory: $2"
+[[ $requested_base == "$base" ]] || fail "Deployment directory does not match $target. Expected $base, found $requested_base."
 checkout=$3
 revision=$4
 [[ $revision =~ ^[0-9a-f]{40}$ ]] || fail 'Supply the full commit SHA from the approved checkout.'
 [[ $(git -C "$checkout" cat-file -t "$revision") == commit ]] || fail 'The approved SHA must name a commit.'
-
-compose_overrides=()
-case $target in
-    preview)
-        project=course-video-integration
-        compose_name=deploy/compose.yaml
-        export INTEGRATION_PORT=18080
-        ;;
-    integration)
-        project=course-video-prod-trial
-        compose_name=docker-compose.prod.yml
-        compose_overrides=(-f "$base/loopback.yaml")
-        ;;
-    *) fail 'Unknown deployment target.' ;;
-esac
 
 exec 9>"$base/$target-deploy.lock"
 flock -n 9 || fail "A deployment or Compose preparation is already running for $target."
@@ -60,9 +44,8 @@ if [[ -e $release || -L $release ]]; then
     candidate="$release/$compose_name"
 fi
 
-docker compose --project-name "$project" --env-file "$base/.env" -f "$candidate" \
-    "${compose_overrides[@]}" config --quiet </dev/null ||
-    fail "Compose validation failed for $target. The deployment source was not changed."
+compose=(docker compose --project-name "$project" --env-file "$base/.env" -f "$candidate" "${compose_overrides[@]}")
+validate_compose_ports "${compose[@]}"
 read -r compose_hash _ < <(sha256sum -- "$candidate")
 
 if [[ $candidate == "$work/$compose_name" ]]; then

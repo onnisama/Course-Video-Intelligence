@@ -2,35 +2,67 @@
 set -euo pipefail
 umask 077
 
-registry=ghcr.io/onnisama/course-video-intelligence
-
 fail() {
     printf '%s\n' "$*" >&2
     exit 1
 }
 
+configure_target() {
+    compose_overrides=()
+    case $1 in
+        preview)
+            base=/opt/course-video-integration
+            project=course-video-integration
+            port=18080
+            export INTEGRATION_PORT=$port
+            compose_name=deploy/compose.yaml
+            active_override="$base/preview-images.yaml"
+            ;;
+        integration)
+            base=/opt/course-video-prod-trial
+            project=course-video-prod-trial
+            port=18081
+            compose_name=docker-compose.prod.yml
+            compose_overrides=(-f "$base/loopback.yaml")
+            active_override="$base/integration-images.yaml"
+            ;;
+        *) fail 'Unknown deployment target.' ;;
+    esac
+}
+
+validate_compose_ports() {
+    if ! "$@" config --format json </dev/null | python3 -c '
+import json
+import sys
+
+try:
+    services = json.load(sys.stdin)["services"]
+    ports = services["web"].get("ports", [])
+    allowed = (
+        len(ports) == 1
+        and ports[0].get("host_ip") == "127.0.0.1"
+        and str(ports[0].get("published")) == sys.argv[1]
+        and ports[0].get("target") == 80
+        and ports[0].get("protocol", "tcp") == "tcp"
+        and not any(services[name].get("ports") for name in ("backend", "db"))
+    )
+except (ValueError, KeyError, TypeError, AttributeError):
+    sys.exit(1)
+sys.exit(0 if allowed else 1)
+' "$port"; then
+        fail "Compose validation failed for $target. Expected only 127.0.0.1:$port to be published."
+    fi
+}
+
+# The preparation script uses the same target definitions and port policy.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+    return 0
+fi
+
+registry=ghcr.io/onnisama/course-video-intelligence
 (( $# <= 1 )) || fail 'Expected at most one deployment target.'
 target=${1:-preview}
-compose_overrides=()
-case $target in
-    preview)
-        base=/opt/course-video-integration
-        project=course-video-integration
-        port=18080
-        export INTEGRATION_PORT=$port
-        compose_name=deploy/compose.yaml
-        active_override="$base/preview-images.yaml"
-        ;;
-    integration)
-        base=/opt/course-video-prod-trial
-        project=course-video-prod-trial
-        port=18081
-        compose_name=docker-compose.prod.yml
-        compose_overrides=(-f "$base/loopback.yaml")
-        active_override="$base/integration-images.yaml"
-        ;;
-    *) fail 'Unknown deployment target.' ;;
-esac
+configure_target "$target"
 endpoint="http://127.0.0.1:$port"
 
 IFS=' ' read -r -t 15 revision compose_hash backend_digest web_digest actor || fail 'Incomplete deployment request.'
@@ -53,24 +85,7 @@ read -r installed_hash _ < <(sha256sum -- "$compose_file")
     fail "Server Compose digest mismatch for $target: expected $compose_hash, found $installed_hash. $stage_hint"
 
 compose=(docker compose --project-name "$project" --env-file "$base/.env" -f "$compose_file" "${compose_overrides[@]}")
-if ! "${compose[@]}" config --format json </dev/null | python3 -c '
-import json
-import sys
-
-services = json.load(sys.stdin)["services"]
-ports = services["web"].get("ports", [])
-allowed = (
-    len(ports) == 1
-    and ports[0].get("host_ip") == "127.0.0.1"
-    and str(ports[0].get("published")) == sys.argv[1]
-    and ports[0].get("target") == 80
-    and ports[0].get("protocol", "tcp") == "tcp"
-    and not any(services[name].get("ports") for name in ("backend", "db"))
-)
-sys.exit(0 if allowed else 1)
-' "$port"; then
-    fail "Expected only 127.0.0.1:$port to be published for $target."
-fi
+validate_compose_ports "${compose[@]}"
 
 tmp=$(mktemp -d "$base/.$target-deploy.XXXXXXXX")
 backend="${registry}-backend@$backend_digest"
