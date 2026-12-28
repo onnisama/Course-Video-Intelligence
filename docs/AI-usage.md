@@ -1839,6 +1839,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 采纳。
 - **修改或拒绝说明：** AI 生成的探针脚本初版存在期望值偏差（如编辑待审核章节后未确认数应保持 `2/1`、修订日志 `operator_id` 为 UUID 对象、确认接口 `targets` 与 `expected_content_version` 互斥），均按真实接口契约修正探针后重跑，未计为产品缺陷；报告初稿中的证据 UUID、用例参数计数已对照归档原始输出校正，结论以隔离环境最终复跑结果为准。
 
+##### AI-D-020｜生成端极小正起点下溢归零校验修复与 1 ms 精度回归测试（#112）
+
+- **日期：** 2026-12-28
+- **项目阶段：** 编码实现与测试
+- **AI 工具及模型：** Antigravity（Gemini Helium）
+- **使用目的：** 按 Issue `#112` 对齐 `generation_worker._verify_batch()` 与 `content_review._conflict_range_floats()` 对极小正起点的校验口径，并补齐 `C-01` 相邻 1 ms 片段自动化回归测试。
+- **输入内容摘要：** Issue `#112`、`dev@fe5847d` 的 `backend/app/generation_worker.py`、`backend/app/content_review.py`、`backend/tests/test_generation_postgres.py`、`backend/tests/test_generation_runner.py` 及 `docs/testing/v0.2-acceptance/v0.2-acceptance-c.md`；仅使用合成数据、临时 SQLite 与临时隔离 PostgreSQL 17.12 容器，不含真实凭据、共享环境数据或真实课程素材。
+- **AI 产出：** 在 `backend/app/generation_worker.py` 的 `_verify_batch()` 中补齐 `(start != 0 and start_f == 0.0) or (end != 0 and end_f == 0.0)` 校验；在 `backend/tests/test_generation_postgres.py` 新增 3 组测试（6 个用例，覆盖单表字幕/章节 `1e-1000` 拒收、`0`/`0.001`/`1.001` 秒正常对照及 `1.001–1.002s`/`1.002–2.000s` 相邻 1 ms 往返 `GET /review`）；在 `backend/tests/test_generation_runner.py` 新增 1 个相邻 1 ms 非 PostgreSQL 回归用例。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 成员 D 审阅 `#112` 改动范围、边界校验口径与测试结果，启动本地 Docker 供临时隔离 PostgreSQL 17.12 容器回归，并确认登记 `AI-D-020`。
+- **验证方式与结果：** `pytest tests/test_generation_runner.py tests/test_generation_tasks.py tests/test_content_review.py tests/test_subtitle_review.py -q` 通过（`239 passed, 12 skipped, 2 warnings`，47.89s）；`py_compile` 通过；`_verify_batch()` 边界直调校验（Mock `Connection` 传入 `Decimal("1e-1000")` 与正常对照）中 4 组异常均返回 `None`、3 组正常均返回 `GenerationSuccess`；在临时隔离 `postgres:17.12-bookworm` 容器（`REQUIRE_POSTGRES_TESTS=1`，`127.0.0.1` 动态端口，`scram-sha-256`，测试后已删除）运行 `pytest tests/test_generation_postgres.py -v` 通过（`17 passed, 2 warnings`，4.48s）与 `pytest tests/test_review_postgres.py -q` 通过（`14 passed, 2 warnings`，5.45s）。
+- **处理结论：** 采纳。
+- **修改或拒绝说明：** 改动收敛于 `generation_worker._verify_batch()` 及相关测试，未改动 `generation_runner._write()`（正常 ASR 入口传入 `float` 不产生 `1e-1000`，绕过入口的异常值由 `_verify_batch()` 在回报与恢复阶段拦截）。
+
 ## 7. 迭代检查与违规处理
 
 每轮迭代回顾时， AI 使用负责人至少检查：
