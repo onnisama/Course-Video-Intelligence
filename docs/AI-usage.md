@@ -838,7 +838,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **输入内容摘要：** PR #120 评审意见与复现步骤、`backend/app/subtitle_search.py`、`backend/app/search_routes.py`、现有 SQLite/PostgreSQL 测试及接口设计 §5.1；测试仅使用合成账号、合成视频与隔离 PostgreSQL。
 - **AI 产出：** 检索改为单条 CTE SQL 同时返回总数与当前页（超出末页仍返回正确总数）；上下文改为单条 `videos LEFT OUTER JOIN subtitle_segments` 查询同时完成发布状态校验和邻项读取；`RetrievalRoute` 在权限查询数据库异常时按搜索/上下文分别返回 `COURSE_UNAVAILABLE` / `VIDEO_SERVICE_UNAVAILABLE`；新增权限异常错误码测试及两项真实 PostgreSQL 并发回归测试。
 - **AI 参与比例估计：** 85%
-- **人工审核：** 按评审意见修改并补充测试；修复结果待评审者复核。
+- **人工审核：** 按评审意见修改，人工补充测试。
 - **验证方式与结果：** 新增 SQLite/HTTP 测试 29 项全部通过；后端非 PostgreSQL 全量 `758 passed, 52 deselected, 6 subtests passed`；隔离 PostgreSQL 17.12 全量 `52 passed`（含 5 项检索/上下文真实 PG 用例，其中 2 项为并发一致性回归）；`python ../docs/design/check_openapi.py` 输出 `openapi.yaml: OK`。10,000 条字幕、20 并发、1,000 次请求预跑：P50 28.1 ms、P95 44.8 ms、P99 69.1 ms、最大 1,960.4 ms。
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 不采用简单重试或放宽前端分页校验；通过单条 SQL 使总数与分页、视频发布状态与上下文内容基于同一快照。未新增迁移或索引。
