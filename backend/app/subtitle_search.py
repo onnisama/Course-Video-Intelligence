@@ -16,6 +16,7 @@ DEFAULT_PAGE_SIZE = 20
 _VIDEOS = models.videos
 _SEGMENTS = models.subtitle_segments
 _SEARCH_FROM = _SEGMENTS.join(_VIDEOS, _VIDEOS.c.video_id == _SEGMENTS.c.video_id)
+_MAX_SQL_INTEGER = 2**63 - 1
 
 
 class SearchError(Exception):
@@ -116,35 +117,54 @@ def search_subtitles(
     _validate_pagination(page, page_size)
     pattern = f"%{_escape_like(keyword)}%"
     condition = sa.and_(_visible_segments(course_id), _SEGMENTS.c.text.ilike(pattern, escape="\\"))
+    hits = (
+        sa.select(
+            _VIDEOS.c.video_id,
+            _VIDEOS.c.title.label("video_title"),
+            _SEGMENTS.c.segment_id,
+            _SEGMENTS.c.text,
+            _SEGMENTS.c.start_seconds,
+            _SEGMENTS.c.sequence_no,
+        )
+        .select_from(_SEARCH_FROM)
+        .where(condition)
+        .cte("search_hits")
+    )
+    totals = sa.select(sa.func.count().label("total")).select_from(hits).cte("search_total")
+    offset = min((page - 1) * page_size, _MAX_SQL_INTEGER)
+    limit = min(page_size, _MAX_SQL_INTEGER)
+    page_rows = (
+        sa.select(
+            hits.c.video_id,
+            hits.c.video_title,
+            hits.c.segment_id,
+            hits.c.text,
+            hits.c.start_seconds,
+        )
+        .order_by(
+            hits.c.video_id.asc(),
+            hits.c.start_seconds.asc(),
+            hits.c.sequence_no.asc(),
+        )
+        .offset(offset)
+        .limit(limit)
+        .cte("search_page")
+    )
+    statement = (
+        sa.select(
+            totals.c.total,
+            page_rows.c.video_id,
+            page_rows.c.video_title,
+            page_rows.c.segment_id,
+            page_rows.c.text,
+            page_rows.c.start_seconds,
+        )
+        .select_from(totals.outerjoin(page_rows, sa.true()))
+    )
     try:
         with engine.connect() as connection:
-            total = int(
-                connection.scalar(
-                    sa.select(sa.func.count()).select_from(_SEARCH_FROM).where(condition)
-                )
-                or 0
-            )
-            offset = (page - 1) * page_size
-            rows = []
-            if offset < total:
-                rows = connection.execute(
-                    sa.select(
-                        _VIDEOS.c.video_id,
-                        _VIDEOS.c.title.label("video_title"),
-                        _SEGMENTS.c.segment_id,
-                        _SEGMENTS.c.text,
-                        _SEGMENTS.c.start_seconds,
-                    )
-                    .select_from(_SEARCH_FROM)
-                    .where(condition)
-                    .order_by(
-                        _VIDEOS.c.video_id.asc(),
-                        _SEGMENTS.c.start_seconds.asc(),
-                        _SEGMENTS.c.sequence_no.asc(),
-                    )
-                    .offset(offset)
-                    .limit(min(page_size, total - offset))
-                ).mappings().all()
+            rows = connection.execute(statement).mappings().all()
+        total = int(rows[0]["total"]) if rows else 0
         items = [
             SearchHit(
                 video_id=row["video_id"],
@@ -154,6 +174,7 @@ def search_subtitles(
                 start_seconds=_seconds(row["start_seconds"]),
             )
             for row in rows
+            if row["segment_id"] is not None
         ]
     except (SQLAlchemyError, ValueError, OverflowError):
         raise SearchError(503, "COURSE_UNAVAILABLE") from None
@@ -169,39 +190,34 @@ def get_subtitle_context(
     """返回命中字幕及同视频可见字幕中紧邻的前后各一条。"""
     try:
         with engine.connect() as connection:
-            visible_video = connection.execute(
-                sa.select(_VIDEOS.c.video_id).where(
-                    _VIDEOS.c.course_id == course_id,
-                    _VIDEOS.c.video_id == video_id,
-                    _VIDEOS.c.video_status == "published",
-                )
-            ).scalar_one_or_none()
-            if visible_video is None:
-                raise SearchError(404, "VIDEO_NOT_FOUND")
-
-            visible_hit = connection.execute(
-                sa.select(_SEGMENTS.c.segment_id).where(
-                    _SEGMENTS.c.video_id == video_id,
-                    _SEGMENTS.c.segment_id == segment_id,
-                    _SEGMENTS.c.confirmation == "confirmed",
-                )
-            ).scalar_one_or_none()
-            if visible_hit is None:
-                raise SearchError(404, "TARGET_NOT_FOUND")
-
             rows = connection.execute(
                 sa.select(
+                    _VIDEOS.c.video_id,
                     _SEGMENTS.c.segment_id,
                     _SEGMENTS.c.text,
                     _SEGMENTS.c.start_seconds,
                     _SEGMENTS.c.end_seconds,
                 )
+                .select_from(
+                    _VIDEOS.outerjoin(
+                        _SEGMENTS,
+                        sa.and_(
+                            _SEGMENTS.c.video_id == _VIDEOS.c.video_id,
+                            _SEGMENTS.c.confirmation == "confirmed",
+                        ),
+                    )
+                )
                 .where(
-                    _SEGMENTS.c.video_id == video_id,
-                    _SEGMENTS.c.confirmation == "confirmed",
+                    _VIDEOS.c.course_id == course_id,
+                    _VIDEOS.c.video_id == video_id,
+                    _VIDEOS.c.video_status == "published",
                 )
                 .order_by(_SEGMENTS.c.start_seconds.asc(), _SEGMENTS.c.sequence_no.asc())
             ).mappings().all()
+        if not rows:
+            raise SearchError(404, "VIDEO_NOT_FOUND")
+        if rows[0]["segment_id"] is None:
+            raise SearchError(404, "TARGET_NOT_FOUND")
         hit_index = next(
             (index for index, row in enumerate(rows) if row["segment_id"] == segment_id),
             None,
