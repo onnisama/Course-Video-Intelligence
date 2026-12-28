@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.security import APIKeyCookie
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import auth_routes, permissions, subtitle_search
@@ -41,6 +42,10 @@ def _retrieval_error(status_code: int, code: str) -> HTTPException:
     return HTTPException(status_code, detail={"code": code}, headers=auth_routes.NO_STORE)
 
 
+def _unavailable_code(request: Request) -> str:
+    return "COURSE_UNAVAILABLE" if request.url.path.endswith("/subtitle-search") else "VIDEO_SERVICE_UNAVAILABLE"
+
+
 class RetrievalRoute(APIRoute):
     """统一将检索接口参数错误、权限错误和领域异常转为稳定结构并禁缓存。"""
 
@@ -61,13 +66,19 @@ class RetrievalRoute(APIRoute):
             except StarletteHTTPException as exc:
                 headers = {**(exc.headers or {}), **auth_routes.NO_STORE}
                 raise HTTPException(exc.status_code, detail=exc.detail, headers=headers) from exc
+            except SQLAlchemyError:
+                return JSONResponse(
+                    {"detail": {"code": _unavailable_code(request)}},
+                    status_code=503,
+                    headers=auth_routes.NO_STORE,
+                )
             except Exception as exc:
                 logger.warning(
                     "retrieval_route_unexpected_error path=%s error=%s",
                     request.url.path, type(exc).__name__,
                 )
                 return JSONResponse(
-                    {"detail": {"code": "VIDEO_SERVICE_UNAVAILABLE"}},
+                    {"detail": {"code": _unavailable_code(request)}},
                     status_code=503,
                     headers=auth_routes.NO_STORE,
                 )
