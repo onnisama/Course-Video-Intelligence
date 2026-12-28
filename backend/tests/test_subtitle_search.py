@@ -558,6 +558,25 @@ def test_service_maps_database_failure_to_route_specific_unavailable(search_env)
     assert (context_failure.value.status_code, context_failure.value.code) == (503, "VIDEO_SERVICE_UNAVAILABLE")
 
 
+def test_permission_query_database_failure_uses_route_specific_unavailable(search_env, monkeypatch):
+    fixture = search_env
+    _sign_in(fixture.client, fixture.student, fixture.password)
+
+    def fail_permission(*args, **kwargs):
+        raise OperationalError("select 1", {}, Exception("database unavailable"))
+
+    monkeypatch.setattr(permissions, "require_course_permission", fail_permission)
+
+    _assert_error(
+        fixture.client.get(_search_url(fixture.course_id), params={"keyword": _KEYWORD}),
+        503, "COURSE_UNAVAILABLE",
+    )
+    _assert_error(
+        fixture.client.get(_context_url(fixture.course_id, fixture.video_first, fixture.first_segments[0])),
+        503, "VIDEO_SERVICE_UNAVAILABLE",
+    )
+
+
 def test_runtime_openapi_documents_search_and_context_routes(search_env):
     schema = search_env.client.get("/openapi.json").json()
     search = schema["paths"]["/api/courses/{course_id}/subtitle-search"]["get"]
