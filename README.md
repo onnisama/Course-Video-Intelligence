@@ -117,7 +117,7 @@
 | Node.js | 24 | 前端构建与开发服务器 |
 | pnpm | 11.1.1 | 前端包管理器，版本由 `frontend/package.json` 的 `packageManager` 字段固定 |
 | Docker Compose | 支持 `up --wait` | 启动本地 PostgreSQL |
-| FFmpeg / ffprobe | 支持 MP4 | 本机运行后端时用 `ffprobe` 校验视频，Docker 后端镜像已内置 |
+| FFmpeg / ffprobe | 支持 H.264 和 AAC | 上传时用 `ffprobe` 检查数据包、用 `ffmpeg` 解码验证，Docker 后端镜像已内置两者 |
 
 ### 1. 启动本地 PostgreSQL
 
@@ -163,7 +163,7 @@ python -m alembic upgrade head
 python -m alembic current --check-heads
 ```
 
-连接检查应输出 `1`，迁移状态应显示 `0005 (head)`。迁移创建账号、登录会话、课程、课程成员和视频表，测试账号通过下列命令另行创建。
+连接检查应输出 `1`，迁移状态应显示 `0010 (head)`。前五次迁移建立账号、登录会话、课程、课程成员和视频表，并支持上传幂等校验。`0006` 新增视频外发授权表，`0007` 新增生成任务表，`0008` 新增字幕片段和章节表并为视频补充时长字段，`0009` 新增审核提交记录表、修订留痕表并为视频补充发布时间和内容版本字段，`0010` 为外发授权补充教师确认的接收平台字段。测试账号通过下列命令另行创建。
 
 在同一个 `backend/` 终端创建本地测试账号。按提示自设测试密码，输入时终端不会显示字符。已有同名测试账号时，可用原密码登录，或换一个测试账号名。
 
@@ -205,10 +205,12 @@ pnpm run dev
 
 ### 5. 验收登录与退出
 
-浏览器打开 <http://127.0.0.1:5173>，页面底部应显示「服务运行正常」。登录和退出使用此同源前端入口。若 Vite 报端口 `5173` 被占用，释放端口后再启动。
+浏览器打开 <http://127.0.0.1:5173>，服务正常时直接显示登录页或已有会话的课程页，连接失败时可点击「重新检查」。登录和退出使用此同源前端入口。若 Vite 报端口 `5173` 被占用，释放端口后再启动。
+
+开发模式可在登录页展开「填充演示账号」，可选填本地初始化时设置的测试密码，再选择合成账号。填充后仍需手动登录。生产构建不提供该入口。
 
 1. 使用测试账号和错误密码登录，确认页面显示登录错误。
-2. 使用正确密码登录，确认「当前账号」显示输入的测试账号名。
+2. 使用正确密码登录，确认顶栏身份标签显示输入的测试账号名。
 3. 刷新页面，确认仍显示该账号。
 4. 点击「退出登录」再刷新，确认回到登录页。此时访问 <http://127.0.0.1:5173/api/auth/me> 应得到 `401`，响应错误码为 `AUTH_REQUIRED`。
 
@@ -224,7 +226,7 @@ pnpm run dev
 
 1. 以 `teacher1` 登录，确认列表包含合成课程，角色显示「教师」。
 2. 在「新建课程」输入名称并提交，确认列表出现该课程，名称已去除首尾空格。
-3. 从列表点击该课程的「管理课程」，核对当前名称，改成新名称并保存。确认列表和页面刷新后均为新名称。
+3. 从列表点击该课程的「管理课程」，在「设置」页签核对当前名称，改成新名称并保存。确认列表和页面刷新后均为新名称。
 4. 以 `student1` 登录，确认只能看到自己加入的课程，没有「管理课程」入口。直接向 `POST /api/courses` 提交时服务端返回 `403`，错误码为 `FORBIDDEN`。
 
 未登录访问 `/api/courses` 返回 `401 AUTH_REQUIRED`；创建和编辑请求的 `Origin` 与前端入口不一致时返回 `403 ORIGIN_FORBIDDEN`；课程名称为空或超过 200 个字符时返回 `422 INVALID_REQUEST`。
@@ -238,7 +240,7 @@ pnpm run build       # 类型检查 + 生产构建，产物在 frontend/dist/
 
 ### 7. 验收视频上传与列表
 
-直接在本机运行 FastAPI 时，在仓库根目录的 `.env` 中将 `VIDEO_STORAGE_DIR` 设为仓库外的可写绝对路径。运行 `ffprobe -version` 确认后端能找到该程序，也可以用 `FFPROBE_PATH` 指定可执行文件路径。修改环境变量后重启后端。使用容器时，按[本地容器验收步骤](deploy/README.md#本地验收视频上传与列表)启动。
+直接在本机运行 FastAPI 时，在仓库根目录的 `.env` 中将 `VIDEO_STORAGE_DIR` 设为仓库外的可写绝对路径。运行 `ffprobe -version` 和 `ffmpeg -version` 检查两项工具，也可以用 `FFPROBE_PATH` 和 `FFMPEG_PATH` 分别指定可执行文件路径。修改环境变量后重启后端。使用容器时，按[本地容器验收步骤](deploy/README.md#本地验收视频上传与列表)启动。
 
 在临时目录用 FFmpeg 生成一段合成样片，或选用已有的合规 MP4 样片。
 
@@ -246,15 +248,96 @@ pnpm run build       # 类型检查 + 生产构建，产物在 frontend/dist/
 ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=25" -f lavfi -i "sine=frequency=440:sample_rate=48000" -t 8 -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac sample-upload.mp4
 ```
 
-1. 用 `teacher1` 登录，在合成课程点「管理课程」，上传样片。上传返回 `201`，列表自动刷新，显示视频名称、原文件名、上传时间和「草稿」状态。
+1. 用 `teacher1` 登录，在合成课程点「管理课程」→「上传视频」，上传样片。上传返回 `201`，列表自动刷新，显示视频名称、上传日期、「尚未生成」和「草稿」。打开「详情」核对原文件名和完整上传时间。
 2. 用 `assistant1` 登录，在同一课程点「查看视频」，核对同一条上传记录。仅有学生权限的 `student1` 无法查询管理侧列表，直接请求该列表应返回 `403 FORBIDDEN`。
-3. 分别检查格式不支持、音视频数据缺失和带损坏媒体包的普通及分片 MP4 样片。预期返回 `415 UNSUPPORTED_VIDEO_FORMAT`，页面提示支持的格式，列表条数保持原值。
+3. 分别检查格式不支持、音视频数据缺失、末包截断和音视频载荷损坏导致解码错误的样片。预期返回 `415 UNSUPPORTED_VIDEO_FORMAT`，页面提示支持的格式，列表条数保持原值，存储目录不新增正式文件或临时文件。在 `backend/` 运行 `python -m pytest tests/test_mp4_packets.py` 可用普通及分片 MP4 自动复测截断和比特翻转。
 4. 在隔离环境把 `VIDEO_MAX_UPLOAD_BYTES` 改成小于合规样片大小的值，重启后端，再上传同一份样片。预期返回 `413 VIDEO_TOO_LARGE`，页面提示单文件上限，列表条数保持原值。测试后恢复原配置。
-5. 验证首次上传已入库但页面未收到响应的场景。在保留文件和标题的情况下重试，接口返回同一个视频 ID，列表只出现一条上传记录。
+5. 在隔离环境模拟后端已入库、浏览器未收到成功回执。每轮换一份样片，分别验证直接重试、重选同一文件、改回原标题、同一标签页刷新或重新进入课程后重试。刷新后需重新选择文件并填写原标题。核对两次请求的 `Idempotency-Key` 和视频 ID 相同，列表、数据库和存储目录各只新增一份。
+6. 用标题 A 上传并丢失回执，再用标题 B 提交并模拟 `503`，改回 A 后应取回最初的回执。收到成功回执后，主动再次上传相同文件和标题应创建新记录。
+
+未确认回执按账号、课程、原文件名、文件内容和去除首尾空格的标题区分。当前标签页的 `sessionStorage` 只保存摘要和随机键，确认成功后移除对应条目。浏览器禁用存储时，当前页面仍可重试，刷新后无法恢复原键。
 
 与 #24 的成员管理联调时，用同一个助教会话查询两门课程。课程 A 授权前返回 `403`，授权后返回 `200`，撤销后再次返回 `403`。该会话对另一个已获授权的课程仍能查询。
 
 单文件上限仍以 **1 GiB（1,073,741,824 字节）** 为候选值。由团队在目标联调环境用接近上限的合成文件验证上传和存储后定案。 [#9 上传](https://github.com/onnisama/Course-Video-Intelligence/issues/9) · [#10 视频列表](https://github.com/onnisama/Course-Video-Intelligence/issues/10)
+
+### 8. 验收审核预览
+
+在隔离的本地环境用第 7 步的合成样片上传三条视频，记下响应里的 `course_id` 和 `video_id`。保留一条草稿，在测试库中按视频 ID 将另两条的 `videos.video_status` 分别预置为 `pending_review` 和 `published`。预置状态只用于接口联调。
+
+1. 用本课教师或助教账号登录。将同源播放器的 `src` 设为 `/api/courses/{course_id}/videos/{video_id}/preview`，用实际 ID 填入路径。待审核、已发布视频都能播放、暂停和跳转到第 5 秒。草稿返回 `404`。
+2. 请求同一地址时带上 `Range: bytes=0-1023`，应返回 `206`、`Content-Range: bytes 0-1023/文件总字节数` 和 1024 字节内容。从文件末尾之后请求返回 `416`。教师撤销助教权限后，用原助教会话重新请求完整视频或分段，两者都应返回 `403`。已缓冲画面不能用于判断撤权是否生效。
+3. 学生请求 `/preview` 始终返回 `403`。将已发布视频切回待审核再重新发布，学生原 `/playback` 地址的有效分段请求依次返回 `206 → 404 → 206`，教师预览始终可用。
+
+在 `backend/` 运行 `python -m pytest tests/test_video_preview.py tests/test_student_videos.py tests/test_courses.py` 可复测角色、视频状态和分段响应。参见 [#87](https://github.com/onnisama/Course-Video-Intelligence/issues/87) 和[课程权限说明](docs/design/course-permissions.md)。
+
+### 本地验证字幕与章节生成（#86）
+
+安装后端开发依赖并将 `ffmpeg`、`ffprobe` 加入 PATH，在 `backend/` 运行以下命令。测试使用临时目录和隔离的 SQLite 内存库，无需共享数据库或 AI 服务密钥。缺少媒体工具时，带样片的测试会跳过。
+
+```bash
+python -m pytest -q -rs -m "not postgres" tests/test_video_generation.py tests/test_generation_runner.py tests/test_generation_tasks.py tests/test_processing_authorization.py tests/test_tongji_generation.py tests/test_bailian_asr.py
+```
+
+[接口联调测试](backend/tests/test_generation_tasks.py)中的 `test_media_handoff` 将 12 秒合成 MP4 上传到课程，先验证无授权时拒绝创建任务，再确认授权并发起生成。FFmpeg 实际提取单声道 16 kHz 音频。[模拟服务](backend/tests/generation_sample.py)返回两条字幕（0–5 秒、5–12 秒）和一个带摘要的章节（0–12 秒）。任务成功后，视频进入待审核，教师可分段预览原视频。其余场景验证语音识别超时、转写后撤权、原视频重试和回报中断恢复。
+
+[音频边界测试](backend/tests/test_video_generation.py)用实际提取的 WAV 时长作为末条字幕终点，覆盖音轨从头开始和延迟 2 秒两种情况。提取时扣除音轨相对视频起点的偏移，按剩余时长裁掉超出视频末尾的 AAC 填充采样。字幕终点仍须在视频时长内。
+
+[百炼联调测试](backend/tests/test_generation_tasks.py)中的 `test_bailian_handoff` 使用真实上传、抽音和数据库写入，以本地 WebSocket 和 HTTP 替身模拟模型。测试按视频和授权 ID 提供已确认的接收方，覆盖传输中撤权、转写后续签、校正后撤权、编号错误和章节不完整。缺少接收方或接收方不匹配时，首次生成和重试都返回 `409 AUTHORIZATION_SCOPE_INSUFFICIENT`，不建任务。设置指向隔离测试库的 `TEST_POSTGRES_URL` 后运行 `python -m pytest -m postgres` 可检查 PostgreSQL 行为。自动化测试不调用真实 AI 服务。
+
+**百炼 Fun-ASR 和学校 DeepSeek**
+
+[选型依据与实验记录](https://github.com/onnisama/Course-Video-Intelligence/issues/99#issuecomment-8083492657)及 [ADR-001 §7.1](https://github.com/onnisama/Course-Video-Intelligence/blob/8d01885/docs/adr/ADR-001-系统架构选型.md#L156)说明了模型、处理阶段和验收边界。
+
+**外发授权。** [#26](https://github.com/onnisama/Course-Video-Intelligence/issues/26) 通过 [0010 迁移](backend/alembic/versions/0010_processing_authorization_recipients.py)保存教师确认的接收平台（`recipients`）。音频由阿里云百炼接收（`asr=bailian`），带序号的字幕文本由同济大学 AI 平台接收（`llm=tongji`）。[应用入口](backend/app/main.py)向[处理器](backend/app/generation_providers.py)传入 `processing_authorization.recipients_for(db, video_id, authorization_id)`，只读取该视频绑定的、未撤销且未过期的授权。
+
+历史授权的接收平台留空，须由教师重新确认。首次生成或重试时，如果已有授权未记录平台或平台不匹配，接口返回 `409 AUTHORIZATION_SCOPE_INSUFFICIENT`，不创建任务。已受理的任务在外发前再次核对原授权。若教师中途撤销或更换授权，系统停止后续外发，记录失败并保留草稿和原视频。不要用部署配置或测试数据替教师补填接收平台。
+
+| 后端配置 | 用途 |
+|---|---|
+| `GENERATION_PROVIDER=tongji`、`ASR_PROVIDER=bailian` | 须同时指定。任一缺失或不匹配时不受理任务，不切换接收平台 |
+| `TONGJI_AGI_API_KEY` | 仅用于学校的 DeepSeek-V4.1-Flash |
+| `BAILIAN_WORKSPACE_ID`、`BAILIAN_API_KEY` | 同一北京地域工作空间的 ID（以 `ws-` 开头）及密钥 |
+| `BAILIAN_ASR_MODEL=fun-asr-realtime` | 唯一支持的语音模型 |
+| `BAILIAN_ASR_TIMEOUT_SECONDS`、`DEEPSEEK_TIMEOUT_SECONDS` | 流式任务总超时默认 900 秒，DeepSeek 单次读取超时默认 180 秒。可设 1 至 1800 的整数秒 |
+
+在后端进程或工作树根目录未跟踪的 `.env` 中配置。百炼工作空间 ID 格式错误或任一服务的超时设置无效时，后端记录警告并暂停受理首次生成和重试。健康检查和已发布视频播放仍可用。修正配置后重启后端。
+
+只用已获准的 MP4 验证。教师确认授权后发起生成，成功时视频进入待审核，字幕和章节均为待确认。失败时保留草稿、原视频和失败记录，清理临时音频，不自动重发。
+
+[百炼适配器](backend/app/bailian_asr.py)通过[北京地域 WebSocket 接口](https://help.aliyun.com/zh/model-studio/fun-asr-realtime-websocket-api)发送 16 kHz 单声道 16 位 PCM，每包最多 100 毫秒音频。建连前、握手后首包前、每发满 10 秒音频后的下一包前，以及每次向学校发送文本前均复核原任务和授权。仅采纳带字词时间戳的最终识别结果，按标点、停顿和长度在词边界断句，加上音轨起点偏移。不发送原视频、文件名或用户标识。
+
+识别请求开启 `heartbeat`，持续发送静音音频时保持连接，心跳事件不计入字幕。若百炼报告请求超时，教师会看到「语音识别超时，请稍后重试」，后端停止本次处理，不调用 DeepSeek。
+
+[学校适配器](backend/app/tongji_generation.py)先按序校正字幕，再根据完整校正稿分章并生成摘要。单批共 2 次请求。每批最多 50 条、8,000 个正文字符，分为 K 批时共 K + 1 次。原始稿和校正稿的正文各限 12 万字符。校正只替换同一编号的文字，时间戳保持不变。编号缺失、重复、乱序或新增均停止处理。章节首尾编号须连续覆盖全部字幕，章节时间由后端计算。长视频仍需用获准的真实样片校准超时及分批参数。
+
+**联调配置**
+
+- PostgreSQL 需先应用 [0007 任务迁移](backend/alembic/versions/0007_generation_tasks.py)、[0008 内容迁移](backend/alembic/versions/0008_generation_content.py)、[0009 审核迁移](backend/alembic/versions/0009_review_and_publish.py) 和 [0010 接收平台迁移](backend/alembic/versions/0010_processing_authorization_recipients.py)。旧视频的时长保留为 `NULL`。在独立的本地测试库运行 `python -m alembic upgrade head` 后，用 `python -m alembic current --check-heads` 检查版本。
+- 测试通过 `create_app(generation_processor=partial(run_generation, asr=asr, llm=llm))` 注入模拟服务。默认启动不启用模拟服务。未配置处理器时，满足受理条件的生成请求返回 `503 VIDEO_SERVICE_UNAVAILABLE`，不创建任务。
+- 后端启动时和运行期间都会核对已受理的任务，即使生成服务已停用。结果完整时恢复到待审核，结果不完整且已超时时标记失败并保留草稿。恢复过程不重新调用模型或写入字幕、章节。
+- 首次生成和原视频重试共用 [`run_generation`](backend/app/generation_runner.py)。任务模块在受理事务提交后派发请求，处理器在提取音频前按任务绑定的授权 ID 核对完整范围，在发送音频、发送字幕前分别核对当前尝试并调用 `check_send`。续签只对新尝试生效。
+- 字幕、章节标题和摘要包含 NUL 字符时，整批结果校验失败。含 NUL 的字幕不会发送给章节生成服务。服务超时、调用异常和结果校验失败时，警告日志仅记录任务 ID、服务类型、失败类别和耗时，不记录课程内容、凭据或原始异常。
+
+| 处理器返回值 | 任务模块的处理 |
+|---|---|
+| `GenerationSuccess` | 时长、字幕和章节已整批提交。核对视频、任务、批次、数量和时间范围后，同时将任务标为成功、视频转为待审核。 |
+| `GenerationFailure` | 保存可向教师展示的失败原因，保留草稿和原视频。重试创建新任务。 |
+| `ignored` | 重复或过期的派发直接结束，不改状态。 |
+| `reconcile` | 已有内容或提交结果不确定，由恢复任务核对数据库。恢复前不重发、不开放审核。 |
+
+[处理器测试](backend/tests/test_generation_runner.py)另行验证进程内重复派发、批次约束和事务回滚。合成样片验证处理流程，真实转写和摘要质量另用获准样片评估。
+
+### 9. 验收字幕校对与审核页
+
+按上节「本地验证字幕与章节生成」配置隔离环境并注入模拟服务，用合成视频验证以下流程。
+
+1. 教师上传后可暂存草稿。在视频列表选择「生成字幕与章节」，核对接收平台、数据及用途，按需设置授权期限。取消时不保存授权，也不创建任务。
+2. 勾选声明并点击「确认授权并开始生成」。页面先保存本次确认的接收平台（音频交给阿里云百炼，带序号的字幕交给同济大学 AI 平台），再核对任务与授权并提交一次生成请求。历史授权缺少平台或与本次平台不一致时，首次生成和重试都需要教师重新确认。只想保存或调整授权时，从「详情」进入「管理授权」。选择「仅语音识别」时只保存百炼的音频处理授权，不提交生成任务。
+3. 「生成进度」显示「处理中」时，视频仍是「草稿」。失败后检查原因。授权有效时可选择「使用原视频重试」，授权失效时先点「重新授权」，核对后点击「确认授权并重试」。生成成功后应显示「已就绪」和「待审核」。
+4. 教师选择「审核内容」，助教选择「校对内容」。点击时间码核对原声，修改文本或时间后保存。已发布的视频可通过「查看视频」进入预览。修改已发布的内容须同意暂停学生访问，重新确认、发布后才会恢复。
+
+审核页复用 0008 的生成结果表，另需 D 的审核稿、内容版本及修订日志。未接通时不提供模拟业务响应。可用[隔离走查与验收记录](docs/testing/issue-77/README.md)中的合成样例验证 UI 与字幕保存。
 
 ### 持续集成
 

@@ -43,6 +43,29 @@ export interface PublishedCourseVideo {
   durationSeconds: number | null
 }
 
+export type ProcessingPurpose = 'subtitle_generation' | 'subtitle_and_chapter_generation'
+
+export type AsrRecipient = 'bailian'
+export type LlmRecipient = 'tongji'
+export type ProcessingRecipients = { asr: AsrRecipient; llm?: LlmRecipient }
+
+export interface ProcessingAuthorizationInput {
+  services: ('asr' | 'llm')[]
+  data_categories: ('audio' | 'subtitle_text')[]
+  recipients: ProcessingRecipients
+  purpose: ProcessingPurpose
+  valid_until: string | null
+}
+
+export interface ProcessingAuthorization extends Omit<ProcessingAuthorizationInput, 'purpose' | 'recipients'> {
+  authorization_id: string
+  confirmed_by: string
+  confirmed_at: string
+  revoked_at: null
+  purpose: string
+  recipients: Record<string, string> | null
+}
+
 export class ApiError extends Error {
   readonly status: number
   readonly detail: Readonly<Record<string, unknown>>
@@ -222,23 +245,6 @@ export async function listUploadedVideos(courseId: string, signal?: AbortSignal)
   return payload.items.map(readVideo)
 }
 
-export interface VideoUploadAttempt {
-  readonly file: File
-  readonly title: string
-  readonly idempotencyKey: string
-}
-
-export function prepareVideoUpload(
-  file: File, title: string, previous?: VideoUploadAttempt,
-): VideoUploadAttempt {
-  const normalizedTitle = title.trim()
-  if (previous?.file === file && previous.title === normalizedTitle) return previous
-
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  const idempotencyKey = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-  return { file, title: normalizedTitle, idempotencyKey }
-}
-
 export async function uploadCourseVideo(
   courseId: string, file: File, title: string, signal?: AbortSignal, idempotencyKey?: string,
 ): Promise<CourseVideo> {
@@ -258,6 +264,50 @@ export async function checkHealth(): Promise<void> {
   if (typeof data !== 'object' || data === null || !('status' in data) || data.status !== 'ok') {
     throw new Error('服务状态响应不符合约定')
   }
+}
+
+function processingAuthorizationPath(courseId: string, videoId: string): string {
+  return `/courses/${encodeURIComponent(courseId)}/videos/${encodeURIComponent(videoId)}/processing-authorization`
+}
+
+const pendingAuthorizationWrites = new Map<string, Promise<Response>>()
+
+async function writeProcessingAuthorization(path: string, options: RequestInit): Promise<Response> {
+  const previous = pendingAuthorizationWrites.get(path)
+  const write = (previous?.catch(() => undefined) ?? Promise.resolve()).then(() => request(path, options))
+  pendingAuthorizationWrites.set(path, write)
+  try {
+    return await write
+  } finally {
+    if (pendingAuthorizationWrites.get(path) === write) pendingAuthorizationWrites.delete(path)
+  }
+}
+
+export async function getProcessingAuthorization(
+  courseId: string, videoId: string, signal?: AbortSignal,
+): Promise<ProcessingAuthorization | null> {
+  const path = processingAuthorizationPath(courseId, videoId)
+  // A reopened panel must read the result of writes sent before the old panel closed.
+  await pendingAuthorizationWrites.get(path)?.catch(() => undefined)
+  signal?.throwIfAborted()
+  const response = await request(path, { signal })
+  const result: ProcessingAuthorization | { authorization: null } = await response.json()
+  return 'authorization' in result ? result.authorization : result
+}
+
+export async function confirmProcessingAuthorization(
+  courseId: string, videoId: string, scope: ProcessingAuthorizationInput, signal?: AbortSignal,
+): Promise<ProcessingAuthorization> {
+  const response = await writeProcessingAuthorization(processingAuthorizationPath(courseId, videoId), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(scope), signal,
+  })
+  return response.json()
+}
+
+export async function revokeProcessingAuthorization(
+  courseId: string, videoId: string, signal?: AbortSignal,
+): Promise<void> {
+  await writeProcessingAuthorization(processingAuthorizationPath(courseId, videoId), { method: 'DELETE', signal })
 }
 
 function isCourseRole(value: unknown): value is CourseRole {
@@ -322,4 +372,20 @@ export async function grantCourseMember(
 
 export async function revokeCourseMember(courseId: string, userId: string): Promise<void> {
   await request(`${courseMembersPath(courseId)}/${encodeURIComponent(userId)}`, { method: 'DELETE' })
+}
+
+/** 同源审核与生成请求共用登录会话和错误解析。 */
+export function videoTransport(video: Pick<CourseVideo, 'id' | 'courseId'>) {
+  if (!isResourceId(video.courseId) || !isResourceId(video.id)) throw new ApiError(422, 'INVALID_REQUEST')
+  const base = `/courses/${video.courseId}/videos/${video.id}`
+  return {
+    preview: `/api${base}/preview`,
+    async json<T>(path: string, signal: AbortSignal, method = 'GET', body?: unknown): Promise<T> {
+      const response = await request(`${base}/${path}`, {
+        method, cache: 'no-store', signal,
+        ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      })
+      return response.json()
+    },
+  }
 }

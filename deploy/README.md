@@ -4,6 +4,18 @@
 
 个人预览模板默认使用 `coursemind_preview_session`，组员环境所用的生产模板默认使用 `coursemind_production_session`。同一主机名下的实例即使端口不同，也要使用不同的 Cookie 名。需要另选名称时，在对应环境文件设置 `AUTH_COOKIE_NAME`，再按该环境的 Compose 发布流程重新创建后端容器。部署含此次配置的版本前，管理员按现有流程核对 `source-path` 所指检出的 Compose 与发布提交一致。
 
+## 可选的字幕与章节生成服务
+
+功能分支可以先在本机验证。共享环境按 `main` 的发布流程部署。发布前，管理员须将目标环境的 Compose 文件与本次提交同步，部署脚本会校验文件内容。个人预览用 `deploy/compose.yaml`，组员联调用 `docker-compose.prod.yml`。
+
+后端须同时指定 `ASR_PROVIDER=bailian` 和 `GENERATION_PROVIDER=tongji`，配置 `BAILIAN_WORKSPACE_ID`、`BAILIAN_API_KEY`、`BAILIAN_ASR_MODEL=fun-asr-realtime` 和 `TONGJI_AGI_API_KEY`。允许后端通过 WSS 访问百炼北京工作空间，通过 HTTPS 访问学校 DeepSeek。任一平台未启用时不自动回退到其他平台。
+
+启用前须接入授权模块按视频和授权 ID 查询的真实接收方。当前未提供该查询时，首次生成与重试均会拒绝仅有服务类别的授权。教师须明确同意阿里云百炼处理音频、同济大学 AI 平台处理字幕。不要沿用接收方不明的旧授权。
+
+这些变量只传入后端。用 `docker compose config --quiet` 验证配置，再重新创建后端容器。不要打印含凭据的解析结果。默认关闭生成时，上传和播放仍可使用。
+
+首次验证使用合成或获准的样片，先确认外发授权，再检查生成进度和待审核结果。服务返回限流提示时先核对额度，避免重复提交。流式转写、校正分批与超时参数见[本地验证字幕与章节生成](../README.md#本地验证字幕与章节生成86)。
+
 ## 启动与验收
 
 ```bash
@@ -25,7 +37,11 @@ curl -fsS http://127.0.0.1:18080/api/health
 
 ## 本地验收视频上传与列表
 
-联调和生产 Compose 将视频卷 `video_data` 挂载到后端的 `/app/media`，容器用户 `10001:10001` 拥有目录读写权限。后端镜像内置 `ffprobe`。视频文件和 PostgreSQL 数据分别持久化。
+联调和生产 Compose 将视频卷 `video_data` 挂载到后端的 `/app/media`，容器用户 `10001:10001` 拥有目录读写权限。后端镜像内置 `ffprobe` 和 `ffmpeg`。视频文件和 PostgreSQL 数据分别持久化。
+
+文件传输结束后，后端先检查容器和数据包（最多 60 秒），再完整解码音视频轨道（最多 300 秒）。解码结果直接丢弃，校验通过后才保存原文件并入库。耗时与时长、分辨率、编码和可用 CPU 有关。解码器能正常解码的比特变化可能无法检出。
+
+每个后端进程最多同时校验两个文件。校验繁忙、工具不可用或超时返回 `503`，检出损坏返回 `415`。Nginx 对课程视频上传和列表共用路径设置 `proxy_read_timeout 420s`，为校验及文件读写留出时间。若前方还有其他代理，联调时也要核对其等待时间。
 
 后端和 Nginx 共用 `VIDEO_MAX_UPLOAD_BYTES`，默认候选值为 **1 GiB（1,073,741,824 字节）**。Nginx 在 `/api/courses/{course_id}/videos` 对完整请求体额外预留 2 MiB。网关或后端因上传超限返回 `413` 时，页面显示该配置值对应的单文件上限。
 
@@ -38,6 +54,7 @@ docker compose -p cvi-video-check --env-file .env.video-check run --rm backend p
 docker compose -p cvi-video-check --env-file .env.video-check run --rm backend python -m app.seed_course_roles
 docker compose -p cvi-video-check --env-file .env.video-check up -d --wait
 docker compose -p cvi-video-check --env-file .env.video-check exec -T backend ffprobe -version
+docker compose -p cvi-video-check --env-file .env.video-check exec -T backend ffmpeg -version
 docker compose -p cvi-video-check --env-file .env.video-check exec -T backend sh -ec 'test -w /app/media'
 docker compose -p cvi-video-check --env-file .env.video-check exec -T web nginx -t
 ```

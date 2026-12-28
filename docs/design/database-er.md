@@ -92,16 +92,140 @@ erDiagram
         text media_type "服务端校验后的媒体类型"
         text storage_key UK "文件存储相对标识"
         varchar(64) idempotency_key "上传幂等键，可空"
+        numeric duration_seconds "视频时长，单位秒，未知时为空"
+        timestamptz published_at "最近发布时间，可空"
+        integer content_version "全片内容版本，默认 0"
     }
 ```
 
 - 每条视频记录归属一门课程，由一个账号上传。`course_id` 引用 `courses.id`，`uploaded_by` 引用 `users.id`，上传人从登录会话取得。
-- `idempotency_key` 可为空，其余字段均为非空，`size_bytes` 大于零。`video_status` 取值为 `draft`、`pending_review`、`published`，新上传时写入 `draft`。
+- `idempotency_key` 和 `duration_seconds` 可为空，其余字段均为非空，`size_bytes` 大于零。`video_status` 取值为 `draft`、`pending_review`、`published`，新上传时写入 `draft`。
 - `(course_id, uploaded_by, idempotency_key)` 唯一。未携带幂等键的记录存为 NULL。
 - 按 `(course_id, uploaded_at)` 建立列表查询索引。上传时间相同时，查询按 `video_id` 固定顺序。
 - 原视频存放在 `VIDEO_STORAGE_DIR` 指定的文件目录。数据库记录元数据和唯一的 `storage_key`，由服务端按课程 ID 和视频 ID 生成。
 - v0.1 支持 MP4（H.264 视频、AAC 音频）。[PR #58 的本地联调](https://github.com/onnisama/Course-Video-Intelligence/pull/58#pullrequestreview-6320523870)已用合成样片验证正常播放、拖动进度条和分段读取（`206`）。
 - 单文件大小上限由 `VIDEO_MAX_UPLOAD_BYTES` 按字节配置，候选值为 1 GiB（1,073,741,824 字节）。待在目标部署环境用接近上限的样片验证上传和存储后确定。
+
+## 视频外发授权
+
+```mermaid
+erDiagram
+    videos ||--o{ external_processing_authorizations : "授权外发"
+    users ||--o{ external_processing_authorizations : "确认"
+    users |o--o{ external_processing_authorizations : "撤销"
+    external_processing_authorizations {
+        uuid authorization_id PK
+        uuid video_id FK
+        uuid confirmed_by FK
+        timestamptz confirmed_at
+        text[] services
+        text[] data_categories
+        jsonb recipients "0010，可空"
+        text purpose
+        timestamptz valid_until "可空"
+        timestamptz revoked_at "可空"
+        uuid revoked_by FK "可空"
+    }
+```
+
+- [0006 迁移](../../backend/alembic/versions/0006_processing_authorization.py)为每个视频保留授权历史。部分唯一索引限制每个视频最多一条未撤销记录。撤销时间与撤销人同时写入，续签在同一事务撤销旧记录并新增授权。
+- 新授权的 `purpose` 存固定用途代码，`recipients` 存教师确认的接收平台映射（如 `{"asr":"bailian","llm":"tongji"}`）。[0010 迁移](../../backend/alembic/versions/0010_processing_authorization_recipients.py)新增可空 `jsonb` 列与 `CHECK` 约束，不回填历史记录。查询仍可读取历史文本与空 `recipients`，外发校验只接受符合本次任务用途且确认了接收平台的授权。
+- `(authorization_id, video_id)` 唯一，供后续生成任务引用同一视频的授权。 [数据库总体设计 §3.4](数据库总体设计.md#34-外发授权约束) · [Issue #26](https://github.com/onnisama/Course-Video-Intelligence/issues/26)
+
+## 视频生成尝试
+
+```mermaid
+erDiagram
+    videos ||--o{ generation_tasks : "生成尝试"
+    external_processing_authorizations ||--o{ generation_tasks : "本次授权"
+    generation_tasks {
+        uuid task_id PK
+        uuid video_id FK
+        uuid authorization_id FK
+        integer attempt_no
+        text progress
+        text failure_reason "仅失败时填写"
+        timestamptz started_at
+        timestamptz finished_at "结束前为空"
+    }
+```
+
+- [0007 迁移](../../backend/alembic/versions/0007_generation_tasks.py)在授权表之后创建任务表。`(authorization_id, video_id)` 复合外键保证任务与授权属于同一视频。
+- `(video_id, attempt_no)` 唯一，按最大尝试序号查询当前任务。部分唯一索引保证同一视频最多一个 `processing` 任务。
+- `(task_id, video_id)` 唯一，供 #86 的字幕及章节关联同一个任务批次。视频业务状态仍由 `videos.video_status` 保存。
+
+## 字幕片段与章节
+
+```mermaid
+erDiagram
+    videos ||--o{ subtitle_segments : "包含字幕"
+    videos ||--o{ chapters : "包含章节"
+    generation_tasks ||--o{ subtitle_segments : "生成批次"
+    generation_tasks ||--o{ chapters : "生成批次"
+    subtitle_segments {
+        uuid segment_id PK
+        uuid video_id FK
+        uuid generation_task_id FK
+        integer sequence_no
+        text text
+        numeric start_seconds
+        numeric end_seconds
+        text confirmation
+        integer version
+        timestamptz updated_at
+    }
+    chapters {
+        uuid chapter_id PK
+        uuid video_id FK
+        uuid generation_task_id FK
+        integer sequence_no
+        text title
+        text summary
+        numeric start_seconds
+        numeric end_seconds
+        text confirmation
+        integer version
+        timestamptz updated_at
+    }
+```
+
+- [0008 迁移](../../backend/alembic/versions/0008_generation_content.py)新增可空的 `videos.duration_seconds` 和两张内容表，保留历史视频。时长有值时为非负有限数。生成成功时，同一事务写入正时长、字幕片段、章节和摘要。
+- 两表均以 `(generation_task_id, video_id)` 引用 `generation_tasks(task_id, video_id)`，阻止任务和视频错配。按 `generation_task_id` 建索引供任务恢复核对。
+- 两表分别从 1 开始编号，`(video_id, sequence_no)` 唯一，另建 `(video_id, start_seconds, sequence_no)` 索引。数据库要求 `0 ≤ start_seconds < end_seconds` 且时间有限，写入事务再校验终点不超过视频时长。
+- 去除首尾空白后，字幕、标题和摘要均须非空。标题最多 200 字，摘要最多 2000 字。新条目初始为 `pending`、版本 1。确认状态只允许 `pending` 和 `confirmed`，版本号至少为 1。
+
+## 审核提交与修订留痕
+
+```mermaid
+erDiagram
+    videos ||--o{ review_submissions : "审核提交"
+    users ||--o{ review_submissions : "提交人"
+    users ||--o{ revision_logs : "操作人"
+    videos |o--o{ revision_logs : "视频级审核留痕"
+    subtitle_segments |o--o{ revision_logs : "片段留痕"
+    chapters |o--o{ revision_logs : "章节留痕"
+    review_submissions {
+        uuid submission_id PK
+        uuid video_id FK
+        uuid submitted_by FK
+        timestamptz submitted_at
+    }
+    revision_logs {
+        uuid revision_id PK
+        uuid video_id FK "与 segment_id、chapter_id 三选一"
+        uuid segment_id FK "与 video_id、chapter_id 三选一"
+        uuid chapter_id FK "与 video_id、segment_id 三选一"
+        text action "edit / confirm / publish"
+        uuid operator_id FK
+        jsonb old_value
+        jsonb new_value
+        timestamptz operated_at
+    }
+```
+
+- [0009 迁移](../../backend/alembic/versions/0009_review_and_publish.py)为 `videos` 补充可空的 `published_at` 与默认 `0` 的非负整数 `content_version`，并建立 `review_submissions` 与 `revision_logs`（对应 [#17](https://github.com/onnisama/Course-Video-Intelligence/issues/17)、[#18](https://github.com/onnisama/Course-Video-Intelligence/issues/18)）。
+- `review_submissions` 记录教师或助教的审核提交并按 `(video_id, submitted_at)` 建索引；允许在仍有待确认项时提交，不修改 `videos.video_status`。
+- `revision_logs` 的 `video_id`、`segment_id`、`chapter_id` 外键均设为 `ON DELETE RESTRICT`，并通过检查约束强制三者恰有一个非空，同时限定 `edit` 仅指向片段或章节、`publish` 仅指向视频；对 `video_id`、`segment_id`、`chapter_id`、`operator_id` 分别按 `(外键, operated_at)` 建索引，支撑最近 20 条审核摘要读取及按内容或操作人追溯。
 
 ## 更新方式
 

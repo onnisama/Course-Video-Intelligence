@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from http.cookiejar import CookieJar
 from secrets import token_urlsafe
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import StaticPool
 
-from app import auth, auth_routes, database
+from app import auth, auth_routes, database, seed_auth_account
 from app.main import app, create_app
 
 ORIGIN = "http://127.0.0.1:5173"
@@ -125,6 +126,46 @@ def test_validation_responses_omit_submitted_password(login_fixture):
     response = client.post("/api/auth/login", headers={"Origin": ORIGIN}, json={"password": password})
     assert response.status_code == 422
     assert response.json() == {"detail": {"code": "INVALID_REQUEST"}}
+
+
+@pytest.mark.parametrize("username", ["teacher\x001", "\x00", " teacher\x001 "])
+def test_login_rejects_nul_username_without_leaking_password(login_fixture, username):
+    engine, client, _, password = login_fixture
+    response = sign_in(client, username, password)
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "INVALID_REQUEST"}}
+    assert response.headers["cache-control"] == "no-store"
+    assert "set-cookie" not in response.headers
+    assert password not in response.text
+    with engine.connect() as connection:
+        assert connection.execute(sa.select(sa.func.count()).select_from(auth.login_sessions)).scalar_one() == 0
+
+
+def test_login_handles_nul_in_password_as_invalid_credentials(login_fixture):
+    _, client, identity, _ = login_fixture
+    response = sign_in(client, identity.username, "wrong\x00password")
+    assert response.status_code == 401
+    assert response.json() == {"detail": {"code": "INVALID_CREDENTIALS"}}
+    assert "set-cookie" not in response.headers
+
+
+def test_auth_service_rejects_nul_username(login_fixture):
+    engine, _, _, password = login_fixture
+    assert auth.start_session(engine, "teacher\x001", password) is None
+    with pytest.raises(ValueError, match="账号名"):
+        auth.create_account(engine, "bad\x00user", password)
+
+
+def test_seed_auth_account_cli_rejects_nul_username_before_prompt_or_db(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["seed_auth_account", "bad\x00user"])
+    monkeypatch.setattr(seed_auth_account, "getpass", lambda *_args: (_ for _ in ()).throw(AssertionError("不应提示输入密码")))
+    monkeypatch.setattr(
+        seed_auth_account, "create_database_engine",
+        lambda: (_ for _ in ()).throw(AssertionError("不应连接数据库")),
+    )
+
+    with pytest.raises(SystemExit, match="账号名"):
+        seed_auth_account.main()
 
 
 def test_account_names_are_unique(login_fixture):
