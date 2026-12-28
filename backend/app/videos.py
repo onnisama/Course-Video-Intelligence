@@ -1,6 +1,8 @@
 """课程视频的元数据查询。"""
 
 from datetime import datetime
+from decimal import Decimal
+import math
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -13,6 +15,13 @@ _VIDEO_SUMMARY = sa.select(
     _COLUMNS.video_id, _COLUMNS.course_id, _COLUMNS.title, _COLUMNS.original_filename,
     _COLUMNS.uploaded_at, _COLUMNS.video_status,
 )
+
+
+class PositionError(Exception):
+    def __init__(self, status_code: int, code: str) -> None:
+        super().__init__(code)
+        self.status_code = status_code
+        self.code = code
 
 
 def list_uploaded_videos(engine: Engine, course_id: UUID) -> list[RowMapping]:
@@ -44,6 +53,43 @@ def published_video_storage_key(engine: Engine, course_id: UUID, video_id: UUID)
     )
     with engine.connect() as connection:
         return connection.execute(statement).scalar_one_or_none()
+
+
+def _position_seconds(start: object, duration: object) -> float:
+    """先校验数据库原值，再防止转为播放器数值后下溢到零或舍入到视频末尾。"""
+    if (
+        not isinstance(start, Decimal) or not isinstance(duration, Decimal)
+        or not start.is_finite() or not duration.is_finite()
+        or not 0 <= start < duration
+    ):
+        raise PositionError(409, "INVALID_POSITION")
+    seconds, length = float(start), float(duration)
+    if not math.isfinite(length) or seconds >= length or (start != 0 and seconds == 0):
+        raise PositionError(409, "INVALID_POSITION")
+    return seconds
+
+
+def published_subtitle_position(engine: Engine, course_id: UUID, video_id: UUID, segment_id: UUID) -> float:
+    """课程验权后按稳定片段 ID 读取最新起点，不依赖搜索结果中的时间。"""
+    segments = models.subtitle_segments.c
+    # 将片段可见性条件放在连接上，一次查询即可区分视频不可见和视频内找不到目标。
+    statement = (
+        sa.select(_COLUMNS.duration_seconds, segments.segment_id, segments.start_seconds)
+        .select_from(models.videos)
+        .outerjoin(models.subtitle_segments, sa.and_(
+            segments.video_id == _COLUMNS.video_id,
+            segments.segment_id == segment_id,
+            segments.confirmation == "confirmed",
+        ))
+        .where(_published_in_course(course_id), _COLUMNS.video_id == video_id)
+    )
+    with engine.connect() as connection:
+        row = connection.execute(statement).one_or_none()
+    if row is None:
+        raise PositionError(404, "VIDEO_NOT_FOUND")
+    if row.segment_id is None:
+        raise PositionError(404, "TARGET_NOT_FOUND")
+    return _position_seconds(row.start_seconds, row.duration_seconds)
 
 
 def preview_video_storage_key(engine: Engine, course_id: UUID, video_id: UUID) -> str | None:

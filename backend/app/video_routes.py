@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.security import APIKeyCookie
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -192,6 +192,13 @@ class PublishedCourseVideoList(BaseModel):
     items: list[PublishedCourseVideo]
 
 
+class PublishedSubtitlePosition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    segment_id: UUID
+    start_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
 class VideoTooLargeDetail(BaseModel):
     code: Literal["VIDEO_TOO_LARGE"]
     max_size_bytes: Annotated[int, Field(ge=1)]
@@ -234,7 +241,11 @@ class CourseVideoRoute(APIRoute):
                 raise _video_error(422, "INVALID_REQUEST") from None
             except PermissionDenied:
                 raise _video_error(403, "FORBIDDEN") from None
-            except (processing_authorization.ProcessingAuthorizationError, generation_tasks.GenerationError) as exc:
+            except (
+                processing_authorization.ProcessingAuthorizationError,
+                generation_tasks.GenerationError,
+                videos.PositionError,
+            ) as exc:
                 raise _video_error(exc.status_code, exc.code) from None
             except (subtitle_review.EditError, video_upload.VideoUploadError) as exc:
                 raise HTTPException(exc.status_code, detail=exc.detail, headers=auth_routes.NO_STORE) from exc
@@ -417,6 +428,33 @@ def create_video_router(
         rows = videos.list_published_videos(session.engine, course_id)
         response.headers.update(auth_routes.NO_STORE)
         return PublishedCourseVideoList(items=[PublishedCourseVideo.model_validate(row) for row in rows])
+
+    @router.get(
+        "/{course_id}/videos/{video_id}/subtitle-segments/{segment_id}/position",
+        operation_id="getPublishedSubtitlePosition",
+        summary="学生按字幕片段 ID 查询最新可见起点",
+        description="仅本课学生可定位已发布视频的已确认字幕。重新发布后返回同一片段的最新起点（秒）。",
+        responses={
+            **_VIDEO_READ_ERRORS,
+            200: {"description": "字幕片段 ID 和最新起点", "headers": _NO_STORE_OPENAPI},
+            404: {
+                "model": auth_routes.ErrorResponse,
+                "description": "视频不可见（VIDEO_NOT_FOUND）或视频内没有可见的指定片段（TARGET_NOT_FOUND）",
+                "headers": _NO_STORE_OPENAPI,
+            },
+            409: {
+                "model": auth_routes.ErrorResponse,
+                "description": "字幕起点或视频时长无效（INVALID_POSITION）",
+                "headers": _NO_STORE_OPENAPI,
+            },
+        },
+    )
+    def get_subtitle_position(
+        course_id: UUID, video_id: UUID, segment_id: UUID, response: Response, session: PublishedVideoSession,
+    ) -> PublishedSubtitlePosition:
+        start = videos.published_subtitle_position(session.engine, course_id, video_id, segment_id)
+        response.headers.update(auth_routes.NO_STORE)
+        return PublishedSubtitlePosition(segment_id=segment_id, start_seconds=start)
 
     @router.get(
         "/{course_id}/videos/{video_id}/playback",
