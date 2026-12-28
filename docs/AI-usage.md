@@ -718,6 +718,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 修改删除部分与项目目的无关的改动。
 
+##### AI-A-036｜v0.2 验收执行：隔离环境、自动化门禁、交叉验收与成员 A 验收记录
+
+- **日期：** 2026-12-27
+- **项目阶段：** v0.2 内容结构化、审核与发布测试验收
+- **AI 工具及模型：** DeepSeek Harness
+- **使用目的：** 按 Issue `#110` 与 Draft PR `#111`，在冻结基线 `origin/dev@7d47e34` 上完成成员 A（`@onnisama`）负责的自动化门禁、隔离环境搭建与造数、开发侧验证证据、交叉验收（`B-04`、`C-01`、`C-02`、`C-04`、`C-05`、`C-06`、`C-08`、`D-02`、`D-05`、`X-05`、`ADV-02`、`ADV-04`、`PR #105/#104` PG 复验、`PR #108/#75` 对接 `0010` 复验）及验收记录整理。
+- **输入内容摘要：** Issue `#110` 验收清单、Draft PR `#111`、`origin/main` 的 `docs/testing/测试计划.md` §5、`origin/dev@7d47e34` 的源码/测试/迁移/Compose、`docs/AI-usage.md` 既有记录与 `README.md`；全部使用合成数据、隔离库/容器与 Mock/本地替身，不含真实凭据、真实课程媒体或未授权数据。
+- **AI 产出：** 在本地隔离 Compose 项目 `cvi-v02a`（`127.0.0.1:18665`）构建并启动冻结基线镜像、执行 `0010` 迁移、用 `backend/tests/seed_v02_acceptance.py` 造数（2 课程、7 账号、8 视频、426 字幕、9 章节、M-01/M-02/M-03）；执行全量后端非 PG（729 passed + 6 subtests）/真实 PG（47 passed）、前端 `pnpm test`（173 passed）/`typecheck`/`build`、`check_openapi.py` 与覆盖率统计；完成 489 项次针对性自动化（去重 485）、真实 HTTP/DB 走查、35 次刷新与教师端 Playwright 走查，编写 `docs/testing/v0.2-acceptance/v0.2-acceptance-a.md`，更新验收 README 的 A 行与覆盖率摘要。未修改生产代码、测试断言、契约或迁移。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 人工复核确保验收流程完成。
+- **验证方式与结果：** 冻结基线隔离栈三容器 healthy、`/api/health` 200；容器内 `ffmpeg`/`ffprobe` 5.1.9、`/app/media` 可写、`nginx -t` 通过；`deploy/compose.yaml` 与 `docker-compose.prod.yml` 的 `config --quiet` 均 exit 0；`python -m app.database` 输出 `1`，`alembic current --check-heads` 为 `0010 (head)`；临时库复跑 `0009 → 0010` 保留 4 条历史授权且 `recipients` 全空、非法 recipients 被约束拒绝、降级再升级保留。自动化实测：后端非 PG `729 passed, 47 deselected, 6 subtests passed`（81.02s）、真实 PG `47 passed`（22.56s）、前端 `173 passed`、typecheck/build 通过、`openapi.yaml: OK`；A 开发侧针对性运行 `267 passed, 0 failed`（30 个真实 PG 标记用例）；交叉验收针对性运行 `489` 项次通过（去重 485，含 `test_subtitle_review.py` 59+1、`test_content_review.py` 70、真实 PG 目标 3 文件 35）；`#104` 审核相关真实 PG `15 passed`，损坏库态非 PG 过滤 `24 passed`；覆盖率（全量非 PG + 全量 PG 合并，仅语句覆盖）A 主责 v0.2 三模块 `421/451（93.35%）`，含 v0.1 五模块共 8 模块 `885/926（95.57%）`。真实 HTTP/DB 走查：D-02 `2/1 → 409`、`2/0 → 409`、`0/0 → 200` 与发布前后学生可见性；D-05 401/403/404/409/422 矩阵；X-05 重审瞬间学生列表排除与旧 Range 404、重发后 206；ADV-04 210 条字幕跨 3 页一次 `confirm_all` 归零与重复发布幂等；ADV-02 未配置外部 AI 时发布 200 且任务数不变。真实后端 UI：7 条种子视频 1366×768 同屏、390 宽无横向溢出；历史空 `recipients` 重确认、422 报错、真实 201+503 提示、跨标签页冲突不覆盖、撤销后锁定与重新授权重试；B-04 真实失败重试 503、注入 processing/查询 503/500/超时/提交回报中断/转写后撤权失败态均只允许“重新查询”或“重新授权”；35 次刷新动作中“4 条视频同时提示授权查询失败”0 次复现。详见 `docs/testing/v0.2-acceptance/v0.2-acceptance-a.md`。
+- **处理结论：** 采纳。
+- **修改或拒绝说明：** ① 任务提示假设 `test_processing_authorization.py` 含 PG 标记，实际该文件 57 例全为 SQLite、无 PG 标记，A 模块真实 PG 证据改在 `test_generation_postgres.py` 与 tasks 的 PG 参数中核验；② `C-04` 仅部分通过（缺 HTTP 层并发重试与 T2 完整处理器端到端断言）、`C-06` 正式套件缺 `_recover_once` 的 DB 不可读断言（该子项未验证）、`C-01` 正式套件无 1 ms 片段显式用例（该精度未验证），均建议补自动化；`ADV-04` 的 >50 条跨分页 `confirm_all` 由真实 HTTP 210 条补证；③ 06:47Z 首轮双标签页/撤销场景背景受并发后端验收临时改动影响，已在种子恢复后于 06:54–06:55Z 在干净状态重做；④ 观察项：撤销后列表行无独立“无有效授权”文案（详情区有、主操作正确），建议 `#75` 作者确认；隔离栈未配置生成 provider，B-04 的处理中/转写后撤权失败态为 `page.route` 注入，真实任务级链路与第六组真实 AI 外发未执行。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿
@@ -991,6 +1005,34 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **验证方式与结果：** 旧实现复现两处编码异常。修复后字幕校对 35 项、全套后端 487 项及 6 个子测试、前端 132 项通过。OpenAPI、类型检查、构建与浏览器走查通过。
 - **处理结论：** 采用输入校验方案。非法文本返回 422 和禁止缓存响应头，字幕、视频与日志均无写入。
 - **修改或拒绝说明：** 沿用既有错误响应，保留合法 Unicode 文本。用 JSON 转义构造请求，确认合法代理对解码后可完整写入字幕和修订记录。
+
+##### AI-B-026｜v0.2 本地验收与交叉复验（#110、#111）
+
+- **日期：** 2026-12-27
+- **项目阶段：** v0.2 集成测试与验收
+- **AI 工具及模型：** Codex（GPT-6）
+- **使用目的：** 按 [#110](https://github.com/onnisama/Course-Video-Intelligence/issues/110) 的冻结版本复跑 B 的模块自测、交叉验收和真实后端浏览器取证，补交 [#111](https://github.com/onnisama/Course-Video-Intelligence/pull/111) 的个人记录。
+- **输入内容摘要：** B 确认的验收范围、测试计划第 5 节、共享分支归档约定、`dev@7d47e34` 代码及合成夹具。未使用真实课程素材或供应商凭据。
+- **AI 产出：** 配置临时 PostgreSQL，编写本地接口、并发与浏览器探针，运行自动化测试并采集界面证据，整理[B 的验收报告](./testing/v0.2-acceptance/v0.2-acceptance-b.md)和覆盖率索引。
+- **AI 参与比例估计：** 约 95%，由 Codex 按本轮新增的探针、取证及文档产出初估。执行与初稿主要由 AI 完成，未计入团队既有测试计划、夹具和实现，比例待 B 复核。
+- **人工审核：** B 指定重跑、归档、推送与回复范围，保留人工合并。实测结论、缺陷处置和版本放行仍由团队核对。
+- **验证方式与结果：** 后端 776 项和 6 个子测试通过，含 47 项真实 PostgreSQL 测试。前端 173 项、类型检查、构建、OpenAPI 校验和 #13 四种播放场景均通过。用真实后端复核 #77 的两页字幕、校对、重审隔离与冲突，桌面和窄屏均留有截图、录屏。另行注入查询失败复现 [#113](https://github.com/onnisama/Course-Video-Intelligence/issues/113)。
+- **处理结论：** 记录 11 项交叉验收在 v0.2 本地范围内的结果。授权结果提示丢失单列为待复验，未签收 ADV-01 全项。
+- **修改或拒绝说明：** 未沿用旧基线自测替代本轮实测。仅使用合成媒体和本地模型替身，未操作共享环境、调用真实 AI 或修改业务代码。
+
+##### AI-B-027｜合并后复验教师授权提示与页面联动（#110、#113、#114）
+
+- **日期：** 2026-12-28
+- **项目阶段：** v0.2 集成测试与修复回归
+- **AI 工具及模型：** Codex（GPT-6）
+- **使用目的：** 作为非作者在 #114 合入 dev 后，复验 #110 中的四项授权异常并补充界面回归证据。
+- **输入内容摘要：** #110 的复验要求、#113 的缺陷描述、#114 的改动和评审记录、合并提交 `95eeef9` 及本地合成夹具。
+- **AI 产出：** 编写临时浏览器探针，注入指定读请求失败和写入回执中断，核对请求次数及数据库状态，补充[B 的验收报告第 7 节](./testing/v0.2-acceptance/v0.2-acceptance-b.md#7-授权与界面复验)、截图和索引。
+- **AI 参与比例估计：** 约 95%，由 Codex 按本轮新增探针、执行取证和文档初稿估算，待 B 复核。未计入队友的修复实现和既有测试用例。
+- **人工审核：** B 确认复验与交付范围，要求保留人工合并。验收清单与发布决定由团队核对。
+- **验证方式与结果：** 独立 PostgreSQL 和 Chrome 下，两档视口各通过 4 项查询失败复验，另有 4 项回执丢失复验通过。核对 #73 至 #77，前端 193 项、后端 776 项和 6 个子测试、#13 四组播放隔离、类型检查、构建及 OpenAPI 检查均通过。
+- **处理结论：** 保留原冻结版本的失败记录，另附合并后基线、查询恢复状态和非作者实测结论。
+- **修改或拒绝说明：** 仅使用合成数据和本地测试库，不外发素材、不调用真实 AI、不把本地结果计作共享环境或真人长视频验收。
 
 #### 成员 C：
 
@@ -1306,6 +1348,25 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳
 - **修改或拒绝说明：** 初版将授权管理与生成操作分开，教师需要多次确认。根据人工审核意见，将常用流程调整为一次确认授权并发起生成，保留独立管理授权和撤销授权的入口。将生成进度与发布状态分开展示，根据当前状态突出下一步操作。生成阶段和进度以实际接口返回为准，不展示未经接口提供的阶段或百分比。
 
+##### AI-C-024｜v0.2 视频模块自测、交叉验收与验收报告编写（#110）
+
+- **日期：** 2026-12-27 至 2026-12-28
+- **项目阶段：** v0.2 集成测试与回归验收
+- **AI 工具及模型：** Codex GPT-6.3 Astra
+- **使用目的：** 完成 [#110](https://github.com/onnisama/Course-Video-Intelligence/issues/110) 中 C 负责的视频处理模块自测、代码覆盖率统计、跨模块交叉验收及近期缺陷修复的非作者复验，整理 [PR #111](https://github.com/onnisama/Course-Video-Intelligence/pull/111) 的个人验收材料。
+- **输入内容摘要：** v0.2 全组测试计划 §5、#110 验收清单及人员分工、冻结基线 `dev@7d47e34`、OpenAPI、视频生成与审核发布相关实现及测试代码、统一测试数据初始化脚本、已有成员验收报告和独立测试环境的运行结果。
+- **AI 产出：** 搭建独立 Docker Compose 验收环境，编写并执行 PostgreSQL 补充测试、接口联调及浏览器自动化验收脚本。统计前后端代码覆盖率，整理接口响应、数据库记录、浏览器截图和异常场景复现结果，编写[成员 C 个人验收报告](testing/v0.2-acceptance/v0.2-acceptance-c.md)。根据 #110 和 B 的交叉复验记录更新个人报告及验收索引，区分本地已通过的检查与部署后仍需执行的测试。
+- **AI 参与比例估计：** 90%。按 AI 在测试环境搭建、验收脚本编写、测试执行、覆盖率统计、异常分析及个人验收报告编写中的贡献估计。
+- **人工审核：** 我确认了模块自测和交叉验收范围，要求使用独立 Docker 环境、隔离数据库、合成视频和模拟 AI 服务。报告按测试基线分别列出通过的场景、发现的缺陷和未执行的验收项。
+- **验证方式与结果：**
+  - **自动化回归。** 后端 776 项测试及 6 个子测试通过，其中包含 47 项真实 PostgreSQL 测试。前端 173 项测试通过，类型检查、生产构建、OpenAPI 校验及 Alembic `0010 (head)` 迁移版本检查通过。
+  - **模块自测。** 后端视频专项 307 项、前端专项 59 项通过。另完成 11 项数据库与生成边界补测、4 项浏览器播放隔离测试及 14 项媒体接口检查，覆盖生成结果校验、逐次验权、失败回滚、并发重试、重复派发、超时恢复、审核预览和播放隔离。
+  - **覆盖率统计。** 使用 coverage.py 和 Node V8 的 LCOV 结果统计全量测试覆盖率。视频后端 10 个文件行覆盖率为 96.24%，分支覆盖率为 88.52%。教师页相关 4 个 TypeScript 文件行覆盖率为 97.52%，分支覆盖率为 93.06%。
+  - **交叉验收。** A-02、A-04、B-03、B-05、D-01、D-03 在 v0.2 范围内通过。相关定向回归 293 项、补充检查 32 项通过，完成 #100、#104 的非作者复验，保留 17 张浏览器截图。
+  - **异常补测。** 额外两项探索性测试发现，字幕或章节起点为 `1e-1000` 秒时，生成任务可进入待审核，但读取审核稿返回 `409 CONTENT_NOT_READY`。正常毫秒级时间的三组对照测试通过。D 已将校验差异与 1 ms 精度回归登记为 [#112](https://github.com/onnisama/Course-Video-Intelligence/issues/112)（P2），排入 v0.3。
+- **处理结论：** 修改后采纳
+- **修改或拒绝说明：** 全量、专项和独立补测分开统计，覆盖率沿用冻结基线 `7d47e34`。共享环境部署、真实 AI 外发、百炼长静音心跳、真人有声长视频抽查、长视频传输解码和 `1 GiB` 候选上传上限仍待验收。学生端章节时间读取与定位留待 v0.3 联验。
+
 ##### AI-C-025｜授权操作结果提示修复与 ADV-01 异常场景复验（#113）
 
 - **日期：** 2026-12-27 至 2026-12-28
@@ -1315,7 +1376,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **输入内容摘要：** [#110](https://github.com/onnisama/Course-Video-Intelligence/issues/110) 验收清单、v0.2 测试计划 §5.4、[#75](https://github.com/onnisama/Course-Video-Intelligence/issues/75) 教师课程页面及 [#86](https://github.com/onnisama/Course-Video-Intelligence/issues/86) 视频生成相关实现、外发授权接口约定、现有前端测试代码，以及 ADV-01 首轮验收的浏览器截图、请求记录和数据库核对结果。另参考 [D 在 PR #114 的评审意见](https://github.com/onnisama/Course-Video-Intelligence/pull/114#pullrequestreview-6522086857)和 #73、#74、#76 的联合验收要求。
 - **AI 产出：** 修改 `videoGeneration.ts`，按视频保留服务端已确认的授权结果。查到新任务、新尝试或新进度时清除旧提示，补齐关闭详情后只查进度和保存前发现任务已启动两条路径。区分授权查询失败与授权写入结果未知。首轮新增 8 项自动化测试，根据 D 的评审意见再补 12 项，并用 Playwright 验证跨标签页、断网和三种角色的页面操作。
 - **AI 参与比例估计：** 80%
-- **人工审核：** 我确认了 #113 的复现过程和修复范围，要求保存和撤销结果在首次刷新失败时仍然可见，重新核实授权前继续限制生成与重试。D 指出三处旧提示可能再次出现的场景。我确认按这三项意见补充修复和复验，提交后请 D 复审。
+- **人工审核：** 我确认了 #113 的复现过程和修复范围，要求保存和撤销结果在首次刷新失败时仍然可见，重新核实授权前继续限制生成与重试。D 指出三处旧提示可能再次出现的场景。我确认按这三项意见补充修复和复验。[D 已复审通过](https://github.com/onnisama/Course-Video-Intelligence/pull/114#pullrequestreview-6522532639)。
 - **验证方式与结果：**
   - **缺陷复现**　首轮 ADV-01 浏览器验收通过 28/32 项。仅保存授权、撤销授权、授权后复查生成进度及授权后复查授权状态四个场景均存在操作结果提示丢失的问题。
   - **自动化回归**　首轮生成模块由 41/46 提升至 46/46。本轮用相同的 58 项用例对照 PR 原提交 `921add3` 和本地修复版，分别通过 48/58 和 58/58。新增的 12 项中，10 项复现缺陷，2 项核对仍需保留的提醒。前端专项 87/87、全量 193/193，类型检查、生产构建均通过。
@@ -1323,9 +1384,9 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
   - **ADV-01 完整复验**　使用独立 Docker Compose 环境、PostgreSQL 测试数据库和 12 秒合成视频，完成读取响应晚到 4 项、写入成功后刷新失败 12 项、写入回执丢失 10 项、页面及账号切换 6 项，合计 32/32 项通过。
   - **提示隔离与旧提示复验**　跨视频、换号和重新登录的提示隔离检查 1/1 通过。另做 9 项浏览器检查，8 项确认恢复查询或任务变化后不再显示旧结果，1 项确认详情打开且同一次任务仍在处理时，正常轮询不会清掉刚撤销授权的提醒。这些检查与 ADV-01 的 32 项分开统计。
   - **联合验收**　在 1366 × 768 和 390 × 844 两种视口下，#73 登录与顶栏 12/12、#74 角色卡片入口 6/6、#76 学生片单和播放 4/4，共 22/22。用 12 秒及 3600 秒合成样片检查播放、暂停、定位、切换及 `206` 分段响应。生成服务使用模拟响应，未访问共享服务器或调用真实 ASR、LLM 服务。
+  - **合并后交叉复验**　[PR #114](https://github.com/onnisama/Course-Video-Intelligence/pull/114) 合入 `dev@95eeef9` 后，B 在桌面和窄屏上分别复验 4 个授权场景，均为 4/4。另测写入回执丢失，4/4 通过。[#110 已记录复验结果](https://github.com/onnisama/Course-Video-Intelligence/issues/110#issuecomment-8125809656)并勾选 ADV-01，#113 已关闭。
 - **处理结论：** 修改后采纳
-- **修改或拒绝说明：** 保留首次查询失败时仍有用的回执，避免后续断网时误报“尚未提交”。写入结果未知时仍需重新核对授权，仅查到进度不能确认授权已生效。修正验收脚本对准备数据和页面文字的检查，复跑后统计最终构建的结果。待修复合入 `dev` 后，由其他成员交叉复验教师授权页的 4 个场景。
-
+- **修改或拒绝说明：** 保留首次查询失败时仍有用的回执，避免后续断网时误报“尚未提交”。写入结果未知时仍需重新核对授权，仅查到进度不能确认授权已生效。修正验收脚本对准备数据和页面文字的检查，复跑后统计最终构建的结果。
 
 #### 成员 D：
 
@@ -1552,6 +1613,35 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **验证方式与结果：** 运行 `python docs/design/check_openapi.py` 返回 `openapi.yaml: OK`；运行 `python -m pytest -m "not postgres"` 全部通过（`582 passed`）；在本地临时隔离 Docker `postgres:17.12-bookworm` 容器运行 `python -m app.database`（输出 `1`）、`alembic upgrade head`、`alembic current --check-heads`（`0009 (head)`）及 `REQUIRE_POSTGRES_TESTS=1 python -m pytest -m postgres -v` 全部通过（`19 passed`）；运行 `review_browser` 共享夹具建表与读稿冒烟通过；前端 `pnpm test`（`132 passed`）与 `pnpm run build` 通过；`git diff --check` 通过。
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** ① 初版在约束 SQLite 表直接写入 `Decimal("1e-1000")` 被驱动转为 `0.0` 触发 `ck_subtitle_segments_time`，拆分至自定义 `_DecimalAsText` 无约束单测并由真实 PostgreSQL `Numeric` 用例覆盖；② 初版 `review_schema()` 使用 `table.to_metadata()` 丢失了 `external_processing_authorizations` 的 `ddl_if(dialect="postgresql")` 约束导致 `review_browser.py` 在 SQLite 建表失败，改为直接复用生产 `MetaData` 并补充冒烟验证；③ 独立复审指出 `start_seconds = -1e-1000` / `1e-1000` 经浮点投影归零后在版本冲突路径被误判为 `CONTENT_CONFLICT`，遂抽取 `_conflict_range_floats()` 先校验原始 `Decimal` 符号并拒绝两端非零下溢归零，同步收敛字幕与章节冲突及有效范围校验并补齐 SQLite 与 PostgreSQL 回归用例。
+
+##### AI-D-018｜v0.2 验收总任务编制、归档目录与隔离造数脚本（#110）
+
+- **日期：** 2026-12-27
+- **项目阶段：** 测试准备与文档
+- **AI 工具及模型：** Antigravity（Gemini Helium）
+- **使用目的：** 针对冻结基线 `origin/dev@7d47e34`（Alembic `0010 (head)`）编制 `v0.2` 四人交叉验收总任务 `#110`、建立共享验收报告目录 `docs/testing/v0.2-acceptance/`，并补充复用现有测试夹具的本地隔离造数与 `M-03` 样片生成脚本 `backend/tests/seed_v02_acceptance.py`。
+- **输入内容摘要：** `origin/main` 的 `docs/testing/测试计划.md`、`origin/dev` 的 `models.py`、`video_upload.py`、`video_playback.py`、`processing_authorization.py`、`content_review.py`、`seed_course_roles.py`、`generation_sample.py`、`test_generation_tasks.py`、`docs/testing/v0.1-acceptance/README.md`、`.gitignore`、`docs/AI-usage.md`，以及 `PR #101`、`#105`、`#107`、`#108`、`#109` 与开放 Issue 列表（不含密钥、口令明文、真实环境凭据或真实课程媒体）。
+- **AI 产出：** 起草并创建验收总任务 `#110` 正文；编写 `docs/testing/v0.2-acceptance/README.md`（使用指向 `main` 的完整链接引用 `测试计划.md`，避免 `dev` 上相对路径断链）；编写 `backend/tests/seed_v02_acceptance.py`（硬拦截 `18081`/`28081` 端口与未显式授权的非回环主机，复用 `generation_sample.py` 并调用 `ffmpeg` 生成 3600 秒低码率静音 `M-03` MP4，在单事务内初始化 2 门课程、7 类测试账号、8 个视频样本及 210 条多分页字幕/3 章节数据）；起草面向 `dev` 的汇总 Draft PR 正文。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 成员 D 审阅验收范围拆分（含 `#109` 未验证边界、`#108` 对接 `0010`、`#77` 真后端取证与 `v0.1` 转入回归）、本地清理与分叉处理策略、造数脚本隔离保护，决定启动本地 Docker 对 PostgreSQL 17 `0010` 实测并审阅 `AI-D-018` 正文后授权提交推送并创建 Draft PR。
+- **验证方式与结果：** 在本地临时隔离 Docker `postgres:17.12-bookworm` 容器（`127.0.0.1:55439`）执行 `python -m app.database`（输出 `1`）、`python -m alembic upgrade head` 与 `python -m alembic current --check-heads`（`0010 (head)`），随后通过 CLI 实测 `python -m tests.seed_v02_acceptance`（完整 3600 秒 `M-03`）：写入 2 门课程、7 类账号（`inactive_user.is_active=false`）、8 个视频样本（含 `m02_failed` 失败任务与 `m02_legacy_auth` 历史空平台授权）；SQL 核验 `m02_legacy_auth` 的 `recipients IS NULL` 为 `true`（真 SQL `NULL`），`processing_authorization.get_authorization` 返回 `recipients=None` 且 `require_generation_authorization` 拦截 `409 AUTHORIZATION_SCOPE_INSUFFICIENT`，其余 5 个带完整授权样本通过 `require_generation_authorization`；`videos.list_uploaded_videos`/`list_published_videos`、`content_review.check_consistent_batch` 与 `_valid_duration`、210 条连续不重叠字幕（含 `118.0–120.0s`、末条 `3600`）与 3 章（含 `300.0–960.0s`）核验通过；重复执行拒收无残留文件；CLI 实测拒绝 `127.0.0.1:28081`；`ffprobe` 核验 `m01_no_audio.mp4`（`234,608 B`，`12.000s`，仅 `h264`）、`m02_sample.mp4`（`343,080 B`，`12.000s`，`h264`/`aac`）、`m03_silent_3600s.mp4`（`1,459,845 B`，`3600.000s`，`h264`/`aac`）；并在临时隔离 SQLite 复核 `sa.null()` 写入 `recipients IS NULL` 通过；`python docs/design/check_openapi.py` 输出 `openapi.yaml: OK`；`git diff --check` 通过。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** ① 初版将造数脚本中 `m02_legacy_auth` 的 `recipients` 直接传 Python `None`，在 SQLite 上通过但在真实 PostgreSQL 17 `0010` 上被 SQLAlchemy `JSONB` 绑定为 JSON `'null'::jsonb`，触发 `ck_external_auth_recipients` `CheckViolation`；参照 `test_generation_tasks.py` 改为显式 `sa.null()`，并修正 `except IntegrityError` 提示语避免将 `CheckViolation` 误报为唯一键冲突，重跑 PG 17 与 SQLite 均通过；② 放弃将脚本放入 `backend/app/` 以免混淆生产代码，改为放在 `backend/tests/`；③ `docs/testing/测试计划.md` 仅位于 `main` 未同步至 `dev`，改用 `main` 固定链接避免相对路径断链；④ 非回环主机须显式传 `--allow-non-loopback` 才放行，且在 `README.md` 与 `#110` 中明确区分静音 `M-03` 与需人工获准后执行的真人有声长视频抽查。
+
+
+##### AI-D-019｜v0.2 验收 D 负责条目的隔离复验与验收报告归档（#110）
+
+- **日期：** 2026-12-27
+- **项目阶段：** 测试验收
+- **AI 工具及模型：** DeepSeek Harness（DeepSeek 模型）
+- **使用目的：** 在冻结基线 `origin/dev@7d47e34` 上完成 `#110` 中 D（`Lrem1112`）负责的自动化门禁核对、真实 PostgreSQL 17 复验、独立 HTTP 与 Chrome 界面交叉验收、近期修复专项复跑，并归档 `v0.2-acceptance-d.md` 与真实后端截图证据。
+- **输入内容摘要：** `origin/dev@7d47e34` 的前后端代码、测试与 OpenAPI 契约；`origin/main` 的 `docs/testing/测试计划.md` §5；`#110`、`#100`/`PR #101`、`#107`、`#108`/`#75`、`#13` 的验收标准与复验要点；`AI-D-018` 的隔离造数脚本与合成数据口径。仅使用合成账号、合成样片、随机本地测试口令与 Mock 外部服务，不含真实凭据、共享环境数据或真实课程素材。
+- **AI 产出：** 在本机隔离 `postgres:17.12-bookworm` 容器、临时真实后端与 Chrome 159 中执行全部复验；编写仅保存在个人工作区 `drafts/v02-d/` 的独立 HTTP、Playwright 与 `X-04` 补测脚本；撰写 `docs/testing/v0.2-acceptance/v0.2-acceptance-d.md` 并归档 `docs/testing/v0.2-acceptance/evidence-d/` 下 11 张真实后端界面截图；更新验收 README 的 D 行状态与覆盖摘要。
+- **AI 参与比例估计：** 80%
+- **人工审核：** 成员 D 确认启动本机隔离 PostgreSQL 容器与临时后端/Chrome 进程的授权边界，审阅验收范围、实测结果与报告正文，并授权登记、提交与推送分支。
+- **验证方式与结果：** 后端非 PG `729 passed, 47 deselected, 6 subtests passed`；真实 PG 全量 `776 passed, 6 subtests passed, 0 failed, 0 skipped`；前端 `pnpm test 173/173`、类型检查与生产构建通过；`openapi.yaml: OK`；隔离 PG 17 空库升级至唯一 `0010 (head)`，`0009 -> 0010` 保留两条历史授权且 `recipients` 为 SQL `NULL`；`seed_v02_acceptance.py` 初始化 7 账号、2 课程、8 视频、426 字幕行、9 章节，`M-03` 实测 3600.000 s、210 字幕、3 章节。独立 HTTP 探针 90/90 通过；`#75` 真实后端界面 14/14 通过；`B-05`/`#77` 真实 `M-03` 审核工作台 21/21 通过并留存 1366×768 与 390×844 截图；`X-04` DB 不可读独立补测 4/4 通过；`playback_browser.py` 四类故障 4/4 通过；定向后端回归 508 项通过。D 负责范围内未发现新的 P0/P1/P2 缺陷；共享环境、真实 AI 外发与真人有声长视频抽查未执行。验收后已停止临时后端并删除隔离容器与临时口令目录。另由 Antigravity（Gemini Helium）辅助在临时隔离 PG 17（`127.0.0.1:55441`，`0010 (head)`）补测 `C-04`（HTTP 并发重试 `[202, 409]` 及完整 `generation_runner` T2 超时清理 `llm=0`、临时文件残留 `0`、原视频与 `T1` 保留）与 `ADV-06`（`m01_no_audio.mp4` 服务层/HTTP 上传 `415`、核查 `revision_logs` 写入口无凭据），并核对 `#78`–`#81` 自动化回归映射，结果追加于 `v0.2-acceptance-d.md` 第七节；`1e-1000` 校验不一致与 `C-01` 1 ms 单测债合并登记为 `#112`（P2，`v0.3`）。
+- **处理结论：** 采纳。
+- **修改或拒绝说明：** AI 生成的探针脚本初版存在期望值偏差（如编辑待审核章节后未确认数应保持 `2/1`、修订日志 `operator_id` 为 UUID 对象、确认接口 `targets` 与 `expected_content_version` 互斥），均按真实接口契约修正探针后重跑，未计为产品缺陷；报告初稿中的证据 UUID、用例参数计数已对照归档原始输出校正，结论以隔离环境最终复跑结果为准。
 
 
 ## 7. 迭代检查与违规处理
