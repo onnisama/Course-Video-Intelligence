@@ -766,3 +766,138 @@ test('Nit 回归：空列表手动刷新 503 保持 lastRefreshReason=manual，�
   assert.equal(manager.needsSyncAfterEmptiedPage.value, true)
   assert.equal(manager.refreshError.value, 'refresh:COURSE_UNAVAILABLE')
 })
+
+test('PR #125 CR 回归（P2）：在途 refresh GET 遇 PATCH 403/401 时必须失效，延迟 200 不得覆写受限态或回填旧行', async () => {
+  const f1 = makeFeedback('fb-1')
+
+  // 1. 403 分支：refresh 挂起 -> markHandled 403 -> 延迟 GET 200 必须被丢弃
+  const delayedGet403 = Promise.withResolvers()
+  let aborted403 = false
+  let step403 = 0
+  const case403 = createManager({
+    listFeedback: (_courseId, _query, signal) => {
+      step403 += 1
+      if (step403 === 1) return Promise.resolve(makeList([f1], { pendingTotal: 1 }))
+      signal?.addEventListener('abort', () => { aborted403 = true })
+      return delayedGet403.promise
+    },
+    handleFeedback: async () => { throw new ApiError(403, 'FORBIDDEN') },
+  })
+  await case403.manager.loadCourse('course-1')
+  const refresh403 = case403.manager.refresh()
+  assert.equal(case403.manager.refreshing.value, true)
+
+  assert.equal(await case403.manager.markHandled(f1), false)
+  assert.equal(aborted403, true)
+  assert.equal(case403.manager.accessDenied.value, true)
+  assert.equal(case403.manager.refreshing.value, false)
+  assert.deepEqual(case403.manager.items.value, [])
+  assert.equal(case403.callbacks.denied, 1)
+
+  // 即使延迟 GET 忽略 AbortSignal 仍 resolve 200，也不得清空 accessDenied 或回填受限行
+  delayedGet403.resolve(makeList([f1], { pendingTotal: 1 }))
+  assert.equal(await refresh403, false)
+  assert.equal(case403.manager.accessDenied.value, true)
+  assert.equal(case403.manager.hasLoaded.value, false)
+  assert.deepEqual(case403.manager.items.value, [])
+  assert.equal(case403.manager.pendingTotal.value, null)
+
+  // 2. 401 分支：refresh 挂起 -> markHandled 401 -> 延迟 GET 200 同样不得回填
+  const delayedGet401 = Promise.withResolvers()
+  let aborted401 = false
+  let step401 = 0
+  const case401 = createManager({
+    listFeedback: (_courseId, _query, signal) => {
+      step401 += 1
+      if (step401 === 1) return Promise.resolve(makeList([f1], { pendingTotal: 1 }))
+      signal?.addEventListener('abort', () => { aborted401 = true })
+      return delayedGet401.promise
+    },
+    handleFeedback: async () => { throw new ApiError(401, 'AUTH_REQUIRED') },
+  })
+  await case401.manager.loadCourse('course-1')
+  const refresh401 = case401.manager.refresh()
+  assert.equal(await case401.manager.markHandled(f1), false)
+  assert.equal(aborted401, true)
+  assert.equal(case401.callbacks.expired, 1)
+  assert.deepEqual(case401.manager.items.value, [])
+
+  delayedGet401.resolve(makeList([f1], { pendingTotal: 1 }))
+  assert.equal(await refresh401, false)
+  assert.equal(case401.manager.hasLoaded.value, false)
+  assert.deepEqual(case401.manager.items.value, [])
+  assert.equal(case401.manager.pendingTotal.value, null)
+
+  // 3. 对称路径：PATCH 在途 -> refresh GET 返回 403 -> 延迟 PATCH 200 与外部事件均不得覆写 accessDenied
+  const store = createFeedbackPendingStore()
+  const delayedPatch = Promise.withResolvers()
+  let mirrorStep = 0
+  const mirror = createManager({
+    pendingStore: store,
+    listFeedback: async () => {
+      mirrorStep += 1
+      if (mirrorStep === 1) return makeList([f1], { pendingTotal: 1 })
+      throw new ApiError(403, 'FORBIDDEN')
+    },
+    handleFeedback: () => delayedPatch.promise,
+  })
+  await mirror.manager.loadCourse('course-1')
+  const patchInFlight = mirror.manager.markHandled(f1)
+  assert.equal(await mirror.manager.refresh(), false)
+  assert.equal(mirror.manager.accessDenied.value, true)
+  assert.deepEqual(mirror.manager.items.value, [])
+
+  delayedPatch.resolve({
+    feedbackId: 'fb-1',
+    status: 'handled',
+    handledBy: 'teacher1',
+    handledAt: '2026-12-29T10:00:00Z',
+  })
+  await patchInFlight
+  store.notify(
+    'course-1',
+    {
+      type: 'handled',
+      courseId: 'course-1',
+      result: { feedbackId: 'fb-1', status: 'handled', handledBy: 'teacher1', handledAt: '2026-12-29T10:00:00Z' },
+      eventId: 9901,
+    },
+    store.getEpoch(),
+  )
+  await Promise.resolve()
+  assert.equal(mirrorStep, 2)
+  assert.equal(mirror.manager.accessDenied.value, true)
+  assert.equal(mirror.manager.notice.value, '')
+  assert.deepEqual(mirror.manager.items.value, [])
+})
+
+test('PR #125 CR 回归（P3）：403 后重试遇 503 须复位 accessDenied，允许在面板内继续重试恢复', async () => {
+  const f1 = makeFeedback('fb-1')
+  let step = 0
+  const { manager } = createManager({
+    listFeedback: async () => {
+      step += 1
+      if (step === 1) throw new ApiError(403, 'FORBIDDEN')
+      if (step === 2) throw new ApiError(503, 'COURSE_UNAVAILABLE')
+      return makeList([f1], { pendingTotal: 1 })
+    },
+  })
+
+  // 1. 首次加载 403 -> accessDenied=true
+  assert.equal(await manager.loadCourse('course-1'), false)
+  assert.equal(manager.accessDenied.value, true)
+  assert.equal(manager.loadError.value, 'load:FORBIDDEN')
+
+  // 2. 点击刷新遇 503 -> accessDenied 必须复位为 false，保留面板内重试与筛选入口
+  assert.equal(await manager.refresh(), false)
+  assert.equal(manager.accessDenied.value, false)
+  assert.equal(manager.loadError.value, 'load:COURSE_UNAVAILABLE')
+  assert.deepEqual(manager.items.value, [])
+
+  // 3. 点击面板内重试恢复 200
+  assert.equal(await manager.refresh(), true)
+  assert.equal(manager.accessDenied.value, false)
+  assert.equal(manager.loadError.value, '')
+  assert.deepEqual(manager.items.value.map((item) => item.feedbackId), ['fb-1'])
+  assert.equal(manager.pendingTotal.value, 1)
+})

@@ -257,6 +257,8 @@ export function useCourseFeedbackManager(deps: CourseFeedbackManagerDeps) {
   }
 
   function clearRestrictedData(): void {
+    courseSessionVersion += 1
+    invalidateListRequests()
     items.value = []
     total.value = 0
     pendingTotal.value = null
@@ -392,10 +394,12 @@ export function useCourseFeedbackManager(deps: CourseFeedbackManagerDeps) {
     activeListController = controller
 
     if (mode === 'load') {
-      // 切换筛选/页码或首次加载前立即清空旧视图行与查询快照，杜绝加载期间误操作旧筛选行。
+      // 切换筛选/页码或首次加载前立即清空旧视图行与查询快照，杜绝加载期间误操作旧筛选行；
+      // 同时复位 accessDenied，避免 403 后重试遇到 503 时面板内重试按钮与筛选持续被禁用。
       items.value = []
       loadedQuery.value = null
       hasLoaded.value = false
+      accessDenied.value = false
       pendingRefreshPage = null
       lastRefreshReason.value = 'manual'
       loading.value = true
@@ -468,7 +472,7 @@ export function useCourseFeedbackManager(deps: CourseFeedbackManagerDeps) {
   }
 
   function handleExternalMutation(event: FeedbackMutationEvent): void {
-    if (activeCourseId.value !== event.courseId) return
+    if (activeCourseId.value !== event.courseId || accessDenied.value) return
     if (event.type === 'handled') {
       const outcome = applyHandledLocally(event.result, { eventId: event.eventId })
       if (outcome === 'duplicate') return
