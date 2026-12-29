@@ -1940,6 +1940,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 采纳。
 - **修改或拒绝说明：** 改动收敛于 `generation_worker._verify_batch()` 及相关测试，未改动 `generation_runner._write()`（正常 ASR 入口传入 `float` 不产生 `1e-1000`，绕过入口的异常值由 `_verify_batch()` 在回报与恢复阶段拦截）。
 
+##### AI-D-021｜学生错误反馈迁移、后端接口、教师助教管理页与回归测试（#19）
+
+- **日期：** 2026-12-29
+- **项目阶段：** v0.3 编码实现与测试
+- **AI 工具及模型：** Antigravity、DeepSeek-flash（独立只读复审）
+- **使用目的：** 按 Issue `#19` 完成错误反馈表 `0011` 迁移、三项反馈后端接口、OpenAPI 契约与 ER 文档更新、教师/助教端反馈管理面板及多层级回归测试，并结合三轮独立代码复审收敛并发与状态边界问题。
+- **输入内容摘要：** Issue `#19`、`origin/dev@14aaea1` 的模型、路由、权限、前端工作区、OpenAPI 契约与设计文档，以及三轮独立复审意见；仅使用合成数据、临时 SQLite 与临时隔离 PostgreSQL 17.12 容器，不含真实凭据、共享环境数据或真实课程素材。
+- **AI 产出：** 新增 PostgreSQL 迁移 `0011_error_feedbacks.py`、服务与路由模块 `error_feedback.py` / `feedback_routes.py`（注册至 `main.py`）并更新 `models.py`、`openapi.yaml`、`database-er.md` 与 `数据库总体设计.md`；新增前端状态机 `courseFeedback.ts`、管理面板 `CourseFeedbackPanel.vue` 并接入 `api.ts`、`courseTabs.ts`、`CourseWorkspace.vue`、`CourseVideos.vue`、`App.vue` 与 `theme.css`；新增 `test_error_feedback.py`、`test_feedback_postgres.py`、`feedbackApi.test.mjs`、`courseFeedback.test.mjs` 并更新 `courseTabs.test.mjs`。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 成员 D 审阅接口契约、锁序与状态机设计，组织三轮独立对抗复审并启动本地 Docker 隔离 PostgreSQL 17.12 容器与 Playwright 浏览器完成全链路复测，核对结果后确认入库。
+- **验证方式与结果：** `docs/design/check_openapi.py` 返回 `openapi.yaml: OK`；后端 `pytest -m "not postgres" -q` 通过（`768 passed, 6 subtests passed`）；临时隔离 Docker `postgres:17.12-bookworm` 上 `alembic upgrade head`、`alembic current --check-heads` 确认唯一 `0011 (head)`，`REQUIRE_POSTGRES_TESTS=1 pytest -m postgres -v` 通过（`85 passed`，后端合计 `853 passed`）；前端 `pnpm test` 通过（`215 passed`）、`pnpm run build`（类型检查与生产构建）通过；本地 Playwright Chromium 对抗实测（构建产物 + 隔离 SQLite）7 组端到端场景（含读-写乱序、写后刷新 503、跨实例延迟事件、卸载重开、退登隔离、中途撤权与 390px 窄屏布局）全部通过；`git diff --check` 通过。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 根据三轮独立复审意见逐项收敛：① 前端在筛选/翻页加载期间立即清空旧行并禁用操作，末页清空刷新 503 时保留待回退页码且不误报空状态，区分手动与写后刷新文案，视频列表不可用时保留「去审核」降级入口；② 仅当目标存在于当前页快照且为 `pending` 时才局部扣减 `pendingTotal`，离页或延迟跨实例事件置为「待处理数待同步」并在刷新恢复后对齐，避免高估或二次扣减；③ 后端将重复提交并发冲突改为有界重试并返回受控 `503`，将数据库空白检查扩展至与 Python `str.isspace()` 一致的全部 29 个 Unicode 码位，明确 `0011` 为 PostgreSQL 迁移，对齐 OpenAPI `content` 校验口径并补齐真实 PostgreSQL 并发交错与跨实例回归用例。
+
 ## 7. 迭代检查与违规处理
 
 每轮迭代回顾时， AI 使用负责人至少检查：

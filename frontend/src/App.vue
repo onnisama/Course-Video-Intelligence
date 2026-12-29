@@ -23,6 +23,7 @@ import CourseWorkspace from './components/CourseWorkspace.vue'
 import ReviewWorkspace from './components/ReviewWorkspace.vue'
 import StudentCourses from './StudentCourses.vue'
 import { recoverCourseAccess, useCourseList, useCourseTitleDraft, useSelectedCourse } from './courseList'
+import { resetDefaultFeedbackPendingStore } from './courseFeedback'
 import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
 import { publishSessionChange, SESSION_REVISION_KEY, useSessionRecovery } from './sessionRecovery'
 
@@ -123,6 +124,7 @@ function resetCourseSession(): void {
   studentVerified.value = false
   courseSessionId++
   resetDefaultCourseMemberPendingStore()
+  resetDefaultFeedbackPendingStore()
   resetCourses()
   createError.value = ''
   createdId.value = null
