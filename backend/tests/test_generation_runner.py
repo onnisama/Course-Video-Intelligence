@@ -147,6 +147,27 @@ def test_content_outside_video_rolls_back_duration(engine, tables, job, services
     assert_empty(engine, tables)
 
 
+def test_adjacent_1ms_subtitles_preserved(engine, tables, job, services, media):
+    """C-01 / #112：相邻 1 ms 字幕片段经生成入库与回报核对后保留精确起止时间。"""
+    services["asr"].transcribe.return_value = [
+        {"text": "第一句", "start_seconds": 1.001, "end_seconds": 1.002},
+        {"text": "第二句", "start_seconds": 1.002, "end_seconds": 2.0},
+    ]
+    services["llm"].generate_chapters.return_value = [
+        {"title": "相邻毫秒章节", "summary": "合成摘要", "first_sequence_no": 1, "last_sequence_no": 2},
+    ]
+    outcome = run_generation(job, **services)
+    assert outcome == GenerationSuccess(job.task_id, 2, 1, 12.0)
+    assert record_outcome(engine, job, outcome)
+    subtitles = sorted(rows(engine, tables["subtitle_segments"]), key=lambda s: s.sequence_no)
+    chapter, = rows(engine, tables["chapters"])
+    assert [(s.sequence_no, s.start_seconds, s.end_seconds) for s in subtitles] == [
+        (1, Decimal("1.001"), Decimal("1.002")),
+        (2, Decimal("1.002"), Decimal("2")),
+    ]
+    assert (chapter.start_seconds, chapter.end_seconds) == (Decimal("1.001"), Decimal("2"))
+
+
 @pytest.mark.skipif(not (which("ffprobe") and which("ffmpeg")), reason="需要 FFmpeg 和 FFprobe")
 def test_12s_dispatch_and_replayed_batch(engine, tables, job, tmp_path, monkeypatch):
     """C-01/C-05 真实样片、外发授权、事务及批次回报。模拟 A 在成功回报前中断。"""

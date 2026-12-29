@@ -8,6 +8,17 @@ permissions:
   contents: read
 
 jobs:
+  deployment:
+    name: 部署脚本检查
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+      - name: 校验部署脚本语法
+        run: bash -n deploy/stage-compose.sh && bash -n deploy/preview-deploy.sh
+      - name: 验证 Compose 准备流程
+        run: python3 -m unittest discover -s deploy/tests -v
+
   backend:
     name: 后端测试
     runs-on: ubuntu-latest

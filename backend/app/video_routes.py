@@ -11,14 +11,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.security import APIKeyCookie
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import (
     auth_routes, generation_tasks, generation_worker, permissions, processing_authorization,
-    subtitle_review, video_playback, video_upload, videos,
+    published_content, subtitle_review, video_playback, video_upload, videos,
 )
 from app.courses import PermissionDenied
 from app.generation_providers import ExternalProcessor
@@ -50,6 +50,17 @@ _VIDEO_READ_ERRORS = {
         (422, "路径中的 UUID 格式不合法"),
         (503, "视频服务暂不可用"),
     )
+}
+
+
+_CONTENT_LIST_RESPONSES = {
+    **_VIDEO_READ_ERRORS,
+    200: {"description": "当前视频的全部可见条目或空列表", "headers": _NO_STORE_OPENAPI},
+    404: {
+        "model": auth_routes.ErrorResponse,
+        "description": "视频不存在、不属于目标课程或未发布",
+        "headers": _NO_STORE_OPENAPI,
+    },
 }
 
 
@@ -192,6 +203,13 @@ class PublishedCourseVideoList(BaseModel):
     items: list[PublishedCourseVideo]
 
 
+class PublishedSubtitlePosition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    segment_id: UUID
+    start_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
 class VideoTooLargeDetail(BaseModel):
     code: Literal["VIDEO_TOO_LARGE"]
     max_size_bytes: Annotated[int, Field(ge=1)]
@@ -234,10 +252,16 @@ class CourseVideoRoute(APIRoute):
                 raise _video_error(422, "INVALID_REQUEST") from None
             except PermissionDenied:
                 raise _video_error(403, "FORBIDDEN") from None
-            except (processing_authorization.ProcessingAuthorizationError, generation_tasks.GenerationError) as exc:
+            except (
+                processing_authorization.ProcessingAuthorizationError,
+                generation_tasks.GenerationError,
+                videos.PositionError,
+            ) as exc:
                 raise _video_error(exc.status_code, exc.code) from None
             except (subtitle_review.EditError, video_upload.VideoUploadError) as exc:
                 raise HTTPException(exc.status_code, detail=exc.detail, headers=auth_routes.NO_STORE) from exc
+            except published_content.PublishedContentError as exc:
+                raise _video_error(exc.status_code, exc.code) from None
             except (auth_routes.AuthUnavailable, SQLAlchemyError):
                 raise _video_error(503, "VIDEO_SERVICE_UNAVAILABLE") from None
 
@@ -419,6 +443,33 @@ def create_video_router(
         return PublishedCourseVideoList(items=[PublishedCourseVideo.model_validate(row) for row in rows])
 
     @router.get(
+        "/{course_id}/videos/{video_id}/subtitle-segments/{segment_id}/position",
+        operation_id="getPublishedSubtitlePosition",
+        summary="学生按字幕片段 ID 查询最新可见起点",
+        description="仅本课学生可定位已发布视频的已确认字幕。重新发布后返回同一片段的最新起点（秒）。",
+        responses={
+            **_VIDEO_READ_ERRORS,
+            200: {"description": "字幕片段 ID 和最新起点", "headers": _NO_STORE_OPENAPI},
+            404: {
+                "model": auth_routes.ErrorResponse,
+                "description": "视频不可见（VIDEO_NOT_FOUND）或视频内没有可见的指定片段（TARGET_NOT_FOUND）",
+                "headers": _NO_STORE_OPENAPI,
+            },
+            409: {
+                "model": auth_routes.ErrorResponse,
+                "description": "字幕起点或视频时长无效（INVALID_POSITION）",
+                "headers": _NO_STORE_OPENAPI,
+            },
+        },
+    )
+    def get_subtitle_position(
+        course_id: UUID, video_id: UUID, segment_id: UUID, response: Response, session: PublishedVideoSession,
+    ) -> PublishedSubtitlePosition:
+        start = videos.published_subtitle_position(session.engine, course_id, video_id, segment_id)
+        response.headers.update(auth_routes.NO_STORE)
+        return PublishedSubtitlePosition(segment_id=segment_id, start_seconds=start)
+
+    @router.get(
         "/{course_id}/videos/{video_id}/playback",
         operation_id="playPublishedCourseVideo",
         summary="学生播放本课已发布视频",
@@ -428,6 +479,56 @@ def create_video_router(
     )
     def play_published(request: Request, media: PlaybackMedia) -> StreamingResponse:
         return _stream_video(request, media)
+
+    @router.get(
+        "/{course_id}/videos/{video_id}/subtitle-segments",
+        operation_id="listPublishedSubtitleSegments",
+        summary="学生读取当前视频的完整已确认字幕",
+        responses=_CONTENT_LIST_RESPONSES,
+    )
+    def list_subtitle_segments(
+        course_id: UUID, video_id: UUID, response: Response, session: PublishedVideoSession,
+    ) -> published_content.PublishedSubtitleList:
+        response.headers.update(auth_routes.NO_STORE)
+        return published_content.list_subtitle_segments(session.engine, course_id, video_id)
+
+    @router.get(
+        "/{course_id}/videos/{video_id}/chapters",
+        operation_id="listPublishedChapters",
+        summary="学生读取当前视频的章节目录",
+        responses=_CONTENT_LIST_RESPONSES,
+    )
+    def list_chapters(
+        course_id: UUID, video_id: UUID, response: Response, session: PublishedVideoSession,
+    ) -> published_content.PublishedChapterList:
+        response.headers.update(auth_routes.NO_STORE)
+        return published_content.list_chapters(session.engine, course_id, video_id)
+
+    @router.get(
+        "/{course_id}/videos/{video_id}/chapters/{chapter_id}/position",
+        operation_id="getPublishedChapterPosition",
+        summary="学生按章节 ID 查询最新可见起点",
+        description="仅本课学生可定位已发布视频的已确认章节。重新发布后返回同一章节的最新起点（秒）。",
+        responses={
+            **_VIDEO_READ_ERRORS,
+            200: {"description": "章节 ID 和最新起点", "headers": _NO_STORE_OPENAPI},
+            404: {
+                "model": auth_routes.ErrorResponse,
+                "description": "视频不可见（VIDEO_NOT_FOUND）或视频内没有可见的指定章节（TARGET_NOT_FOUND）",
+                "headers": _NO_STORE_OPENAPI,
+            },
+            409: {
+                "model": auth_routes.ErrorResponse,
+                "description": "章节起点或视频时长无效（INVALID_POSITION）",
+                "headers": _NO_STORE_OPENAPI,
+            },
+        },
+    )
+    def get_chapter_position(
+        course_id: UUID, video_id: UUID, chapter_id: UUID, response: Response, session: PublishedVideoSession,
+    ) -> published_content.PublishedChapterPosition:
+        response.headers.update(auth_routes.NO_STORE)
+        return published_content.get_chapter_position(session.engine, course_id, video_id, chapter_id)
 
     @router.get(
         "/{course_id}/videos/{video_id}/preview",
