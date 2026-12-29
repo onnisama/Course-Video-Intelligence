@@ -57,18 +57,17 @@ def resolve_password() -> str:
     return password
 
 
-def _validate(course_title: str, usernames: list[str], password: str) -> None:
+def _validate(course_title: str, usernames: list[str], password: str) -> list[str]:
     """在写入任何数据前完成全部校验，避免中途失败留下半成品账号。"""
     if not usernames:
         raise ValueError("至少需要一个教师账号。")
-    if len(set(usernames)) != len(usernames):
+    normalized = [auth.normalize_username(username) for username in usernames]
+    if len(set(normalized)) != len(normalized):
         raise ValueError("测试账号名不能重复。")
-    for username in usernames:
-        if not 1 <= len(username) <= auth.USERNAME_MAX_LENGTH:
-            raise ValueError(f"账号名长度应在 1 到 {auth.USERNAME_MAX_LENGTH} 个字符之间。")
     if not 1 <= len(password) <= auth.PASSWORD_MAX_LENGTH:
         raise ValueError(f"测试密码长度应在 1 到 {auth.PASSWORD_MAX_LENGTH} 个字符之间。")
     courses.normalize_course_title(course_title)
+    return normalized
 
 
 def seed(
@@ -82,11 +81,11 @@ def seed(
     usernames = [username for names in accounts.values() for username in names]
     if not accounts.get(CourseRole.TEACHER):
         raise ValueError("至少需要一个教师账号。")
-    _validate(course_title, usernames, password)
+    normalized_usernames = _validate(course_title, usernames, password)
 
     with engine.begin() as connection:
         existing = connection.execute(
-            sa.select(models.users.c.username).where(models.users.c.username.in_(usernames))
+            sa.select(models.users.c.username).where(models.users.c.username.in_(normalized_usernames))
         ).scalars().all()
         if existing:
             raise ValueError(f"测试账号已存在：{'、'.join(sorted(existing))}。")

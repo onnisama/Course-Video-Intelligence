@@ -123,37 +123,37 @@ digraph CourseVideoLogicalArchitecture {
     Volume [pos="123,75!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="124" ALIGN="LEFT"><FONT POINT-SIZE="15" COLOR="#195B97"><B>视频文件卷</B></FONT></TD></TR></TABLE>>];
     StorageKey [pos="300,75!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="268" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#172F49">video_data 挂载到 /app/media</FONT></TD></TR></TABLE>>];
 
-    // 进程内后台任务。FFmpeg 提取音频，外发前复核授权，处理后保留原视频。
+    // 进程内后台任务。提取音频，建连前、首包前、传输中及每次文本请求前复核授权，原视频留在本地。
     Media [pos="782,148!", shape=box, fixedsize=true, width=6.44444, height=2.88889, style="dashed", label="", color="#6EAB9D", penwidth=1.15];
     MediaHeader [pos="782,233.5!", shape=box, fixedsize=true, width=6.41667, height=0.48611, style="filled", label="", fillcolor="#E7F7F1", color="#E7F7F1", penwidth=0];
     MediaBar [pos="553,233.5!", shape=box, fixedsize=true, width=0.05556, height=0.48611, style="filled", label="", fillcolor="#006958", color="#006958", penwidth=0];
     MediaTitle [pos="782,234!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="432" ALIGN="LEFT"><FONT POINT-SIZE="18" COLOR="#172F49"><B>媒体处理 · 进程内后台任务</B></FONT></TD></TR></TABLE>>];
-    MediaRemark [pos="782,234!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="432" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#006958"><B>每次外发前复核授权</B></FONT></TD></TR></TABLE>>];
+    MediaRemark [pos="782,234!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="432" ALIGN="RIGHT"><FONT POINT-SIZE="14" COLOR="#006958"><B>外发前与传输中验权</B></FONT></TD></TR></TABLE>>];
     Extractor [pos="656,130!", shape=box, fixedsize=true, width=2.55556, height=1.97222, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
     Tool [pos="656,172!", label=<<FONT POINT-SIZE="17" COLOR="#006958"><B>本地处理</B></FONT>>];
     JobInput [pos="656,140!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">FFmpeg 提取音频和时长</FONT>>];
-    TempAudio [pos="656,114!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">按 25 秒分段，保留原视频</FONT>>];
+    TempAudio [pos="656,114!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">16 kHz 单声道 PCM16</FONT>>];
     KeepVideo [pos="656,88!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">任务结束清理临时音频</FONT>>];
     AsrCall [pos="895,171.5!", shape=box, fixedsize=true, width=2.91667, height=0.81944, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
     AsrStep [pos="895,184!", label=<<FONT POINT-SIZE="16" COLOR="#006958"><B>语音识别适配器</B></FONT>>];
-    AsrResult [pos="895,160!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">按分段和字数比例估算时间戳</FONT>>];
+    AsrResult [pos="895,160!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">按字词时间戳切分字幕</FONT>>];
     LlmCall [pos="895,89.5!", shape=box, fixedsize=true, width=2.91667, height=0.81944, style="filled", label="", fillcolor="#E0F6EF", color="#E0F6EF", penwidth=0];
     LlmStep [pos="895,102!", label=<<FONT POINT-SIZE="16" COLOR="#006958"><B>大语言模型适配器</B></FONT>>];
     LlmResult [pos="895,78!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">按字幕序号计算章节起止时间</FONT>>];
 
-    // #85 选型更新。两个模型均由同济平台提供，服务位于项目系统边界之外。
-    // 两次请求使用同一 DeepSeek API，先校正带序号的字幕，再根据校正稿生成章节与摘要。
+    // #99 选型调整。音频与字幕发往不同接收方，由后端适配器隔离。
+    // 校正可分批，分章只接收一次完整校正稿。
     Outside [pos="1285,148!", shape=box, fixedsize=true, width=3.36111, height=2.88889, style="filled", label="", fillcolor="#FFFFFF", color="#FFFFFF", penwidth=0];
     OutsideHeader [pos="1285,233.5!", shape=box, fixedsize=true, width=3.33333, height=0.48611, style="filled", label="", fillcolor="#E7F7F1", color="#E7F7F1", penwidth=0];
     OutsideBar [pos="1167,233.5!", shape=box, fixedsize=true, width=0.05556, height=0.48611, style="filled", label="", fillcolor="#006958", color="#006958", penwidth=0];
     OutsideFrame [pos="1285,148!", shape=box, fixedsize=true, width=3.36111, height=2.88889, style="dashed", label="", color="#6EAB9D", penwidth=1.15];
-    OutsideTitle [pos="1285,234!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="210" ALIGN="LEFT"><FONT POINT-SIZE="17" COLOR="#172F49"><B>同济大学人工智能服务平台</B></FONT></TD></TR></TABLE>>];
-    ASR [pos="1285,184!", label=<<FONT POINT-SIZE="18" COLOR="#006958"><B>Whisper API</B></FONT>>];
-    ASRDesc [pos="1285,158!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">逐段转写音频，返回文本</FONT>>];
+    OutsideTitle [pos="1285,234!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="210" ALIGN="LEFT"><FONT POINT-SIZE="17" COLOR="#172F49"><B>外部 AI 服务</B></FONT></TD></TR></TABLE>>];
+    ASR [pos="1285,184!", label=<<FONT POINT-SIZE="18" COLOR="#006958"><B>阿里云百炼</B></FONT>>];
+    ASRDesc [pos="1285,158!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">fun-asr-realtime</FONT>>];
     ExternalLine [pos="1285,130.5!", shape=box, fixedsize=true, width=2.91667, height=0.01389, style="filled", label="", fillcolor="#D4E0E9", color="#D4E0E9", penwidth=0];
-    LLM [pos="1285,108!", label=<<FONT POINT-SIZE="18" COLOR="#006958"><B>DeepSeek API</B></FONT>>];
-    Correction [pos="1285,84!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="172" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#006958"><B>第 1 次</B></FONT><FONT POINT-SIZE="14" COLOR="#172F49">　校正字幕文本</FONT></TD></TR></TABLE>>];
-    Chapters [pos="1285,62!", label=<<TABLE BORDER="0" CELLBORDER="0" CELLPADDING="0" CELLSPACING="0"><TR><TD WIDTH="172" ALIGN="LEFT"><FONT POINT-SIZE="14" COLOR="#006958"><B>第 2 次</B></FONT><FONT POINT-SIZE="14" COLOR="#172F49">　生成章节与摘要</FONT></TD></TR></TABLE>>];
+    LLM [pos="1285,108!", label=<<FONT POINT-SIZE="16" COLOR="#006958"><B>同济大学人工智能服务平台</B></FONT>>];
+    LlmModel [pos="1285,84!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">DeepSeek-V4.1-Flash</FONT>>];
+    LlmStages [pos="1285,62!", label=<<FONT POINT-SIZE="14" COLOR="#172F49">校正字幕后分章并生成摘要</FONT>>];
 
     // 浏览器、统一入口和应用之间的请求与响应。
     Web -> Gateway [color="#195B97", dir=forward, pos="e,121,564 121,603 121,589 121,578 121,572.5"];
@@ -182,13 +182,13 @@ digraph CourseVideoLogicalArchitecture {
     OriginMedia [pos="492,94!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>读取原视频</B></FONT>>];
     ReadMedia [pos="492,56!", label=<<FONT POINT-SIZE="13" COLOR="#006958"><B>open_media</B></FONT>>];
 
-    // 箭头按服务汇总请求与返回。每次调用前复核授权，只向 Whisper 发送音频，向 DeepSeek 发送编号字幕及必要参数。
+    // 箭头按接收方汇总。百炼只接收获准音频，学校平台只接收编号字幕及必要指令。
     Extractor -> AsrCall [color="#006958", dir=forward, pos="e,789,172 749,172 762,172 773,172 780.5,172"];
     AsrCall -> LlmCall [color="#006958", dir=forward, pos="e,895,120 895,141 895,136 895,131 895,128.5"];
     AsrCall -> ASR [color="#006958", dir=forward, pos="e,1163,187 1001,187 1077.2,187 1114.8,187 1154.5,187"];
-    Audio [pos="1106,201!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>音频片段</B></FONT>>];
+    Audio [pos="1106,201!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>PCM 音频流</B></FONT>>];
     ASR -> AsrCall [color="#006958", dir=forward, pos="e,1001,158 1163,158 1114.8,158 1077.2,158 1009.5,158"];
-    Subtitles [pos="1106,144!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>分段转写文本</B></FONT>>];
+    Subtitles [pos="1106,144!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>文本与字词时间</B></FONT>>];
     LlmCall -> LLM [color="#006958", dir=forward, pos="e,1163,105 1001,105 1077.2,105 1114.8,105 1154.5,105"];
     Text [pos="1106,119!", label=<<FONT POINT-SIZE="14" COLOR="#006958"><B>带序号的字幕</B></FONT>>];
     LLM -> LlmCall [color="#006958", dir=forward, pos="e,1001,75 1163,75 1114.8,75 1077.2,75 1009.5,75"];

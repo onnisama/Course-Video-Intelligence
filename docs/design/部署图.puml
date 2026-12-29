@@ -4,7 +4,7 @@ digraph CourseVideoDeployment {
     // 核对入口：deploy/README.md「自动发布到组员联调环境」、docker-compose.prod.yml 和 deploy/nginx.conf。
     // 组员联调用 loopback.yaml 将生产模板的 80:80 覆盖为 127.0.0.1:18081:80，通过 SSH 转发访问。
     // 依据 ADR-001，v0.2 的生成任务仍在后端进程内调度，FFmpeg 在 backend 容器内运行。
-    // #85 选型更新：后端通过 HTTPS 访问同济平台。连线表示网络通道，DeepSeek 的两次请求共用同一 API。
+    // #99 选型调整。后端通过 WSS 向百炼传输音频，通过 HTTPS 向学校平台发送编号字幕。
     // 与系统架构图使用同一套 PlantUML + Graphviz 布局。导出前将 GRAPHVIZ_DOT 指向支持 nop2 的 dot 可执行文件。
     // java "-Dfile.encoding=UTF-8" -jar plantuml.jar -charset UTF-8 -tpng 部署图.puml
     graph [layout=nop2, charset="UTF-8", bgcolor="white", dpi=152, pad=0, margin=0, outputorder=nodesfirst];
@@ -138,29 +138,28 @@ digraph CourseVideoDeployment {
     // 共用后端存储和网络，外发仅包含获授权的音频或字幕文本及必要参数。
     $box("Generation",420,422,590,146,$greenEdge,$greenBG,"filled,dashed")
     $text("TaskName",568,447,16,$green,"<B>进程内后台任务</B>")
-    $text("Transcode",568,478,14,$navy,"FFmpeg 提取音频，按 25 秒分段")
-    $text("Consent",568,505,14,$navy,"每次外发前复核授权")
+    $text("Transcode",568,478,14,$navy,"FFmpeg 提取 16 kHz 单声道 PCM16")
+    $text("Consent",568,505,14,$navy,"外发前及流式传输中复核授权")
     $text("Save",568,532,14,$navy,"整批写入结果并回报批次")
     $bar("AdapterSep",715,437,1,116,"#A3D4C7")
     $bar("AdapterRule",733,495,260,1,"#A3D4C7")
     $text("SpeechAdapter",863,443,16,$green,"<B>语音识别适配器</B>")
-    $text("SpeechWork",863,470,14,$navy,"按分段位置和字数比例估算时间戳")
+    $text("SpeechWork",863,470,14,$navy,"按字词时间戳断句并换算到视频时间轴")
     $text("LlmAdapter",863,521,16,$green,"<B>大语言模型适配器</B>")
-    $text("LlmWork",863,548,14,$navy,"先请求字幕校正，再请求分章与摘要")
+    $text("LlmWork",863,548,14,$navy,"逐批校正字幕，再按完整校正稿分章")
 
-    // 第三方服务在主机边界以外。ASR 使用学校平台 Whisper，LLM 使用学校平台 DeepSeek-V4.1-Flash（见 ADR-001 §7.1）。
-    // 两项服务均由同济平台提供，只有后端访问。Whisper 接收音频，DeepSeek 接收带序号的字幕文本。
+    // 外部服务位于主机边界之外。音频与字幕分流，两套凭据仅由后端读取。
     $box("External",1164,374,242,208,$greenEdge,"#FFFFFF","dashed")
-    $head("External",1165,375,240,"同济大学人工智能服务平台","",$green,"#E7F7F1",17)
-    $text("AsrName",1285,443,18,$green,"<B>Whisper API</B>")
-    $text("AsrModel",1285,471,14,$navy,"whisper-large-v3-turbo")
+    $head("External",1165,375,240,"外部 AI 服务","",$green,"#E7F7F1",17)
+    $text("AsrName",1285,443,17,$green,"<B>阿里云百炼 · 北京</B>")
+    $text("AsrModel",1285,471,14,$navy,"fun-asr-realtime")
     $bar("ProviderRule",1180,495,210,1,$light)
-    $text("LlmName",1285,521,18,$green,"<B>DeepSeek API</B>")
-    $text("LlmRole",1285,549,14,$navy,"字幕校正、分章与摘要生成")
+    $text("LlmName",1285,521,16,$green,"<B>同济大学人工智能服务平台</B>")
+    $text("LlmRole",1285,549,14,$navy,"DeepSeek-V4.1-Flash")
     $link("SpeechAdapter","AsrName",1011,445,1163,445,"forward",$green)
-    $text("Audio",1106,431,14,$green,"<B>HTTPS · 音频</B>")
+    $text("Audio",1106,431,14,$green,"<B>WSS · 音频流</B>")
     $link("AsrName","SpeechAdapter",1163,469,1011,469,"forward",$green)
-    $text("Transcript",1106,483,14,$green,"<B>分段转写文本</B>")
+    $text("Transcript",1106,483,14,$green,"<B>文本与字词时间</B>")
     $link("LlmAdapter","LlmName",1011,524,1163,524,"forward",$green)
     $text("CaptionText",1106,509,14,$green,"<B>HTTPS · 字幕</B>")
     $link("LlmName","LlmAdapter",1163,548,1011,548,"forward",$green)

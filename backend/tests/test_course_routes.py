@@ -129,7 +129,7 @@ def test_create_course_requires_same_origin(client, engine):
     assert response.json() == {"detail": {"code": "ORIGIN_FORBIDDEN"}}
 
 
-@pytest.mark.parametrize("title", ["", "   ", "长" * 201])
+@pytest.mark.parametrize("title", ["", "   ", "长" * 201, "A\x00B", "\x00", " \x00 "])
 def test_create_course_rejects_invalid_title(client, engine, title):
     teacher = add_user(engine, "teacher-a", can_create_course=True)
     sign_in(client, engine, teacher)
@@ -339,16 +339,18 @@ def test_update_course_rejects_teacher_of_another_course(client, engine):
     assert response.json() == {"detail": {"code": "FORBIDDEN"}}
 
 
-@pytest.mark.parametrize("title", ["", "   ", "长" * 201])
+@pytest.mark.parametrize("title", ["", "   ", "长" * 201, "A\x00B", "\x00", " \x00 "])
 def test_update_course_rejects_invalid_title(client, engine, title):
     teacher = add_user(engine, "teacher-a", can_create_course=True)
     course_id = add_course(engine, teacher)
+    original_title = courses.get_course(engine, course_id).title
     sign_in(client, engine, teacher)
 
     response = client.patch(f"/api/courses/{course_id}", headers={"Origin": ORIGIN}, json={"title": title})
 
     assert response.status_code == 422
     assert response.json() == {"detail": {"code": "INVALID_REQUEST"}}
+    assert courses.get_course(engine, course_id).title == original_title
 
 
 def test_update_course_rejects_invalid_course_id(client, engine):

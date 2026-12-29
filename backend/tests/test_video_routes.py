@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from secrets import token_urlsafe
 from subprocess import CompletedProcess
+from threading import BoundedSemaphore
 from uuid import UUID, uuid4
 
 from fastapi import Request
@@ -25,6 +26,8 @@ _CORRUPT_MEDIA = b"corrupt mp4 fixture"
 _CORRUPT_FRAGMENTED_MEDIA = b"corrupt fmp4 fixture"
 _SHORT_MP4 = _MEDIA[:-1]
 _SHORT_FRAGMENT = _FRAGMENTED_MEDIA[:-1]
+_BAD_AUDIO = b"bad aac payload"
+_BAD_VIDEO = b"bad h264 payload"
 _MEDIA_REPORTS = {
     _MEDIA: mp4_probe_report(),
     _FRAGMENTED_MEDIA: mp4_probe_report(fragmented=True),
@@ -33,6 +36,8 @@ _MEDIA_REPORTS = {
     _CORRUPT_FRAGMENTED_MEDIA: mp4_probe_report(fragmented=True, packet_flags="_C"),
     _SHORT_MP4: mp4_probe_report(),
     _SHORT_FRAGMENT: mp4_probe_report(fragmented=True),
+    _BAD_AUDIO: mp4_probe_report(),
+    _BAD_VIDEO: mp4_probe_report(),
 }
 
 
@@ -57,8 +62,12 @@ def upload(engine, monkeypatch, tmp_path):
     monkeypatch.setenv("AUTH_COOKIE_NAME", "fixture_video_session")
     monkeypatch.setattr(auth_routes, "_auth_engine", lambda: engine)
 
-    def probe(command, *, stdout, stderr, **kwargs):
-        media = Path(command[-1]).read_bytes()
+    def check_media(command, *, stdout, stderr, **kwargs):
+        media = Path(command[command.index("-i") + 1]).read_bytes()
+        if "-xerror" in command:
+            if media == _BAD_VIDEO:
+                stderr.write(b"[h264] co located POCs unavailable\n")
+            return CompletedProcess(command, 1 if media == _BAD_AUDIO else 0)
         report = _MEDIA_REPORTS.get(media)
         if report is None:
             return CompletedProcess(command, 1)
@@ -69,7 +78,7 @@ def upload(engine, monkeypatch, tmp_path):
             stderr.write("[mov,mp4,m4a,3gp,3g2,mj2 @ 0x123] [warning] Packet corrupt (stream = 1, dts = 431104).\n")
         return CompletedProcess(command, 0)
 
-    monkeypatch.setattr(video_upload.subprocess, "run", probe)
+    monkeypatch.setattr(video_upload.subprocess, "run", check_media)
     password = token_urlsafe(24)
     teacher = auth.create_account(engine, "fixture-video-teacher", password)
     permissions.grant_course_creation_permission(engine, teacher.id)
@@ -189,8 +198,16 @@ def test_small_unsupported_media_returns_415(engine, upload):
 
 
 @pytest.mark.parametrize(
-    "media", [_TRUNCATED_MEDIA, _CORRUPT_MEDIA, _CORRUPT_FRAGMENTED_MEDIA, _SHORT_MP4, _SHORT_FRAGMENT],
-    ids=["missing-packets", "corrupt-mp4-packet", "corrupt-fragmented-mp4-packet", "short-mp4", "short-fragment"],
+    "media",
+    [
+        pytest.param(_TRUNCATED_MEDIA, id="missing-packets"),
+        pytest.param(_CORRUPT_MEDIA, id="corrupt-mp4-packet"),
+        pytest.param(_CORRUPT_FRAGMENTED_MEDIA, id="corrupt-fragmented-mp4-packet"),
+        pytest.param(_SHORT_MP4, id="short-mp4"),
+        pytest.param(_SHORT_FRAGMENT, id="short-fragment"),
+        pytest.param(_BAD_AUDIO, id="aac-decode-failure"),
+        pytest.param(_BAD_VIDEO, id="h264-error-with-zero-exit"),
+    ],
 )
 def test_damaged_mp4_is_rejected_without_a_file_or_list_record(engine, upload, media):
     _sign_in(upload, upload.teacher.username)
@@ -203,6 +220,43 @@ def test_damaged_mp4_is_rejected_without_a_file_or_list_record(engine, upload, m
     }
     _assert_no_upload(engine, upload)
     assert upload.client.get(upload.url).json() == {"items": []}
+
+
+@pytest.mark.parametrize("tool", ["ffprobe", "ffmpeg"])
+@pytest.mark.parametrize(
+    ("returncode", "diagnostics"),
+    [
+        pytest.param(-9, "", id="killed"),
+        pytest.param(1, "[error] Processing failed\n[error] Cannot allocate memory\n", id="out-of-memory"),
+    ],
+)
+def test_media_tool_failure_returns_503_and_allows_retry(
+    engine, upload, monkeypatch, tool, returncode, diagnostics,
+):
+    _sign_in(upload, upload.teacher.username)
+    key = str(uuid4())
+    monkeypatch.setattr(video_upload, "_MEDIA_CHECK_SLOTS", BoundedSemaphore(1))
+    check_media = video_upload.subprocess.run
+
+    def fail_tool(command, *, stderr, **kwargs):
+        decoding = "-xerror" in command
+        if decoding != (tool == "ffmpeg"):
+            return check_media(command, stderr=stderr, **kwargs)
+        stderr.write(diagnostics.encode() if decoding else diagnostics)
+        return CompletedProcess(command, returncode)
+
+    with monkeypatch.context() as failure:
+        failure.setattr(video_upload.subprocess, "run", fail_tool)
+        response = _send_video(upload, idempotency_key=key)
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": "VIDEO_SERVICE_UNAVAILABLE"}}
+    _assert_no_upload(engine, upload)
+
+    # 复用同一个校验名额和幂等键，工具恢复后应能正常上传。
+    retried = _send_video(upload, idempotency_key=key)
+    assert retried.status_code == 201
+    assert upload.client.get(upload.url).json() == {"items": [retried.json()]}
 
 
 def test_supported_file_over_limit_returns_413(engine, upload, monkeypatch):

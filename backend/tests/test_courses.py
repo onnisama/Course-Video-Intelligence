@@ -17,16 +17,25 @@ ACTION_MATRIX = [
     (CourseRole.TEACHER, CourseAction.MANAGE_MEMBERS, True),
     (CourseRole.TEACHER, CourseAction.VIDEO_UPLOAD, True),
     (CourseRole.TEACHER, CourseAction.VIDEO_VIEW_UPLOADED, True),
+    (CourseRole.TEACHER, CourseAction.VIDEO_PREVIEW, True),
+    (CourseRole.TEACHER, CourseAction.CONTENT_REVIEW, True),
+    (CourseRole.TEACHER, CourseAction.CONTENT_PUBLISH, True),
     (CourseRole.TEACHER, CourseAction.VIDEO_PLAY_PUBLISHED, False),
     (CourseRole.TA, CourseAction.EDIT_COURSE, False),
     (CourseRole.TA, CourseAction.MANAGE_MEMBERS, False),
     (CourseRole.TA, CourseAction.VIDEO_UPLOAD, False),
     (CourseRole.TA, CourseAction.VIDEO_VIEW_UPLOADED, True),
+    (CourseRole.TA, CourseAction.VIDEO_PREVIEW, True),
+    (CourseRole.TA, CourseAction.CONTENT_REVIEW, True),
+    (CourseRole.TA, CourseAction.CONTENT_PUBLISH, False),
     (CourseRole.TA, CourseAction.VIDEO_PLAY_PUBLISHED, False),
     (CourseRole.STUDENT, CourseAction.EDIT_COURSE, False),
     (CourseRole.STUDENT, CourseAction.MANAGE_MEMBERS, False),
     (CourseRole.STUDENT, CourseAction.VIDEO_UPLOAD, False),
     (CourseRole.STUDENT, CourseAction.VIDEO_VIEW_UPLOADED, False),
+    (CourseRole.STUDENT, CourseAction.VIDEO_PREVIEW, False),
+    (CourseRole.STUDENT, CourseAction.CONTENT_REVIEW, False),
+    (CourseRole.STUDENT, CourseAction.CONTENT_PUBLISH, False),
     (CourseRole.STUDENT, CourseAction.VIDEO_PLAY_PUBLISHED, True),
 ]
 
@@ -139,7 +148,7 @@ def test_granted_teacher_can_create_course_with_membership(engine):
     assert roles == [CourseRole.TEACHER.value]
 
 
-@pytest.mark.parametrize("title", ["", "   ", "长" * 201])
+@pytest.mark.parametrize("title", ["", "   ", "长" * 201, "A\x00B", "\x00"])
 def test_create_course_rejects_invalid_title(engine, title):
     teacher = add_user(engine, "fixture-teacher", can_create_course=True)
 
@@ -147,6 +156,17 @@ def test_create_course_rejects_invalid_title(engine, title):
         courses.create_course(engine, teacher.id, title)
     with engine.connect() as connection:
         assert connection.execute(sa.select(sa.func.count()).select_from(models.courses)).scalar_one() == 0
+
+
+@pytest.mark.parametrize("title", ["", "   ", "长" * 201, "A\x00B", "\x00"])
+def test_rename_course_rejects_invalid_title(engine, title):
+    teacher = add_user(engine, "fixture-teacher", can_create_course=True)
+    course_id = add_course(engine, teacher)
+    original_title = courses.get_course(engine, course_id).title
+
+    with pytest.raises(ValueError, match="课程名称"):
+        courses.rename_course(engine, course_id, title)
+    assert courses.get_course(engine, course_id).title == original_title
 
 
 def test_grant_updates_existing_membership_instead_of_duplicating(engine):

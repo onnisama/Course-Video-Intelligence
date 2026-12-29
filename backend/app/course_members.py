@@ -86,13 +86,7 @@ def list_course_members(engine: Engine, course_id: UUID) -> list[CourseMemberRec
 
 def lookup_active_user_by_username(engine: Engine, username: str) -> auth.UserIdentity:
     """精确查找活跃账号，仅返回最小身份信息。"""
-    if not isinstance(username, str):
-        raise ValueError("账号名必须是字符串。")
-    normalized = username.strip()
-    if not 1 <= len(normalized) <= models.USERNAME_MAX_LENGTH:
-        raise ValueError(f"账号名长度应在 1 到 {models.USERNAME_MAX_LENGTH} 个字符之间。")
-    if "\x00" in normalized:
-        raise ValueError("账号名包含非法字符。")
+    normalized = auth.normalize_username(username)
 
     query = sa.select(models.users.c.id, models.users.c.username).where(
         models.users.c.username == normalized,

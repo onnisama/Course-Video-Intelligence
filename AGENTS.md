@@ -4,6 +4,7 @@
 
 - 从 [README.md](README.md) 了解项目范围、用户角色和当前方案。实施前以实际代码、配置、依赖和团队决策核实技术选型。
 - 阅读与任务直接相关的文档。修改前后端、API、媒体处理、数据库或相关测试前，先读[工程实现规范](docs/engineering-guidelines.md)对应章节。课程交付清单、推荐目录和协作流程见[项目实施与协作说明](docs/project-implementation.md)。
+- 前端页面须复用全站 Design Tokens 与顶栏布局壳子。
 
 ## 开始任务
 
