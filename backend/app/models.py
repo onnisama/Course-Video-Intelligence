@@ -8,6 +8,15 @@ from sqlalchemy.dialects import postgresql
 
 USERNAME_MAX_LENGTH = 128
 COURSE_TITLE_MAX_LENGTH = 200
+FEEDBACK_CONTENT_MAX_LENGTH = 200
+# 与 Python str.isspace()/str.strip() 完全一致的全部 29 个 Unicode 空白码位。
+UNICODE_WHITESPACE_CODEPOINTS = (
+    9, 10, 11, 12, 13, 28, 29, 30, 31, 32, 133, 160, 5760,
+    8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202,
+    8232, 8233, 8239, 8287, 12288,
+)
+_PG_UNICODE_WHITESPACE_SQL = " || ".join(f"chr({cp})" for cp in UNICODE_WHITESPACE_CODEPOINTS)
+_SQLITE_UNICODE_WHITESPACE_SQL = f"char({', '.join(str(cp) for cp in UNICODE_WHITESPACE_CODEPOINTS)})"
 
 metadata = sa.MetaData()
 
@@ -300,4 +309,84 @@ revision_logs = sa.Table(
     sa.Index("ix_revision_logs_segment_id", "segment_id", "operated_at"),
     sa.Index("ix_revision_logs_chapter_id", "chapter_id", "operated_at"),
     sa.Index("ix_revision_logs_operator_id", "operator_id", "operated_at"),
+)
+
+error_feedbacks = sa.Table(
+    "error_feedbacks",
+    metadata,
+    sa.Column("feedback_id", sa.Uuid(), primary_key=True),
+    sa.Column(
+        "segment_id",
+        sa.Uuid(),
+        sa.ForeignKey(
+            "subtitle_segments.segment_id",
+            name="fk_error_feedbacks_segment_id",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+    ),
+    sa.Column(
+        "chapter_id",
+        sa.Uuid(),
+        sa.ForeignKey(
+            "chapters.chapter_id",
+            name="fk_error_feedbacks_chapter_id",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+    ),
+    sa.Column(
+        "submitted_by",
+        sa.Uuid(),
+        sa.ForeignKey("users.id", name="fk_error_feedbacks_submitted_by"),
+        nullable=False,
+    ),
+    sa.Column("content", sa.Text(), nullable=False),
+    sa.Column("status", sa.Text(), server_default="pending", nullable=False),
+    sa.Column("submitted_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column(
+        "handled_by",
+        sa.Uuid(),
+        sa.ForeignKey("users.id", name="fk_error_feedbacks_handled_by"),
+        nullable=True,
+    ),
+    sa.Column("handled_at", sa.DateTime(timezone=True), nullable=True),
+    sa.CheckConstraint(
+        "(CASE WHEN segment_id IS NOT NULL THEN 1 ELSE 0 END"
+        " + CASE WHEN chapter_id IS NOT NULL THEN 1 ELSE 0 END) = 1",
+        name="ck_error_feedbacks_target",
+    ),
+    sa.CheckConstraint(
+        f"length(btrim(content, {_PG_UNICODE_WHITESPACE_SQL})) BETWEEN 1 AND {FEEDBACK_CONTENT_MAX_LENGTH}",
+        name="ck_error_feedbacks_content",
+    ).ddl_if(dialect="postgresql"),
+    sa.CheckConstraint(
+        f"length(trim(content, {_SQLITE_UNICODE_WHITESPACE_SQL})) BETWEEN 1 AND {FEEDBACK_CONTENT_MAX_LENGTH}",
+        name="ck_error_feedbacks_content",
+    ).ddl_if(dialect="sqlite"),
+    sa.CheckConstraint("status IN ('pending', 'handled')", name="ck_error_feedbacks_status"),
+    sa.CheckConstraint(
+        "(status = 'pending' AND handled_by IS NULL AND handled_at IS NULL)"
+        " OR (status = 'handled' AND handled_by IS NOT NULL AND handled_at IS NOT NULL)",
+        name="ck_error_feedbacks_handling",
+    ),
+    sa.Index(
+        "uq_error_feedbacks_pending_segment",
+        "submitted_by",
+        "segment_id",
+        unique=True,
+        postgresql_where=sa.text("status = 'pending' AND segment_id IS NOT NULL"),
+        sqlite_where=sa.text("status = 'pending' AND segment_id IS NOT NULL"),
+    ),
+    sa.Index(
+        "uq_error_feedbacks_pending_chapter",
+        "submitted_by",
+        "chapter_id",
+        unique=True,
+        postgresql_where=sa.text("status = 'pending' AND chapter_id IS NOT NULL"),
+        sqlite_where=sa.text("status = 'pending' AND chapter_id IS NOT NULL"),
+    ),
+    sa.Index("ix_error_feedbacks_segment_id", "segment_id", "submitted_at"),
+    sa.Index("ix_error_feedbacks_chapter_id", "chapter_id", "submitted_at"),
+    sa.Index("ix_error_feedbacks_status_submitted_at", "status", "submitted_at", "feedback_id"),
 )

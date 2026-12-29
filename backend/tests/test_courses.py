@@ -21,6 +21,7 @@ ACTION_MATRIX = [
     (CourseRole.TEACHER, CourseAction.CONTENT_REVIEW, True),
     (CourseRole.TEACHER, CourseAction.CONTENT_PUBLISH, True),
     (CourseRole.TEACHER, CourseAction.VIDEO_PLAY_PUBLISHED, False),
+    (CourseRole.TEACHER, CourseAction.FEEDBACK_SUBMIT, False),
     (CourseRole.TA, CourseAction.EDIT_COURSE, False),
     (CourseRole.TA, CourseAction.MANAGE_MEMBERS, False),
     (CourseRole.TA, CourseAction.VIDEO_UPLOAD, False),
@@ -29,6 +30,7 @@ ACTION_MATRIX = [
     (CourseRole.TA, CourseAction.CONTENT_REVIEW, True),
     (CourseRole.TA, CourseAction.CONTENT_PUBLISH, False),
     (CourseRole.TA, CourseAction.VIDEO_PLAY_PUBLISHED, False),
+    (CourseRole.TA, CourseAction.FEEDBACK_SUBMIT, False),
     (CourseRole.STUDENT, CourseAction.EDIT_COURSE, False),
     (CourseRole.STUDENT, CourseAction.MANAGE_MEMBERS, False),
     (CourseRole.STUDENT, CourseAction.VIDEO_UPLOAD, False),
@@ -37,6 +39,7 @@ ACTION_MATRIX = [
     (CourseRole.STUDENT, CourseAction.CONTENT_REVIEW, False),
     (CourseRole.STUDENT, CourseAction.CONTENT_PUBLISH, False),
     (CourseRole.STUDENT, CourseAction.VIDEO_PLAY_PUBLISHED, True),
+    (CourseRole.STUDENT, CourseAction.FEEDBACK_SUBMIT, True),
 ]
 
 

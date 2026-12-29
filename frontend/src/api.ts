@@ -26,6 +26,63 @@ export interface CourseMember {
   updatedAt: string
 }
 
+export type FeedbackTargetType = 'subtitle_segment' | 'chapter'
+export type FeedbackStatus = 'pending' | 'handled'
+export type FeedbackStatusFilter = FeedbackStatus | 'all'
+
+export interface CourseFeedbackItem {
+  feedbackId: string
+  targetType: FeedbackTargetType
+  targetId: string
+  videoId: string
+  videoTitle: string
+  targetExcerpt: string
+  content: string
+  status: FeedbackStatus
+  submittedBy: string
+  submittedAt: string
+  handledBy: string | null
+  handledAt: string | null
+}
+
+export interface CourseFeedbackList {
+  items: CourseFeedbackItem[]
+  page: number
+  pageSize: number
+  total: number
+  pendingTotal: number
+}
+
+export interface CourseFeedbackQuery {
+  status?: FeedbackStatusFilter
+  targetType?: FeedbackTargetType | null
+  videoId?: string | null
+  page?: number
+  pageSize?: number
+}
+
+export interface SubmitCourseFeedbackInput {
+  targetType: FeedbackTargetType
+  targetId: string
+  content: string
+}
+
+export interface CourseFeedbackCreated {
+  feedbackId: string
+  targetType: FeedbackTargetType
+  targetId: string
+  content: string
+  status: 'pending'
+  submittedAt: string
+}
+
+export interface CourseFeedbackHandled {
+  feedbackId: string
+  status: 'handled'
+  handledBy: string
+  handledAt: string
+}
+
 export type VideoStatus = 'draft' | 'pending_review' | 'published'
 
 export interface CourseVideo {
@@ -372,6 +429,183 @@ export async function grantCourseMember(
 
 export async function revokeCourseMember(courseId: string, userId: string): Promise<void> {
   await request(`${courseMembersPath(courseId)}/${encodeURIComponent(userId)}`, { method: 'DELETE' })
+}
+
+function isFeedbackTargetType(value: unknown): value is FeedbackTargetType {
+  return value === 'subtitle_segment' || value === 'chapter'
+}
+
+function isFeedbackStatus(value: unknown): value is FeedbackStatus {
+  return value === 'pending' || value === 'handled'
+}
+
+function isIsoTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value))
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function courseFeedbackPath(courseId: string): string {
+  if (!isResourceId(courseId)) throw new ApiError(422, 'INVALID_REQUEST')
+  return `/courses/${courseId}/feedback`
+}
+
+function readCourseFeedbackItem(payload: unknown): CourseFeedbackItem {
+  if (!isRecord(payload)) throw new Error('无法识别错误反馈响应')
+  const {
+    feedback_id,
+    target_type,
+    target_id,
+    video_id,
+    video_title,
+    target_excerpt,
+    content,
+    status,
+    submitted_by,
+    submitted_at,
+    handled_by,
+    handled_at,
+  } = payload
+  if (
+    !isResourceId(feedback_id) ||
+    !isFeedbackTargetType(target_type) ||
+    !isResourceId(target_id) ||
+    !isResourceId(video_id) ||
+    typeof video_title !== 'string' ||
+    typeof target_excerpt !== 'string' ||
+    typeof content !== 'string' ||
+    !isFeedbackStatus(status) ||
+    typeof submitted_by !== 'string' || !submitted_by ||
+    !isIsoTimestamp(submitted_at)
+  ) {
+    throw new Error('无法识别错误反馈响应')
+  }
+  const validHandling = status === 'pending'
+    ? handled_by === null && handled_at === null
+    : typeof handled_by === 'string' && handled_by.length > 0 && isIsoTimestamp(handled_at)
+  if (!validHandling) throw new Error('无法识别错误反馈处理状态')
+  return {
+    feedbackId: feedback_id,
+    targetType: target_type,
+    targetId: target_id,
+    videoId: video_id,
+    videoTitle: video_title,
+    targetExcerpt: target_excerpt,
+    content,
+    status,
+    submittedBy: submitted_by,
+    submittedAt: submitted_at,
+    handledBy: handled_by as string | null,
+    handledAt: handled_at as string | null,
+  }
+}
+
+export async function listCourseFeedback(
+  courseId: string,
+  query: CourseFeedbackQuery = {},
+  signal?: AbortSignal,
+): Promise<CourseFeedbackList> {
+  const params = new URLSearchParams()
+  if (query.status) params.set('status', query.status)
+  if (query.targetType) params.set('target_type', query.targetType)
+  if (query.videoId) {
+    if (!isResourceId(query.videoId)) throw new ApiError(422, 'INVALID_REQUEST')
+    params.set('video_id', query.videoId)
+  }
+  if (query.page !== undefined) params.set('page', String(query.page))
+  if (query.pageSize !== undefined) params.set('page_size', String(query.pageSize))
+  const suffix = params.toString() ? `?${params.toString()}` : ''
+  const response = await request(`${courseFeedbackPath(courseId)}${suffix}`, { cache: 'no-store', signal })
+  const payload: unknown = await response.json()
+  if (
+    !isRecord(payload) ||
+    !Array.isArray(payload.items) ||
+    !isNonNegativeInt(payload.page) || payload.page < 1 ||
+    !isNonNegativeInt(payload.page_size) || payload.page_size < 1 ||
+    !isNonNegativeInt(payload.total) ||
+    !isNonNegativeInt(payload.pending_total)
+  ) {
+    throw new Error('无法识别错误反馈列表响应')
+  }
+  return {
+    items: payload.items.map(readCourseFeedbackItem),
+    page: payload.page,
+    pageSize: payload.page_size,
+    total: payload.total,
+    pendingTotal: payload.pending_total,
+  }
+}
+
+export async function submitCourseFeedback(
+  courseId: string,
+  input: SubmitCourseFeedbackInput,
+  signal?: AbortSignal,
+): Promise<CourseFeedbackCreated> {
+  if (!isResourceId(input.targetId)) throw new ApiError(422, 'INVALID_REQUEST')
+  const response = await request(courseFeedbackPath(courseId), {
+    method: 'POST',
+    cache: 'no-store',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      target_type: input.targetType,
+      target_id: input.targetId,
+      content: input.content,
+    }),
+  })
+  const payload: unknown = await response.json()
+  if (
+    !isRecord(payload) ||
+    !isResourceId(payload.feedback_id) ||
+    !isFeedbackTargetType(payload.target_type) ||
+    !isResourceId(payload.target_id) ||
+    typeof payload.content !== 'string' ||
+    payload.status !== 'pending' ||
+    !isIsoTimestamp(payload.submitted_at)
+  ) {
+    throw new Error('无法识别错误反馈提交响应')
+  }
+  return {
+    feedbackId: payload.feedback_id,
+    targetType: payload.target_type,
+    targetId: payload.target_id,
+    content: payload.content,
+    status: 'pending',
+    submittedAt: payload.submitted_at,
+  }
+}
+
+export async function handleCourseFeedback(
+  courseId: string,
+  feedbackId: string,
+  signal?: AbortSignal,
+): Promise<CourseFeedbackHandled> {
+  if (!isResourceId(feedbackId)) throw new ApiError(422, 'INVALID_REQUEST')
+  const response = await request(`${courseFeedbackPath(courseId)}/${feedbackId}`, {
+    method: 'PATCH',
+    cache: 'no-store',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: 'handled' }),
+  })
+  const payload: unknown = await response.json()
+  if (
+    !isRecord(payload) ||
+    !isResourceId(payload.feedback_id) ||
+    payload.status !== 'handled' ||
+    typeof payload.handled_by !== 'string' || !payload.handled_by ||
+    !isIsoTimestamp(payload.handled_at)
+  ) {
+    throw new Error('无法识别错误反馈处理响应')
+  }
+  return {
+    feedbackId: payload.feedback_id,
+    status: 'handled',
+    handledBy: payload.handled_by,
+    handledAt: payload.handled_at,
+  }
 }
 
 /** 同源审核与生成请求共用登录会话和错误解析。 */

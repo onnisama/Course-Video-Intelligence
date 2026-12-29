@@ -146,7 +146,7 @@ onBeforeUnmount(() => {
   requests.abort()
 })
 
-defineExpose({ count, loading, refreshVideos, uploading, accessDenied, uploadNotice, uploadError, focusUpload })
+defineExpose({ videos, count, loading, refreshVideos, uploading, accessDenied, uploadNotice, uploadError, focusUpload })
 </script>
 
 <template>

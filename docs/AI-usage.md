@@ -815,6 +815,48 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 采纳。
 - **修改或拒绝说明：** 保留管理员审批和服务器摘要检查，新增的路由排障步骤由管理员执行。
 
+##### AI-A-040｜v0.3 课内字幕检索与上下文后端实现及测试（#28、#30、#33）
+
+- **日期：** 2026-12-28
+- **项目阶段：** v0.3 检索后端开发与测试
+- **AI 工具及模型：** DeepSeek Harness
+- **使用目的：** 按 `#28`、`#30`、`#33` 和接口设计 §5.1，在 `dev@fe5847d` 的新分支实现学生课内字幕检索与命中上下文后端，补齐课程权限、已发布与已确认过滤、字面量匹配、分页、上下文邻接查询、OpenAPI 契约和自动化测试。
+- **输入内容摘要：** `dev@fe5847d` 的模型、权限、视频/审核路由与测试夹具，`#28`、`#30`、`#33`、`#27`，接口设计 §5.1、测试计划 `V3-01`/`V3-03`/`ADV-06`，以及现有 `processing_authorization`、`content_review`、`video_routes` 实现（不含密钥、真实课程媒体或未授权数据）。
+- **AI 产出：** 新增 `backend/app/subtitle_search.py`（检索与上下文服务、`SearchError`、响应模型、字面量关键词转义与时间转换）和 `backend/app/search_routes.py`（学生 `video:play_published` 权限、错误映射、禁缓存路由），在 `backend/app/main.py` 注册；新增 `backend/tests/test_subtitle_search.py` 与 `backend/tests/test_subtitle_search_postgres.py`；在 `docs/design/openapi.yaml` 补充两个接口路径、`SegmentId` 参数、检索/上下文 Schema 与错误响应；在 `docs/design/接口设计说明.md` §5.1 明确上下文 404/503 错误码及关键词按字面量、不区分大小写匹配。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 人工审核确认课内字幕检索与上下文后端完整实现，功能完备。
+- **验证方式与结果：** 新增 28 项 SQLite/HTTP 测试全部通过；后端非 PostgreSQL 全量 `757 passed, 50 deselected, 6 subtests passed`；隔离 PostgreSQL 17.12 全量 `50 passed`（含新增 3 项真实 PG 检索/上下文用例）；`python ../docs/design/check_openapi.py` 输出 `openapi.yaml: OK`。另用隔离 PostgreSQL 构造 16 个视频、10,000 条字幕做检索预跑：20 并发、1,000 次请求，P50 20.4 ms、P95 29.4 ms、P99 42.0 ms、最大 1,303.4 ms；该预跑不替代 `#33` 三轮压测基线。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 关键词使用 `ILIKE` 并转义 `%`、`_`、`\` 后按字面量匹配；上下文按最新 `start_seconds, sequence_no` 取邻项，不按 `sequence_no ± 1` 硬算；本次未新增数据库迁移或索引，现有索引与 10,000 条预跑结果满足当前阶段需要，正式三轮压测与生成干扰对照仍按 `#33` 由 D 组织验收。
+
+##### AI-A-041｜检索与上下文评审修复：并发一致性与错误码（#28、#30、#33）
+
+- **日期：** 2026-12-28
+- **项目阶段：** v0.3 检索后端评审修复
+- **AI 工具及模型：** DeepSeek Harness
+- **使用目的：** 按 C 在 PR #120 的 requested changes，修复检索命中总数与分页结果在并发修订时不一致、上下文在重审期间可能返回尚未发布修订稿的问题，并统一搜索与上下文在权限查询阶段数据库不可用时的 503 错误码。
+- **输入内容摘要：** PR #120 评审意见与复现步骤、`backend/app/subtitle_search.py`、`backend/app/search_routes.py`、现有 SQLite/PostgreSQL 测试及接口设计 §5.1；测试仅使用合成账号、合成视频与隔离 PostgreSQL。
+- **AI 产出：** 检索改为单条 CTE SQL 同时返回总数与当前页（超出末页仍返回正确总数）；上下文改为单条 `videos LEFT OUTER JOIN subtitle_segments` 查询同时完成发布状态校验和邻项读取；`RetrievalRoute` 在权限查询数据库异常时按搜索/上下文分别返回 `COURSE_UNAVAILABLE` / `VIDEO_SERVICE_UNAVAILABLE`；新增权限异常错误码测试及两项真实 PostgreSQL 并发回归测试。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 按评审意见修改，人工补充测试。
+- **验证方式与结果：** 新增 SQLite/HTTP 测试 29 项全部通过；后端非 PostgreSQL 全量 `758 passed, 52 deselected, 6 subtests passed`；隔离 PostgreSQL 17.12 全量 `52 passed`（含 5 项检索/上下文真实 PG 用例，其中 2 项为并发一致性回归）；`python ../docs/design/check_openapi.py` 输出 `openapi.yaml: OK`。10,000 条字幕、20 并发、1,000 次请求预跑：P50 28.1 ms、P95 44.8 ms、P99 69.1 ms、最大 1,960.4 ms。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 不采用简单重试或放宽前端分页校验；通过单条 SQL 使总数与分页、视频发布状态与上下文内容基于同一快照。未新增迁移或索引。
+
+##### AI-A-042｜学生错误反馈提交权限标识与权限文档（#19）
+
+- **日期：** 2026-12-29
+- **项目阶段：** v0.3 权限配置与文档
+- **AI 工具及模型：** DeepSeek Harness
+- **使用目的：** 按 `#19` 中与 D 的约定，新增学生错误反馈提交权限 `feedback:submit`，仅允许 `student`，并同步权限说明与回归测试，供 D 的反馈接口复用。
+- **输入内容摘要：** `#19` 评论中的权限与迁移顺序约定、`backend/app/permissions.py`、`docs/design/course-permissions.md`、`backend/tests/test_courses.py`；仅涉及权限配置与文档，不含密钥、真实课程媒体或未授权数据。
+- **AI 产出：** 在 `backend/app/permissions.py` 新增 `CourseAction.FEEDBACK_SUBMIT = "feedback:submit"` 及 `ACTION_ROLES` 的 `student` 映射；更新 `docs/design/course-permissions.md` 的 `content:review` 使用范围、新增 `feedback:submit` 说明及边界；在 `backend/tests/test_courses.py` 的 `ACTION_MATRIX` 补充教师/助教拒绝、学生允许的权限矩阵用例。
+- **AI 参与比例估计：** 90%
+- **人工审核：** 人工确认学生错误反馈功能完善且权限正常。
+- **验证方式与结果：** `pytest -q tests/test_courses.py` 通过 `67 passed`；后端非 PostgreSQL 全量 `790 passed, 80 deselected, 6 subtests passed`；`python ../docs/design/check_openapi.py` 输出 `openapi.yaml: OK`；`git diff --check` 通过。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 仅新增权限标识与测试/文档，不新增接口或迁移；`feedback:submit` 仅学生拥有，反馈列表与处理继续复用 `content:review`。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿
@@ -1897,6 +1939,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **验证方式与结果：** `pytest tests/test_generation_runner.py tests/test_generation_tasks.py tests/test_content_review.py tests/test_subtitle_review.py -q` 通过（`239 passed, 12 skipped, 2 warnings`，47.89s）；`py_compile` 通过；`_verify_batch()` 边界直调校验（Mock `Connection` 传入 `Decimal("1e-1000")` 与正常对照）中 4 组异常均返回 `None`、3 组正常均返回 `GenerationSuccess`；在临时隔离 `postgres:17.12-bookworm` 容器（`REQUIRE_POSTGRES_TESTS=1`，`127.0.0.1` 动态端口，`scram-sha-256`，测试后已删除）运行 `pytest tests/test_generation_postgres.py -v` 通过（`17 passed, 2 warnings`，4.48s）与 `pytest tests/test_review_postgres.py -q` 通过（`14 passed, 2 warnings`，5.45s）。
 - **处理结论：** 采纳。
 - **修改或拒绝说明：** 改动收敛于 `generation_worker._verify_batch()` 及相关测试，未改动 `generation_runner._write()`（正常 ASR 入口传入 `float` 不产生 `1e-1000`，绕过入口的异常值由 `_verify_batch()` 在回报与恢复阶段拦截）。
+
+##### AI-D-021｜学生错误反馈迁移、后端接口、教师助教管理页与回归测试（#19）
+
+- **日期：** 2026-12-29
+- **项目阶段：** v0.3 编码实现与测试
+- **AI 工具及模型：** Antigravity、DeepSeek-flash（独立只读复审）
+- **使用目的：** 按 Issue `#19` 完成错误反馈表 `0011` 迁移、三项反馈后端接口、OpenAPI 契约与 ER 文档更新、教师/助教端反馈管理面板及多层级回归测试，并结合三轮独立代码复审收敛并发与状态边界问题。
+- **输入内容摘要：** Issue `#19`、`origin/dev@14aaea1` 的模型、路由、权限、前端工作区、OpenAPI 契约与设计文档，以及三轮独立复审意见；仅使用合成数据、临时 SQLite 与临时隔离 PostgreSQL 17.12 容器，不含真实凭据、共享环境数据或真实课程素材。
+- **AI 产出：** 新增 PostgreSQL 迁移 `0011_error_feedbacks.py`、服务与路由模块 `error_feedback.py` / `feedback_routes.py`（注册至 `main.py`）并更新 `models.py`、`openapi.yaml`、`database-er.md` 与 `数据库总体设计.md`；新增前端状态机 `courseFeedback.ts`、管理面板 `CourseFeedbackPanel.vue` 并接入 `api.ts`、`courseTabs.ts`、`CourseWorkspace.vue`、`CourseVideos.vue`、`App.vue` 与 `theme.css`；新增 `test_error_feedback.py`、`test_feedback_postgres.py`、`feedbackApi.test.mjs`、`courseFeedback.test.mjs` 并更新 `courseTabs.test.mjs`。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 成员 D 审阅接口契约、锁序与状态机设计，组织三轮独立对抗复审并启动本地 Docker 隔离 PostgreSQL 17.12 容器与 Playwright 浏览器完成全链路复测，核对结果后确认入库。
+- **验证方式与结果：** `docs/design/check_openapi.py` 返回 `openapi.yaml: OK`；后端 `pytest -m "not postgres" -q` 通过（`768 passed, 6 subtests passed`）；临时隔离 Docker `postgres:17.12-bookworm` 上 `alembic upgrade head`、`alembic current --check-heads` 确认唯一 `0011 (head)`，`REQUIRE_POSTGRES_TESTS=1 pytest -m postgres -v` 通过（`85 passed`，后端合计 `853 passed`）；前端 `pnpm test` 通过（`215 passed`）、`pnpm run build`（类型检查与生产构建）通过；本地 Playwright Chromium 对抗实测（构建产物 + 隔离 SQLite）7 组端到端场景（含读-写乱序、写后刷新 503、跨实例延迟事件、卸载重开、退登隔离、中途撤权与 390px 窄屏布局）全部通过；`git diff --check` 通过。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 根据三轮独立复审意见逐项收敛：① 前端在筛选/翻页加载期间立即清空旧行并禁用操作，末页清空刷新 503 时保留待回退页码且不误报空状态，区分手动与写后刷新文案，视频列表不可用时保留「去审核」降级入口；② 仅当目标存在于当前页快照且为 `pending` 时才局部扣减 `pendingTotal`，离页或延迟跨实例事件置为「待处理数待同步」并在刷新恢复后对齐，避免高估或二次扣减；③ 后端将重复提交并发冲突改为有界重试并返回受控 `503`，将数据库空白检查扩展至与 Python `str.isspace()` 一致的全部 29 个 Unicode 码位，明确 `0011` 为 PostgreSQL 迁移，对齐 OpenAPI `content` 校验口径并补齐真实 PostgreSQL 并发交错与跨实例回归用例。
 
 ## 7. 迭代检查与违规处理
 

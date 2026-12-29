@@ -26,6 +26,7 @@ class CourseAction(StrEnum):
     VIDEO_PREVIEW = "video:preview"
     VIDEO_PROCESS = "video:process"
     VIDEO_PLAY_PUBLISHED = "video:play_published"
+    FEEDBACK_SUBMIT = "feedback:submit"
 
 
 # 审核预览与学生播放分别授权，每次请求按目标课程的当前角色校验。
@@ -39,6 +40,7 @@ ACTION_ROLES: dict[CourseAction, frozenset[CourseRole]] = {
     CourseAction.VIDEO_PREVIEW: frozenset({CourseRole.TEACHER, CourseRole.TA}),
     CourseAction.VIDEO_PROCESS: frozenset({CourseRole.TEACHER}),
     CourseAction.VIDEO_PLAY_PUBLISHED: frozenset({CourseRole.STUDENT}),
+    CourseAction.FEEDBACK_SUBMIT: frozenset({CourseRole.STUDENT}),
 }
 
 
