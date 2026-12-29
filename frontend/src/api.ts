@@ -82,7 +82,7 @@ export class ApiError extends Error {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
@@ -130,7 +130,7 @@ function readCourseListItem(payload: unknown): CourseListItem {
   return { ...readCourse(payload), role: readCourseRole(payload.role) }
 }
 
-function isResourceId(value: unknown): value is string {
+export function isResourceId(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)
 }
 
