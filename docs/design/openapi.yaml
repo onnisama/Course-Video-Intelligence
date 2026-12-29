@@ -1232,6 +1232,49 @@ paths:
           $ref: '#/components/responses/VideoReadInvalidRequest'
         '503':
           $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/subtitle-segments/{segment_id}/position:
+    get:
+      tags: [videos]
+      operationId: getPublishedSubtitlePosition
+      summary: 学生按字幕片段 ID 查询最新可见起点
+      description: >-
+        点击搜索结果时只传三个 ID。每次请求重新校验会话、本课 video:play_published 权限、
+        视频归属与 published 状态、片段归属与 confirmed 状态。重审期间无法定位。
+        重新发布后，原 segment_id 返回修订后的起点。播放及后续 Range 请求仍独立验权。
+      externalDocs:
+        description: 字幕定位与章节导航接口约定（Issue #31）
+        url: https://github.com/onnisama/Course-Video-Intelligence/issues/31#issuecomment-8153642010
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: '#/components/parameters/SegmentId'
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 当前可见片段的起点，以秒为单位。示例中旧结果显示 118 秒，修订并重新发布后起点为 121 秒。
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishedSubtitlePosition'
+              example:
+                segment_id: 22222222-2222-4222-8222-222222222222
+                start_seconds: 121.0
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/StudentVideoForbidden'
+        '404':
+          $ref: '#/components/responses/PositionNotFound'
+        '409':
+          $ref: '#/components/responses/InvalidPosition'
+        '422':
+          $ref: '#/components/responses/VideoReadInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
   /api/courses/{course_id}/videos/{video_id}/subtitle-segments/{segment_id}:
     patch:
       tags: [videos]
@@ -1246,10 +1289,7 @@ paths:
         - $ref: '#/components/parameters/CourseId'
         - $ref: '#/components/parameters/VideoId'
         - $ref: '#/components/parameters/SameOrigin'
-        - name: segment_id
-          in: path
-          required: true
-          schema: {type: string, format: uuid}
+        - $ref: '#/components/parameters/SegmentId'
       requestBody:
         required: true
         content:
@@ -1805,6 +1845,14 @@ components:
       in: path
       required: true
       description: 目标视频 UUID。
+      schema:
+        type: string
+        format: uuid
+    SegmentId:
+      name: segment_id
+      in: path
+      required: true
+      description: 目标字幕片段 UUID。
       schema:
         type: string
         format: uuid
@@ -2700,6 +2748,18 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/VideoSummary'
+    PublishedSubtitlePosition:
+      type: object
+      additionalProperties: false
+      required: [segment_id, start_seconds]
+      properties:
+        segment_id:
+          type: string
+          format: uuid
+        start_seconds:
+          type: number
+          minimum: 0
+          description: 最新已确认的字幕起点，可带小数，严格小于视频时长。
     PublishedCourseVideo:
       type: object
       required: [video_id, title, video_status, duration_seconds]

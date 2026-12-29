@@ -144,6 +144,7 @@ def _verify_batch(connection: Connection, video_id: UUID, task_id: UUID) -> Gene
                 or not start.is_finite() or not end.is_finite()
                 or not Decimal(0) <= start < end <= duration
                 or start_f is None or end_f is None
+                or (start != 0 and start_f == 0.0) or (end != 0 and end_f == 0.0)
                 or not 0.0 <= start_f < end_f <= duration_f
                 or any(not _valid_text(row[field], limit) for field, limit in rules)
             ):

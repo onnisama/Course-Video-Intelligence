@@ -11,15 +11,22 @@ from threading import Barrier, Event, get_ident
 from time import monotonic, sleep
 from uuid import uuid4
 
+from fastapi.testclient import TestClient
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError, OperationalError
 
-from app import generation_runner, generation_tasks, generation_worker, models, processing_authorization as authorization
+from app import (
+    auth_routes, content_review, generation_runner, generation_tasks, generation_worker,
+    media_tools, models, processing_authorization as authorization, video_generation,
+)
+from app.main import create_app
 from app.video_generation import Chapter, DispatchStopped, GeneratedContent, SubtitleSegment
 from tests.support import add_course, add_video
 
 pytestmark = pytest.mark.postgres
+
+_ORIGIN = "http://127.0.0.1:5173"
 
 _AUTH = models.external_processing_authorizations
 _TASKS = models.generation_tasks
@@ -411,6 +418,159 @@ def test_pg_verify_batch_rejects_float_underflow_and_collapsed_ranges(
     failed = generation_tasks.read_status(postgres_engine, course_id, video_id)
     assert failed.generation.progress == "failed" and failed.video_status == "draft"
     assert failed.generation.failure_reason and failed.generation.finished_at is not None
+
+
+def _review_client(postgres_engine, actor, monkeypatch) -> TestClient:
+    monkeypatch.setattr(auth_routes, "_auth_engine", lambda: postgres_engine)
+    monkeypatch.setattr(
+        auth_routes,
+        "require_authenticated_session",
+        lambda _token: auth_routes.AuthenticatedSession(actor, postgres_engine),
+    )
+    return TestClient(create_app(), base_url=_ORIGIN, headers={"Origin": _ORIGIN})
+
+
+@pytest.mark.parametrize(("target", "start", "end"), [
+    ("subtitle", Decimal("1e-1000"), Decimal("5")),
+    ("chapter", Decimal("1e-1000"), Decimal("12")),
+])
+def test_pg_verify_batch_rejects_underflow_start_by_table(
+    postgres_engine, tmp_path, monkeypatch, target, start, end,
+):
+    """覆盖 #112：单表字幕或章节极小正起点下溢为 0.0 时，生成端须拒收且不推进至待审核。"""
+    monkeypatch.setenv("VIDEO_STORAGE_DIR", str(tmp_path))
+    teacher, course_id, video_id, _ = _seed_video(postgres_engine, tmp_path)
+    authorization.confirm_authorization(postgres_engine, course_id, video_id, teacher.id, _full_scope())
+    current = generation_tasks.admit_generation(
+        postgres_engine, course_id, video_id, retry=False, processor_ready=True,
+    )
+    now = datetime.now(UTC)
+    seg_start, seg_end = (start, end) if target == "subtitle" else (Decimal("0"), Decimal("5"))
+    chap_start, chap_end = (start, end) if target == "chapter" else (Decimal("0"), Decimal("12"))
+    with postgres_engine.begin() as conn:
+        conn.execute(_VIDEOS.update().where(_VIDEOS.c.video_id == video_id).values(duration_seconds=Decimal("12")))
+        conn.execute(_SEGMENTS.insert().values(
+            segment_id=uuid4(), video_id=video_id, generation_task_id=current.task_id, sequence_no=1,
+            text="合成字幕", start_seconds=seg_start, end_seconds=seg_end, updated_at=now,
+        ))
+        conn.execute(_CHAPTERS.insert().values(
+            chapter_id=uuid4(), video_id=video_id, generation_task_id=current.task_id, sequence_no=1,
+            title="合成章节", summary="合成摘要", start_seconds=chap_start, end_seconds=chap_end, updated_at=now,
+        ))
+
+    assert content_review._conflict_range_floats(start, end) is None
+    assert not generation_worker.record_outcome(
+        postgres_engine, current, generation_worker.GenerationSuccess(current.task_id, 1, 1, 12.0),
+    )
+    assert generation_worker.recover_processing_tasks(postgres_engine, timedelta(seconds=60)) == 0
+    pending = generation_tasks.read_status(postgres_engine, course_id, video_id)
+    assert pending.generation.progress == "processing" and pending.video_status == "draft"
+
+    assert generation_worker.recover_processing_tasks(postgres_engine, timedelta(0)) == 1
+    failed = generation_tasks.read_status(postgres_engine, course_id, video_id)
+    assert failed.generation.progress == "failed" and failed.video_status == "draft"
+    assert failed.generation.failure_reason and failed.generation.finished_at is not None
+    with _review_client(postgres_engine, teacher, monkeypatch) as client:
+        review = client.get(f"/api/courses/{course_id}/videos/{video_id}/review")
+        assert review.status_code == 409
+        assert review.json() == {"detail": {"code": "CONTENT_NOT_READY"}}
+
+
+@pytest.mark.parametrize("start", [Decimal("0"), Decimal("0.001"), Decimal("1.001")])
+def test_pg_verify_batch_and_review_accept_valid_starts(postgres_engine, tmp_path, monkeypatch, start):
+    """覆盖 #112：正常起点 0、0.001、1.001 秒均通过生成端校验并在审核读稿中原样返回。"""
+    monkeypatch.setenv("VIDEO_STORAGE_DIR", str(tmp_path))
+    teacher, course_id, video_id, _ = _seed_video(postgres_engine, tmp_path)
+    authorization.confirm_authorization(postgres_engine, course_id, video_id, teacher.id, _full_scope())
+    current = generation_tasks.admit_generation(
+        postgres_engine, course_id, video_id, retry=False, processor_ready=True,
+    )
+    now = datetime.now(UTC)
+    with postgres_engine.begin() as conn:
+        conn.execute(_VIDEOS.update().where(_VIDEOS.c.video_id == video_id).values(duration_seconds=Decimal("12")))
+        conn.execute(_SEGMENTS.insert().values(
+            segment_id=uuid4(), video_id=video_id, generation_task_id=current.task_id, sequence_no=1,
+            text="合成字幕", start_seconds=start, end_seconds=Decimal("5"), updated_at=now,
+        ))
+        conn.execute(_CHAPTERS.insert().values(
+            chapter_id=uuid4(), video_id=video_id, generation_task_id=current.task_id, sequence_no=1,
+            title="合成章节", summary="合成摘要", start_seconds=start, end_seconds=Decimal("12"), updated_at=now,
+        ))
+
+    assert generation_worker.record_outcome(
+        postgres_engine, current, generation_worker.GenerationSuccess(current.task_id, 1, 1, 12.0),
+    )
+    status = generation_tasks.read_status(postgres_engine, course_id, video_id)
+    assert status.generation.progress == "succeeded" and status.video_status == "pending_review"
+    with _review_client(postgres_engine, teacher, monkeypatch) as client:
+        review = client.get(f"/api/courses/{course_id}/videos/{video_id}/review")
+        assert review.status_code == 200
+        assert review.headers["cache-control"] == "no-store"
+        body = review.json()
+        assert body["subtitle_segments"]["items"][0]["start_seconds"] == float(start)
+        assert body["subtitle_segments"]["items"][0]["end_seconds"] == 5.0
+        assert body["chapters"]["items"][0]["start_seconds"] == float(start)
+        assert body["chapters"]["items"][0]["end_seconds"] == 12.0
+
+
+def test_pg_adjacent_1ms_subtitles_round_trip_without_folding(postgres_engine, tmp_path, monkeypatch):
+    """覆盖 #112 / C-01：相邻 1 ms 片段经生成入库与审核读稿均无精度折叠。"""
+    monkeypatch.setenv("VIDEO_STORAGE_DIR", str(tmp_path))
+    teacher, course_id, video_id, _ = _seed_video(postgres_engine, tmp_path)
+    authorization.confirm_authorization(postgres_engine, course_id, video_id, teacher.id, _full_scope())
+    current = generation_tasks.admit_generation(
+        postgres_engine, course_id, video_id, retry=False, processor_ready=True,
+    )
+
+    def extract(_original, output):
+        output.write_bytes(b"audio")
+        return media_tools.AudioTiming(Decimal("12"), Decimal("0"))
+
+    class AdjacentASR:
+        def transcribe(self, _audio):
+            return [
+                {"text": "第一句", "start_seconds": 1.001, "end_seconds": 1.002},
+                {"text": "第二句", "start_seconds": 1.002, "end_seconds": 2.0},
+            ]
+
+    class AdjacentLLM:
+        def generate_chapters(self, _lines):
+            return [{"title": "相邻毫秒章节", "summary": "合成摘要", "first_sequence_no": 1, "last_sequence_no": 2}]
+
+    monkeypatch.setattr(video_generation, "extract_audio", extract)
+    outcome = generation_runner.run_generation(current, engine=postgres_engine, asr=AdjacentASR(), llm=AdjacentLLM())
+    assert outcome == generation_worker.GenerationSuccess(current.task_id, 2, 1, 12.0)
+    assert generation_worker.record_outcome(postgres_engine, current, outcome)
+
+    with postgres_engine.connect() as conn:
+        segs = conn.execute(
+            sa.select(_SEGMENTS.c.sequence_no, _SEGMENTS.c.start_seconds, _SEGMENTS.c.end_seconds)
+            .where(_SEGMENTS.c.video_id == video_id)
+            .order_by(_SEGMENTS.c.sequence_no)
+        ).all()
+        chaps = conn.execute(
+            sa.select(_CHAPTERS.c.sequence_no, _CHAPTERS.c.start_seconds, _CHAPTERS.c.end_seconds)
+            .where(_CHAPTERS.c.video_id == video_id)
+            .order_by(_CHAPTERS.c.sequence_no)
+        ).all()
+    assert segs == [
+        (1, Decimal("1.001"), Decimal("1.002")),
+        (2, Decimal("1.002"), Decimal("2")),
+    ]
+    assert chaps == [(1, Decimal("1.001"), Decimal("2"))]
+
+    with _review_client(postgres_engine, teacher, monkeypatch) as client:
+        review = client.get(f"/api/courses/{course_id}/videos/{video_id}/review")
+        assert review.status_code == 200
+        body = review.json()
+        assert [
+            (item["sequence_no"], item["start_seconds"], item["end_seconds"])
+            for item in body["subtitle_segments"]["items"]
+        ] == [(1, 1.001, 1.002), (2, 1.002, 2.0)]
+        assert [
+            (item["sequence_no"], item["start_seconds"], item["end_seconds"])
+            for item in body["chapters"]["items"]
+        ] == [(1, 1.001, 2.0)]
 
 
 @pytest.mark.parametrize("case", ["mixed_subtitle", "mixed_chapter", "unicode_blank_segment", "unicode_blank_chapter"])

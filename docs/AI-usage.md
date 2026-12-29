@@ -1571,6 +1571,26 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳
 - **修改或拒绝说明：** 保留首次查询失败时仍有用的回执，避免后续断网时误报“尚未提交”。写入结果未知时仍需重新核对授权，仅查到进度不能确认授权已生效。修正验收脚本对准备数据和页面文字的检查，复跑后统计最终构建的结果。
 
+##### AI-C-026｜学生字幕定位接口开发与回归测试（#31）
+
+- **日期：** 2026-12-28
+- **项目阶段：** v0.3 接口开发与回归测试
+- **AI 工具及模型：** Codex GPT-6.3 Astra
+- **使用目的：** 完成 [#31](https://github.com/onnisama/Course-Video-Intelligence/issues/31) 的字幕定位后端接口，使学生点击搜索结果时能够获取字幕片段的最新起始时间，避免字幕修订后仍使用旧时间跳转。
+- **输入内容摘要：** #31 的用户故事及验收标准、SRS v1.0、接口设计说明 §5.3、v0.3 开发分工与测试计划、[#31 联合接口与数据设计](https://github.com/onnisama/Course-Video-Intelligence/issues/31#issuecomment-8153642010)、PR #115 的前端定位调用方式、PR #120 的检索接口设计，以及开发基线 `fe5847d` 中现有的课程权限、字幕审核和受控播放实现。
+- **AI 产出：** 设计并实现 `GET /api/courses/{course_id}/videos/{video_id}/subtitle-segments/{segment_id}/position` 接口，复用现有 `video:play_published` 权限校验。按课程、视频和字幕片段 ID 查询最新可见起点，校验视频发布状态、字幕归属、确认状态及时间有效性。补充 OpenAPI 接口定义、响应示例、异常处理说明和 17 项自动化回归测试。
+- **AI 参与比例估计：** 80%。按 AI 在接口实现、权限校验、回归测试编写与执行及文档整理中的贡献估计。
+- **人工审核：** 我确认了 #31 与 #32 的开发范围及接口分工，要求优先完成字幕定位接口，并沿用与 A、B、D 对齐的字段及权限规则。重点关注字幕修订后的时间定位、重审期间的访问限制、异常时间处理，以及与现有播放器和检索接口的兼容性。
+- **验证方式与结果：**
+  - **字幕修订与重新发布。** 在同一学生会话中，首次查询返回 118 秒。助教将字幕起点修订为 121 秒后，视频回到待审核状态，定位与播放分段请求均返回 `404`。教师重新确认并发布后，使用原片段 ID 查询返回 121 秒。
+  - **权限与数据隔离。** 验证未登录或会话失效时返回 `401`，教师、助教及课程权限被撤销的学生访问时返回 `403`。跨课程视频、未发布视频、跨视频字幕及未确认字幕均按约定拒绝访问。
+  - **时间及异常处理。** 验证 0 秒、0.001 秒和 118.375 秒等有效起点正常返回。起点缺失、负数、非有限数值、越界或视频时长未知时返回 `409 INVALID_POSITION`。非法路径参数返回 `422`，数据库读取异常返回 `503`。所有接口响应均设置 `Cache-Control: no-store`。
+  - **自动化回归。** 使用 SQLite 和独立 PostgreSQL 17.12 测试环境，数据库迁移至 `0010 (head)`。新增测试 17/17 通过，后端普通测试 740/740、PostgreSQL 测试 53/53，共 793/793 通过，另有 6 个子测试通过。
+  - **接口兼容性。** OpenAPI 结构、内部引用及响应示例校验通过。核对 PR #115 的定位请求路径和返回字段，并与 PR #120 的 OpenAPI 在临时目录中进行合并验证，未发现冲突，合并后的契约校验通过。
+  - **验收范围。** 本阶段完成后端接口验证。播放器实际跳转误差不超过 1 秒、连续点击及跨视频切换等场景，留待前端接入后联合验收。
+- **处理结论：** 修改后采纳
+- **修改或拒绝说明：** 复用现有课程权限和视频数据表，避免重复实现权限逻辑或新增数据库迁移。定位时重新读取最新可见起点，区分视频不可见、目标不可见和时间无效三类异常。补充视频时长未知、数值精度转换及同一会话撤权等边界场景的测试。
+
 ##### AI-C-027｜完整字幕列表、章节目录与章节定位接口开发及回归测试（#32）
 
 - **日期：** 2026-12-28
@@ -1863,6 +1883,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **验证方式与结果：** 后端非 PG `729 passed, 47 deselected, 6 subtests passed`；真实 PG 全量 `776 passed, 6 subtests passed, 0 failed, 0 skipped`；前端 `pnpm test 173/173`、类型检查与生产构建通过；`openapi.yaml: OK`；隔离 PG 17 空库升级至唯一 `0010 (head)`，`0009 -> 0010` 保留两条历史授权且 `recipients` 为 SQL `NULL`；`seed_v02_acceptance.py` 初始化 7 账号、2 课程、8 视频、426 字幕行、9 章节，`M-03` 实测 3600.000 s、210 字幕、3 章节。独立 HTTP 探针 90/90 通过；`#75` 真实后端界面 14/14 通过；`B-05`/`#77` 真实 `M-03` 审核工作台 21/21 通过并留存 1366×768 与 390×844 截图；`X-04` DB 不可读独立补测 4/4 通过；`playback_browser.py` 四类故障 4/4 通过；定向后端回归 508 项通过。D 负责范围内未发现新的 P0/P1/P2 缺陷；共享环境、真实 AI 外发与真人有声长视频抽查未执行。验收后已停止临时后端并删除隔离容器与临时口令目录。另由 Antigravity（Gemini Helium）辅助在临时隔离 PG 17（`127.0.0.1:55441`，`0010 (head)`）补测 `C-04`（HTTP 并发重试 `[202, 409]` 及完整 `generation_runner` T2 超时清理 `llm=0`、临时文件残留 `0`、原视频与 `T1` 保留）与 `ADV-06`（`m01_no_audio.mp4` 服务层/HTTP 上传 `415`、核查 `revision_logs` 写入口无凭据），并核对 `#78`–`#81` 自动化回归映射，结果追加于 `v0.2-acceptance-d.md` 第七节；`1e-1000` 校验不一致与 `C-01` 1 ms 单测债合并登记为 `#112`（P2，`v0.3`）。
 - **处理结论：** 采纳。
 - **修改或拒绝说明：** AI 生成的探针脚本初版存在期望值偏差（如编辑待审核章节后未确认数应保持 `2/1`、修订日志 `operator_id` 为 UUID 对象、确认接口 `targets` 与 `expected_content_version` 互斥），均按真实接口契约修正探针后重跑，未计为产品缺陷；报告初稿中的证据 UUID、用例参数计数已对照归档原始输出校正，结论以隔离环境最终复跑结果为准。
+
+##### AI-D-020｜生成端极小正起点下溢归零校验修复与 1 ms 精度回归测试（#112）
+
+- **日期：** 2026-12-28
+- **项目阶段：** 编码实现与测试
+- **AI 工具及模型：** Antigravity（Gemini Helium）
+- **使用目的：** 按 Issue `#112` 对齐 `generation_worker._verify_batch()` 与 `content_review._conflict_range_floats()` 对极小正起点的校验口径，并补齐 `C-01` 相邻 1 ms 片段自动化回归测试。
+- **输入内容摘要：** Issue `#112`、`dev@fe5847d` 的 `backend/app/generation_worker.py`、`backend/app/content_review.py`、`backend/tests/test_generation_postgres.py`、`backend/tests/test_generation_runner.py` 及 `docs/testing/v0.2-acceptance/v0.2-acceptance-c.md`；仅使用合成数据、临时 SQLite 与临时隔离 PostgreSQL 17.12 容器，不含真实凭据、共享环境数据或真实课程素材。
+- **AI 产出：** 在 `backend/app/generation_worker.py` 的 `_verify_batch()` 中补齐 `(start != 0 and start_f == 0.0) or (end != 0 and end_f == 0.0)` 校验；在 `backend/tests/test_generation_postgres.py` 新增 3 组测试（6 个用例，覆盖单表字幕/章节 `1e-1000` 拒收、`0`/`0.001`/`1.001` 秒正常对照及 `1.001–1.002s`/`1.002–2.000s` 相邻 1 ms 往返 `GET /review`）；在 `backend/tests/test_generation_runner.py` 新增 1 个相邻 1 ms 非 PostgreSQL 回归用例。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 成员 D 审阅 `#112` 改动范围、边界校验口径与测试结果，启动本地 Docker 供临时隔离 PostgreSQL 17.12 容器回归，并确认登记 `AI-D-020`。
+- **验证方式与结果：** `pytest tests/test_generation_runner.py tests/test_generation_tasks.py tests/test_content_review.py tests/test_subtitle_review.py -q` 通过（`239 passed, 12 skipped, 2 warnings`，47.89s）；`py_compile` 通过；`_verify_batch()` 边界直调校验（Mock `Connection` 传入 `Decimal("1e-1000")` 与正常对照）中 4 组异常均返回 `None`、3 组正常均返回 `GenerationSuccess`；在临时隔离 `postgres:17.12-bookworm` 容器（`REQUIRE_POSTGRES_TESTS=1`，`127.0.0.1` 动态端口，`scram-sha-256`，测试后已删除）运行 `pytest tests/test_generation_postgres.py -v` 通过（`17 passed, 2 warnings`，4.48s）与 `pytest tests/test_review_postgres.py -q` 通过（`14 passed, 2 warnings`，5.45s）。
+- **处理结论：** 采纳。
+- **修改或拒绝说明：** 改动收敛于 `generation_worker._verify_batch()` 及相关测试，未改动 `generation_runner._write()`（正常 ASR 入口传入 `float` 不产生 `1e-1000`，绕过入口的异常值由 `_verify_batch()` 在回报与恢复阶段拦截）。
 
 ## 7. 迭代检查与违规处理
 
