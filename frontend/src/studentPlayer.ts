@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 
-import type { CourseListItem, PublishedCourseVideo } from './api'
+import { ApiError, type CourseListItem, type PublishedCourseVideo } from './api.ts'
 
 function apiErrorStatus(error: unknown): number | null {
   if (!(error instanceof Error) || error.name !== 'ApiError') return null
@@ -10,7 +10,13 @@ function apiErrorStatus(error: unknown): number | null {
 
 export type StudentCourseView =
   | { kind: 'loading' | 'unavailable' | 'error' }
-  | { kind: 'course'; course: CourseListItem; videos: PublishedCourseVideo[] | null; videoError?: boolean }
+  | {
+      kind: 'course'
+      course: CourseListItem
+      videos: PublishedCourseVideo[] | null
+      videoError?: boolean
+      videoUnavailable?: boolean
+    }
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'failed'
 
@@ -135,6 +141,64 @@ export function computeSeekTarget(
   return Math.min(duration, Math.max(0, currentTime + direction * step))
 }
 
+function waitForMedia(
+  media: HTMLVideoElement, event: 'loadedmetadata' | 'seeked', signal: AbortSignal,
+  start?: () => void,
+) {
+  signal.throwIfAborted()
+  return new Promise<void>((resolve, reject) => {
+    const handlers = new AbortController()
+    const options = { signal: handlers.signal }
+    const timeout = setTimeout(failed, 15000)
+    function cleanup() {
+      clearTimeout(timeout)
+      handlers.abort()
+    }
+    function failed() {
+      cleanup()
+      reject(new ApiError(503))
+    }
+    media.addEventListener(event, () => {
+      // A cancelled seek can finish while the next one is still in progress.
+      if (event === 'seeked' && media.seeking) return
+      cleanup()
+      resolve()
+    }, options)
+    media.addEventListener('error', failed, options)
+    signal.addEventListener('abort', failed, options)
+    try {
+      start?.()
+    } catch {
+      failed()
+    }
+  })
+}
+
+/** 字幕和章节共用。切换视频前先在目标媒体上核实起点，保持暂停并等待实际定位完成。 */
+export async function seekToPosition(
+  media: HTMLVideoElement, seconds: number, signal: AbortSignal, verifyTarget: () => void,
+) {
+  signal.throwIfAborted()
+  if (!Number.isFinite(seconds) || seconds < 0) throw new ApiError(409, 'INVALID_POSITION')
+  if (media.error) throw new ApiError(503)
+  if (media.readyState < 1) await waitForMedia(media, 'loadedmetadata', signal)
+  signal.throwIfAborted()
+  verifyTarget()
+  if (!Number.isFinite(media.duration) || seconds >= media.duration) {
+    throw new ApiError(409, 'INVALID_POSITION')
+  }
+  await waitForMedia(media, 'seeked', signal, () => {
+    media.autoplay = false
+    media.pause()
+    media.currentTime = seconds
+  })
+  signal.throwIfAborted()
+  verifyTarget()
+  if (!Number.isFinite(media.currentTime) || Math.abs(media.currentTime - seconds) > 1) {
+    throw new ApiError(503)
+  }
+}
+
 /**
  * Compute target playlist focus index for keyboard navigation keys.
  * Returns null for keys that are not playlist navigation commands.
@@ -213,10 +277,7 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
       if (status === 401) {
         options.onSessionExpired?.()
       } else if (status === 403 || (!course && status === 422)) {
-        options.onVerified?.(false)
-        selectedVideoId.value = null
-        playbackStatus.value = 'idle'
-        view.value = { kind: 'unavailable' }
+        denyAccess()
       } else if (course) {
         view.value = { kind: 'course', course, videos: null, videoError: true }
       } else {
@@ -227,10 +288,35 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     }
   }
 
+  function denyAccess() {
+    dispose()
+    options.onVerified?.(false)
+    selectedVideoId.value = null
+    playbackStatus.value = 'idle'
+    view.value = { kind: 'unavailable' }
+  }
+
+  // null means the last known video was removed and the replacement list is still unknown.
+  function updatePublished(videos: PublishedCourseVideo[] | null) {
+    if (view.value.kind !== 'course') return
+    if (!videos || (selectedVideoId.value && !videos.some(video => video.id === selectedVideoId.value))) {
+      view.value.videoUnavailable = true
+      selectedVideoId.value = null
+      playbackStatus.value = 'idle'
+    }
+    view.value.videoError = false
+    view.value.videos = videos
+  }
+
+  function markRefreshFailed() {
+    if (view.value.kind === 'course' && view.value.videos === null) view.value.videoError = true
+  }
+
   function selectVideo(videoId: string): boolean {
     if (view.value.kind !== 'course' || !view.value.videos) return false
     const target = view.value.videos.find(video => video.id === videoId)
     if (!target) return false
+    view.value.videoUnavailable = false
     if (selectedVideoId.value === target.id) {
       if (playbackStatus.value !== 'failed') return false
       playbackStatus.value = 'loading'
@@ -269,6 +355,9 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     playbackFailed,
     playbackAttempt,
     loadCourse,
+    denyAccess,
+    updatePublished,
+    markRefreshFailed,
     selectVideo,
     setPlaybackStatus,
     markPlaybackFailed,

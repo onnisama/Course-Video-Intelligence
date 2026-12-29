@@ -5,7 +5,7 @@ import PlayerSidePanel from './PlayerSidePanel.vue'
 import { formatChapterTime, useChapterNavigation, type ChapterPanelProps } from '../useChapterNavigation'
 
 const props = defineProps<ChapterPanelProps>()
-const emit = defineEmits<{ close: []; denied: [status: 401 | 403] }>()
+const emit = defineEmits<{ denied: [status: 401 | 403] }>()
 const { chapters, state, activeId, locating, notice, positionError, load, locate, refreshPlaylist } =
   useChapterNavigation(props, status => emit('denied', status))
 const meta = computed(() => state.value === 'ready' ? `共 ${chapters.value.length} 章` : undefined)
@@ -25,23 +25,18 @@ function toggleSummary(id: string) {
 </script>
 
 <template>
-  <PlayerSidePanel title="章节目录" heading-id="chapter-heading" :meta="meta">
-    <template #header-extra>
-      <button type="button" class="link back" @click="emit('close')">
-        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
-          <path d="M7 3 2 8l5 5M2 8h12" />
-        </svg>
-        返回合集
-      </button>
-    </template>
-    <template v-if="allGenerated" #toolbar>
-      <p class="source">
-        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
-          <circle cx="8" cy="8" r="6.5" />
-          <path d="m4.8 8 2.1 2.1 4.3-4.4" />
-        </svg>
-        AI 生成，已人工确认
-      </p>
+  <PlayerSidePanel title="章节目录">
+    <template v-if="meta" #toolbar>
+      <div class="chapter-meta">
+        <span v-if="allGenerated" class="source">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <circle cx="8" cy="8" r="6.5" />
+            <path d="m4.8 8 2.1 2.1 4.3-4.4" />
+          </svg>
+          AI 生成，已人工确认
+        </span>
+        <span>{{ meta }}</span>
+      </div>
     </template>
 
     <p v-if="state === 'loading'" class="state message" role="status">正在加载章节目录…</p>
@@ -92,13 +87,13 @@ function toggleSummary(id: string) {
 </template>
 
 <style scoped>
-.back, .source, .actions {
+.chapter-meta, .source, .actions {
   display: flex;
   align-items: center;
   gap: var(--s2);
 }
-.back { min-height: 28px; }
-.source { font-size: var(--text-xs); color: var(--muted); }
+.chapter-meta, .source { font-size: var(--text-xs); color: var(--muted); }
+.chapter-meta > :last-child { margin-left: auto; }
 .source svg { color: var(--success); }
 .message {
   display: grid;
@@ -143,8 +138,10 @@ function toggleSummary(id: string) {
   border: 2px solid var(--control-line);
   background: var(--paper);
 }
-.title { overflow-wrap: anywhere; }
+.title { overflow-wrap: anywhere; text-wrap: balance; }
 .timestamp {
+  padding: 0 var(--s1);
+  margin-right: calc(-1 * var(--s1));
   font: 600 var(--text-xs)/1.7 var(--mono);
   color: var(--accent);
 }
@@ -168,7 +165,6 @@ function toggleSummary(id: string) {
   box-shadow: 0 0 0 3px var(--paper);
 }
 .active .timestamp {
-  padding: 0 var(--s1);
   border-radius: var(--radius-sm);
   background: var(--accent);
   color: var(--paper);
