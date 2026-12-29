@@ -108,6 +108,6 @@ label { font-size: var(--text-sm); font-weight: 600; }
 }
 .badge[data-role="teacher"], .badge[data-status="processing"], .badge[data-status="revised"] { color: var(--processing); background: var(--processing-soft); }
 .badge[data-role="ta"], .badge[data-status="published"], .badge[data-status="succeeded"],
-.badge[data-status="confirmed"] { color: var(--success); background: var(--success-soft); }
+.badge[data-status="confirmed"], .badge[data-status="handled"] { color: var(--success); background: var(--success-soft); }
 .badge[data-status="pending_review"], .badge[data-status="pending"] { color: var(--warning); background: var(--warning-soft); }
 .badge[data-status="failed"] { color: var(--error); background: var(--error-soft); }

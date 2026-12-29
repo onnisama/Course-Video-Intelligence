@@ -20,6 +20,8 @@ tags:
     description: 课程视频上传、处理与核对、学生端查询与播放、教师和助教审核预览及字幕校对
   - name: review
     description: 课程视频审核读稿、章节修订、批量确认、提交审核与教师发布（FR-REV-03、FR-REV-04 / #17、#18）
+  - name: feedback
+    description: 课程错误反馈提交、列表查询与处理（FR-REV-05 / #19）
 paths:
   /api/health:
     get:
@@ -1817,6 +1819,200 @@ paths:
           $ref: '#/components/responses/ReviewInvalidRequest'
         '503':
           $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/feedback:
+    post:
+      tags: [feedback]
+      operationId: submitCourseFeedback
+      summary: 学生对已发布字幕片段或章节提交错误反馈
+      description: >-
+        仅本课学生（feedback:submit）可调用，需校验同源 Origin。
+        仅允许对本课已发布（published）视频中已确认（confirmed）的字幕片段或章节提交反馈。
+        同一学生对同一目标同时最多保留一条 pending 反馈，重复提交返回 409 FEEDBACK_ALREADY_PENDING 并附本人该条 feedback_id；
+        处理后可再次提交。说明去除首尾空白后须为 1 到 200 字，拒绝 NUL 字节与无效 UTF-8 代理项。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeedbackCreateRequest'
+            examples:
+              subtitleFeedback:
+                summary: 对字幕片段提交反馈
+                value:
+                  target_type: subtitle_segment
+                  target_id: 22222222-2222-4222-8222-222222222222
+                  content: 「偏微分方程」应为「偏微分方程式」
+              chapterFeedback:
+                summary: 对章节提交反馈
+                value:
+                  target_type: chapter
+                  target_id: 33333333-3333-4333-8333-333333333333
+                  content: 章节起止时间与讲解不符
+      responses:
+        '201':
+          description: 反馈创建成功
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedbackCreatedResponse'
+              example:
+                feedback_id: 44444444-4444-4444-8444-444444444444
+                target_type: subtitle_segment
+                target_id: 22222222-2222-4222-8222-222222222222
+                content: 「偏微分方程」应为「偏微分方程式」
+                status: pending
+                submitted_at: '2026-12-29T08:00:00Z'
+        '401':
+          $ref: '#/components/responses/FeedbackAuthRequired'
+        '403':
+          $ref: '#/components/responses/FeedbackSubmitWriteForbidden'
+        '404':
+          $ref: '#/components/responses/FeedbackTargetNotFound'
+        '409':
+          description: 目标内容未发布/未确认，或当前学生对该目标已有未处理反馈
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedbackError'
+              examples:
+                contentNotPublished:
+                  summary: 目标所属视频未发布或内容未确认
+                  value:
+                    detail:
+                      code: CONTENT_NOT_PUBLISHED
+                alreadyPending:
+                  summary: 已有未处理反馈
+                  value:
+                    detail:
+                      code: FEEDBACK_ALREADY_PENDING
+                      feedback_id: 44444444-4444-4444-8444-444444444444
+        '422':
+          $ref: '#/components/responses/FeedbackInvalidRequest'
+        '503':
+          $ref: '#/components/responses/FeedbackUnavailable'
+    get:
+      tags: [feedback]
+      operationId: listCourseFeedback
+      summary: 教师或助教分页查询本课错误反馈列表
+      description: >-
+        仅本课教师或助教（content:review）可调用。支持按处理状态、目标类型、视频 ID 过滤与稳定分页，
+        按 (submitted_at DESC, feedback_id DESC) 排序。target_excerpt 读取时按目标 ID 现取字幕前 80 字或章节标题，不落库；
+        pending_total 始终为本课全部未处理反馈数，不受查询过滤条件影响。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/FeedbackStatusFilter'
+        - $ref: '#/components/parameters/FeedbackTargetTypeFilter'
+        - $ref: '#/components/parameters/FeedbackVideoIdFilter'
+        - $ref: '#/components/parameters/FeedbackPage'
+        - $ref: '#/components/parameters/FeedbackPageSize'
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 本课错误反馈分页列表
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedbackListResponse'
+              examples:
+                pendingList:
+                  summary: 待处理反馈列表
+                  value:
+                    items:
+                      - feedback_id: 44444444-4444-4444-8444-444444444444
+                        target_type: subtitle_segment
+                        target_id: 22222222-2222-4222-8222-222222222222
+                        video_id: 11111111-1111-4111-8111-111111111111
+                        video_title: 第 3 讲 偏微分方程
+                        target_excerpt: 下面讨论偏微分方程的数值解。
+                        content: 「偏微分方程」应为「偏微分方程式」
+                        status: pending
+                        submitted_by: student1
+                        submitted_at: '2026-12-29T08:00:00Z'
+                        handled_by: null
+                        handled_at: null
+                    page: 1
+                    page_size: 50
+                    total: 1
+                    pending_total: 1
+                emptyList:
+                  summary: 无匹配反馈
+                  value:
+                    items: []
+                    page: 1
+                    page_size: 50
+                    total: 0
+                    pending_total: 0
+        '401':
+          $ref: '#/components/responses/FeedbackAuthRequired'
+        '403':
+          $ref: '#/components/responses/FeedbackReviewForbidden'
+        '422':
+          $ref: '#/components/responses/FeedbackInvalidRequest'
+        '503':
+          $ref: '#/components/responses/FeedbackUnavailable'
+  /api/courses/{course_id}/feedback/{feedback_id}:
+    patch:
+      tags: [feedback]
+      operationId: handleCourseFeedback
+      summary: 教师或助教将错误反馈标记为已处理
+      description: >-
+        仅本课教师或助教（content:review）可调用，需校验同源 Origin。
+        采用条件更新保证并发幂等：首次处理记录 handled_by 与 handled_at，重复标记直接返回既有处理人与处理时间，
+        不修改视频发布状态或目标内容。反馈不存在或不属于本课时返回 404 FEEDBACK_NOT_FOUND。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/FeedbackId'
+        - $ref: '#/components/parameters/SameOrigin'
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeedbackHandleRequest'
+            example:
+              status: handled
+      responses:
+        '200':
+          description: 反馈已标记为已处理（或幂等返回已有处理结果）
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedbackHandledResponse'
+              example:
+                feedback_id: 44444444-4444-4444-8444-444444444444
+                status: handled
+                handled_by: assistant1
+                handled_at: '2026-12-29T08:30:00Z'
+        '401':
+          $ref: '#/components/responses/FeedbackAuthRequired'
+        '403':
+          $ref: '#/components/responses/FeedbackReviewWriteForbidden'
+        '404':
+          $ref: '#/components/responses/FeedbackNotFound'
+        '422':
+          $ref: '#/components/responses/FeedbackInvalidRequest'
+        '503':
+          $ref: '#/components/responses/FeedbackUnavailable'
 components:
   securitySchemes:
     SessionCookie:
@@ -1930,6 +2126,57 @@ components:
         type: string
         minLength: 1
         maxLength: 128
+    FeedbackId:
+      name: feedback_id
+      in: path
+      required: true
+      description: 目标错误反馈 UUID。
+      schema:
+        type: string
+        format: uuid
+    FeedbackStatusFilter:
+      name: status
+      in: query
+      required: false
+      description: 按处理状态筛选，默认 pending。
+      schema:
+        type: string
+        enum: [pending, handled, all]
+        default: pending
+    FeedbackTargetTypeFilter:
+      name: target_type
+      in: query
+      required: false
+      description: 按目标类型筛选（字幕片段或章节）。
+      schema:
+        $ref: '#/components/schemas/FeedbackTargetType'
+    FeedbackVideoIdFilter:
+      name: video_id
+      in: query
+      required: false
+      description: 按所属视频 UUID 筛选；传入非本课 UUID 时按本课范围返回空列表。
+      schema:
+        type: string
+        format: uuid
+    FeedbackPage:
+      name: page
+      in: query
+      required: false
+      description: 反馈列表页码，从 1 开始。
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    FeedbackPageSize:
+      name: page_size
+      in: query
+      required: false
+      description: 反馈列表每页条数，范围 1 到 200。
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
   headers:
     NoStore:
       description: 此响应不得被浏览器或中间缓存保存。
@@ -2407,6 +2654,178 @@ components:
             video_duration_seconds:
               type: number
               minimum: 0
+    FeedbackTargetType:
+      type: string
+      enum: [subtitle_segment, chapter]
+    FeedbackStatus:
+      type: string
+      enum: [pending, handled]
+    FeedbackCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [target_type, target_id, content]
+      properties:
+        target_type:
+          $ref: '#/components/schemas/FeedbackTargetType'
+        target_id:
+          type: string
+          format: uuid
+          description: 目标字幕片段或章节的稳定 ID。
+        content:
+          type: string
+          pattern: '\S'
+          description: 去除首尾 Unicode 空白后长度为 1–200 字，不能包含 NUL 字节或孤立 UTF-16 代理项。
+    FeedbackCreatedResponse:
+      type: object
+      additionalProperties: false
+      required: [feedback_id, target_type, target_id, content, status, submitted_at]
+      properties:
+        feedback_id:
+          type: string
+          format: uuid
+        target_type:
+          $ref: '#/components/schemas/FeedbackTargetType'
+        target_id:
+          type: string
+          format: uuid
+        content:
+          type: string
+          minLength: 1
+          maxLength: 200
+        status:
+          type: string
+          const: pending
+        submitted_at:
+          type: string
+          format: date-time
+    FeedbackItem:
+      type: object
+      additionalProperties: false
+      required:
+        - feedback_id
+        - target_type
+        - target_id
+        - video_id
+        - video_title
+        - target_excerpt
+        - content
+        - status
+        - submitted_by
+        - submitted_at
+        - handled_by
+        - handled_at
+      properties:
+        feedback_id:
+          type: string
+          format: uuid
+        target_type:
+          $ref: '#/components/schemas/FeedbackTargetType'
+        target_id:
+          type: string
+          format: uuid
+        video_id:
+          type: string
+          format: uuid
+        video_title:
+          type: string
+        target_excerpt:
+          type: string
+          description: 读取时现取目标字幕当前文本前 80 字或章节当前标题，不落库。
+        content:
+          type: string
+          minLength: 1
+          maxLength: 200
+        status:
+          $ref: '#/components/schemas/FeedbackStatus'
+        submitted_by:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 提交人账号名。
+        submitted_at:
+          type: string
+          format: date-time
+        handled_by:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 128
+          description: 处理人账号名，未处理时为 null。
+        handled_at:
+          type: [string, 'null']
+          format: date-time
+          description: 处理时间，未处理时为 null。
+    FeedbackListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, page, page_size, total, pending_total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FeedbackItem'
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 200
+        total:
+          type: integer
+          minimum: 0
+        pending_total:
+          type: integer
+          minimum: 0
+          description: 本课全部待处理反馈数，不受查询过滤条件影响。
+    FeedbackHandleRequest:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: handled
+    FeedbackHandledResponse:
+      type: object
+      additionalProperties: false
+      required: [feedback_id, status, handled_by, handled_at]
+      properties:
+        feedback_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          const: handled
+        handled_by:
+          type: string
+          minLength: 1
+          maxLength: 128
+        handled_at:
+          type: string
+          format: date-time
+    FeedbackError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: object
+          required: [code]
+          properties:
+            code:
+              type: string
+              enum:
+                - AUTH_REQUIRED
+                - ORIGIN_FORBIDDEN
+                - FORBIDDEN
+                - TARGET_NOT_FOUND
+                - FEEDBACK_NOT_FOUND
+                - CONTENT_NOT_PUBLISHED
+                - FEEDBACK_ALREADY_PENDING
+                - INVALID_REQUEST
+                - COURSE_UNAVAILABLE
+            feedback_id:
+              type: string
+              format: uuid
     GenerationAttempt:
       type: object
       required: [task_id, attempt_no, progress, failure_reason, started_at, finished_at]
@@ -3263,3 +3682,111 @@ components:
           example:
             detail:
               code: INVALID_REQUEST
+    FeedbackAuthRequired:
+      description: 会话缺失、无效、过期、已撤销，或关联账号已停用。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/FeedbackError'
+          example:
+            detail:
+              code: AUTH_REQUIRED
+    FeedbackSubmitWriteForbidden:
+      description: 缺少本课学生 feedback:submit 权限（含教师、助教、非成员或已撤权），或写请求来源校验失败。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/FeedbackError'
+          examples:
+            forbidden:
+              value:
+                detail:
+                  code: FORBIDDEN
+            originForbidden:
+              value:
+                detail:
+                  code: ORIGIN_FORBIDDEN
+    FeedbackReviewForbidden:
+      description: 缺少目标课程的 content:review 权限，或目标课程不存在。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/FeedbackError'
+          example:
+            detail:
+              code: FORBIDDEN
+    FeedbackReviewWriteForbidden:
+      description: 缺少目标课程的 content:review 权限，或写请求来源校验失败。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/FeedbackError'
+          examples:
+            forbidden:
+              value:
+                detail:
+                  code: FORBIDDEN
+            originForbidden:
+              value:
+                detail:
+                  code: ORIGIN_FORBIDDEN
+    FeedbackTargetNotFound:
+      description: 目标字幕片段或章节不存在，或不属于当前课程。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/FeedbackError'
+          example:
+            detail:
+              code: TARGET_NOT_FOUND
+    FeedbackNotFound:
+      description: 目标反馈不存在，或不属于当前课程。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/FeedbackError'
+          example:
+            detail:
+              code: FEEDBACK_NOT_FOUND
+    FeedbackInvalidRequest:
+      description: 路径、查询参数或请求体不合法。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/FeedbackError'
+          example:
+            detail:
+              code: INVALID_REQUEST
+    FeedbackUnavailable:
+      description: 课程或数据库服务暂不可用。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/FeedbackError'
+          example:
+            detail:
+              code: COURSE_UNAVAILABLE

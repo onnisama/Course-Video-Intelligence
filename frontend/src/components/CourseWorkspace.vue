@@ -2,15 +2,19 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import type { CourseListItem, CourseVideo } from '../api'
-import { courseTabs, useCourseTabs } from '../courseTabs'
+import { useCourseTabs } from '../courseTabs'
 import CourseVideos from '../CourseVideos.vue'
+import CourseFeedbackPanel from './CourseFeedbackPanel.vue'
 import CourseMembersPanel from './CourseMembersPanel.vue'
 
 const props = defineProps<{ course: CourseListItem; userId: string; roleJustChecked: boolean }>()
 const emit = defineEmits<{ sessionExpired: []; accessDenied: []; review: [video: CourseVideo] }>()
 const teacher = computed(() => props.course.role === 'teacher')
-const { active, membersVisited, uploadOpen, select, navigate, toggleUpload } = useCourseTabs()
+const { tabs, active, feedbackVisited, membersVisited, uploadOpen, select, navigate, toggleUpload } = useCourseTabs(
+  props.course.role === 'teacher',
+)
 const videos = ref<InstanceType<typeof CourseVideos>>()
+const feedbackPanel = ref<InstanceType<typeof CourseFeedbackPanel>>()
 const uploadButton = ref<HTMLButtonElement>()
 const showingUpload = computed(() => active.value === 'videos' && uploadOpen.value)
 const heading = ref<HTMLHeadingElement>()
@@ -76,21 +80,22 @@ defineExpose({ canLeave })
   </header>
 
   <div class="course-nav">
-    <div v-if="teacher" class="tabs" role="tablist" aria-label="课程管理" @keydown="moveTab">
-      <button v-for="tab in courseTabs" :id="'course-tab-' + tab.id" :key="tab.id"
+    <div class="tabs" role="tablist" aria-label="课程管理" @keydown="moveTab">
+      <button v-for="tab in tabs" :id="'course-tab-' + tab.id" :key="tab.id"
               type="button" role="tab" class="link course-tab" :aria-controls="'course-' + tab.id"
               :aria-selected="active === tab.id" :tabindex="active === tab.id ? 0 : -1" @click="select(tab.id)">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
              stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
           <path v-if="tab.id === 'videos'" d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm5 4.5v7l5.5-3.5Z"/>
+          <path v-else-if="tab.id === 'feedback'" d="M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm8 4v3m0 3h.01"/>
           <path v-else-if="tab.id === 'members'" d="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M9 4a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm7 0a3.5 3.5 0 0 1 0 7m2 3a5 5 0 0 1 4 5v1"/>
           <path v-else d="M4 7h4m5 0h7M4 17h8m5 0h3M8 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0Zm4 10a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0Z"/>
         </svg>
         {{ tab.label }}
         <span v-if="tab.id === 'videos' && videos?.count != null" class="count">{{ videos.count }}</span>
+        <span v-else-if="tab.id === 'feedback' && !feedbackPanel?.pendingTotalStale && feedbackPanel?.pendingTotal != null" class="count">{{ feedbackPanel.pendingTotal }}</span>
       </button>
     </div>
-    <h2 v-else>课程视频 <span v-if="videos?.count != null" class="count">{{ videos.count }}</span></h2>
     <button v-if="active === 'videos'" type="button" class="link refresh-list"
             :disabled="!videos || videos.loading || videos.uploading" @click="videos?.refreshVideos()">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -98,6 +103,15 @@ defineExpose({ canLeave })
         <path d="M20 4v6h-6M4 20v-6h6M4.6 9A8 8 0 0 1 20 10M4 14a8 8 0 0 0 15.4 1"/>
       </svg>
       {{ videos?.loading ? '刷新中…' : '刷新列表' }}
+    </button>
+    <button v-else-if="active === 'feedback'" type="button" class="link refresh-list"
+            :disabled="!feedbackPanel || feedbackPanel.loading || feedbackPanel.refreshing"
+            @click="feedbackPanel?.refresh()">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20 4v6h-6M4 20v-6h6M4.6 9A8 8 0 0 1 20 10M4 14a8 8 0 0 0 15.4 1"/>
+      </svg>
+      {{ feedbackPanel?.loading || feedbackPanel?.refreshing ? '刷新中…' : '刷新列表' }}
     </button>
   </div>
   <slot name="notice" />
@@ -107,13 +121,18 @@ defineExpose({ canLeave })
     <button type="button" class="link" @click="select('videos')">查看视频</button>
   </p>
 
-  <!-- 同一课程内切换页签时保持上传请求和文件输入框挂载。 -->
-  <div v-show="active === 'videos'" id="course-videos" :role="teacher ? 'tabpanel' : undefined"
-       :aria-labelledby="teacher ? 'course-tab-videos' : undefined">
+  <!-- 同一课程内切换页签时保持上传请求、反馈状态和成员表单挂载。 -->
+  <div v-show="active === 'videos'" id="course-videos" role="tabpanel" aria-labelledby="course-tab-videos">
     <CourseVideos ref="videos" v-model:upload-open="uploadOpen" :user-id="userId" :course-id="course.id"
                   :can-upload="teacher" :role-just-checked="roleJustChecked"
                   @close-upload="closeUpload" @review="emit('review', $event)"
                   @session-expired="emit('sessionExpired')" @access-denied="emit('accessDenied')" />
+  </div>
+  <div v-show="active === 'feedback'" id="course-feedback" role="tabpanel" aria-labelledby="course-tab-feedback">
+    <CourseFeedbackPanel v-if="feedbackVisited" ref="feedbackPanel" :course-id="course.id"
+                         :videos="videos?.videos ?? []" :role-just-checked="roleJustChecked"
+                         @review="emit('review', $event)" @session-expired="emit('sessionExpired')"
+                         @access-denied="emit('accessDenied')" />
   </div>
   <template v-if="teacher">
     <div v-show="active === 'members'" id="course-members" role="tabpanel" aria-labelledby="course-tab-members">
@@ -155,8 +174,8 @@ defineExpose({ canLeave })
   .course-head { gap: var(--s2); margin-bottom: var(--s2); }
   h1 { font-size: var(--text-xl); }
   .course-head button { padding-inline: var(--s3); }
-  .course-nav { gap: var(--s2); margin-bottom: var(--s4); }
-  .tabs { gap: var(--s5); }
+  .course-nav { flex-wrap: wrap; gap: var(--s1) var(--s2); margin-bottom: var(--s4); }
+  .tabs { gap: var(--s4); flex-wrap: wrap; }
   .course-tab, .refresh-list { font-size: var(--text-sm); gap: var(--s1); }
   .course-tab svg { display: none; }
 }
