@@ -339,6 +339,12 @@ python -m pytest -q -rs -m "not postgres" tests/test_video_generation.py tests/t
 
 审核页复用 0008 的生成结果表，另需 D 的审核稿、内容版本及修订日志。未接通时不提供模拟业务响应。可用[隔离走查与验收记录](docs/testing/issue-77/README.md)中的合成样例验证 UI 与字幕保存。
 
+### 10. 验收学生字幕搜索
+
+学生进入课程，在「课程合集」旁选择「字幕搜索」。输入关键词可查看本课匹配的视频、字幕和时间点。展开结果查看相邻字幕，点击时间点重新查询最新位置。
+
+[搜索验收记录](docs/testing/issue-28/README.md)包含前端走查命令和真实接口联调结果，覆盖视频下架、列表刷新失败、撤权及跨视频定位。
+
 ### 持续集成
 
 `.github/workflows/ci.yml` 在 push 和 Pull Request 时运行 OpenAPI 契约校验、后端测试、数据库连接与迁移检查、前端类型检查与构建。后端任务使用专用的临时 PostgreSQL 服务，校验连接、执行迁移并检查所有最新版本均已应用。

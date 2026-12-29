@@ -139,11 +139,11 @@ export class ApiError extends Error {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-async function request(path: string, options?: RequestInit): Promise<Response> {
+export async function request(path: string, options?: RequestInit): Promise<Response> {
   const response = await fetch(`/api${path}`, options)
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null)
@@ -187,11 +187,11 @@ function readCourseListItem(payload: unknown): CourseListItem {
   return { ...readCourse(payload), role: readCourseRole(payload.role) }
 }
 
-function isResourceId(value: unknown): value is string {
+export function isResourceId(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)
 }
 
-function studentCoursePath(courseId: string): string {
+export function studentCoursePath(courseId: string): string {
   if (!isResourceId(courseId)) throw new ApiError(422, 'INVALID_REQUEST')
   return `/courses/${courseId}`
 }
