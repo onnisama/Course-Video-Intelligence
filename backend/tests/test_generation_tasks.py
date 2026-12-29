@@ -12,7 +12,10 @@ import httpx
 import pytest
 import sqlalchemy as sa
 
-from app import auth, auth_routes, courses, generation_tasks, generation_worker, models, permissions, processing_authorization
+from app import (
+    auth, auth_routes, courses, generation_notifications, generation_tasks, generation_worker, models,
+    permissions, processing_authorization,
+)
 from app.generation_providers import configured_processor
 from app.generation_runner import run_generation
 from app.main import create_app
@@ -29,6 +32,123 @@ _SCOPE = {
     "purpose": "subtitle_and_chapter_generation",
 }
 _TASKS = models.generation_tasks
+
+
+@pytest.mark.parametrize(("case", "progress", "video_status", "message"), [
+    ("success", "succeeded", "pending_review", "待审核"),
+    ("failure", "failed", "draft", "生成失败"),
+    ("recovery", "succeeded", "pending_review", "待审核"),
+    ("recovery_timeout", "failed", "draft", "生成失败"),
+    ("unavailable", "succeeded", "pending_review", "待审核"),
+    ("rejected", "succeeded", "pending_review", "待审核"),
+])
+def test_aurabot_notice_for_bound_active_course_staff(
+    engine, scenario, tmp_path, monkeypatch, caplog, case, progress, video_status, message,
+):
+    teacher, course_id, _, _ = scenario
+    assistant = auth.create_account(engine, "notified-assistant", _PASSWORD)
+    student = auth.create_account(engine, "bound-student", _PASSWORD)
+    inactive = auth.create_account(engine, "inactive-assistant", _PASSWORD)
+    unbound = auth.create_account(engine, "unbound-assistant", _PASSWORD)
+    other = auth.create_account(engine, "other-course-teacher", _PASSWORD)
+    permissions.grant_course_creation_permission(engine, other.id)
+    add_course(engine, other)
+    courses.grant_course_role(engine, course_id, student.id, courses.CourseRole.STUDENT, teacher.id)
+    for member in (assistant, inactive, unbound):
+        courses.grant_course_role(engine, course_id, member.id, courses.CourseRole.TA, teacher.id)
+    with engine.begin() as db:
+        db.execute(models.users.update().where(models.users.c.id == inactive.id).values(is_active=False))
+    bindings = tmp_path / "qq-fixtures.json"
+    bindings.write_text(json.dumps({
+        str(member.id): str(100000000000 + i)
+        for i, member in enumerate((teacher, assistant, student, inactive, other), start=1)
+    }), encoding="utf-8")
+    monkeypatch.setenv("AURABOT_ORIGIN", "http://127.0.0.1:3080")
+    monkeypatch.setenv("AURABOT_TOKEN", "fixture-token")
+    monkeypatch.setenv("AURABOT_DSH_COOKIE", "fixture-session=fixture-value")
+    monkeypatch.setenv("AURABOT_QQ_BINDINGS_PATH", str(bindings))
+    sent = []
+
+    def receive(request):
+        assert request.url == "http://127.0.0.1:3080/aurabot/api/open/send"
+        assert request.headers["Authorization"] == "Bearer fixture-token"
+        assert request.headers["Cookie"] == "fixture-session=fixture-value"
+        attempt, = _attempts(engine)
+        assert attempt.progress == progress
+        sent.append(json.loads(request.content))
+        if case == "unavailable" and len(sent) == 1:
+            raise httpx.ConnectError("fixture-private-detail", request=request)
+        if case == "rejected":
+            return httpx.Response(200, json={"ok": False, "message": "fixture-private-detail"})
+        return httpx.Response(200, json={"ok": True, "message": "发出去了"})
+
+    transport = httpx.MockTransport(receive)
+    monkeypatch.setattr(generation_notifications, "Client", partial(httpx.Client, transport=transport))
+
+    def processor(request, *, engine, check_send):
+        if case == "failure":
+            return generation_worker.GenerationFailure("生成失败。fixture-private-detail")
+        if case == "recovery_timeout":
+            return "reconcile"
+        outcome = _persist_batch(engine, request)
+        return "reconcile" if case == "recovery" else outcome
+
+    url = _url(scenario)
+    with _client(processor) as http:
+        _login(http, scenario[0])
+        _authorize(http, url)
+        started = http.post(url + "/generation", headers=_HEADERS)
+        assert started.status_code == 202
+        if case in ("recovery", "recovery_timeout"):
+            assert not sent
+            assert generation_worker.recover_processing_tasks(
+                engine, timedelta(0), notifier=http.app.state.generation_notifier,
+            ) == 1
+        state = http.get(url + "/generation").json()
+        assert state["generation"]["progress"] == progress
+        assert state["video_status"] == video_status
+        assert generation_worker.recover_processing_tasks(engine, notifier=http.app.state.generation_notifier) == 0
+    assert [payload["target"] for payload in sent] == ["private:100000000001", "private:100000000002"]
+    for payload in sent:
+        assert set(payload) == {"target", "text"}
+        assert message in payload["text"] and started.json()["task_id"] in payload["text"]
+        assert "fixture-private-detail" not in payload["text"] + caplog.text
+    assert all(payload["target"].split(":")[1] not in caplog.text for payload in sent)
+    assert "fixture-token" not in caplog.text and "fixture-value" not in caplog.text
+    if case in ("unavailable", "rejected"):
+        assert "AuraBot 未确认受理生成通知" in caplog.text
+
+
+def test_aurabot_demo_disables_incomplete_or_non_loopback_config(tmp_path):
+    configure = generation_notifications.configured_notifier
+    path = tmp_path / "invalid-bindings.json"
+    path.write_text(json.dumps({str(uuid4()): "not-a-qq"}), encoding="utf-8")
+    configured = {"AURABOT_QQ_BINDINGS_PATH": str(path), "AURABOT_TOKEN": "fixture-token"}
+    assert configure({}) is None
+    assert configure({"AURABOT_TOKEN": "fixture-token"}) is None
+    assert configure({**configured, "AURABOT_ORIGIN": "https://example.test"}) is None
+    assert configure({**configured, "AURABOT_ORIGIN": "http://127.0.0.1:3080"}) is None
+
+
+def test_aurabot_does_not_fall_back_to_owner_without_bound_staff(engine, scenario, tmp_path, monkeypatch):
+    teacher, course_id, _, _ = scenario
+    student = auth.create_account(engine, "only-bound-student", _PASSWORD)
+    courses.grant_course_role(engine, course_id, student.id, courses.CourseRole.STUDENT, teacher.id)
+    bindings = tmp_path / "qq-fixtures.json"
+    bindings.write_text(json.dumps({str(student.id): "100000000011"}), encoding="utf-8")
+    monkeypatch.setenv("AURABOT_ORIGIN", "http://127.0.0.1:3080")
+    monkeypatch.setenv("AURABOT_TOKEN", "fixture-token")
+    monkeypatch.setenv("AURABOT_QQ_BINDINGS_PATH", str(bindings))
+    connect = Mock()
+    monkeypatch.setattr(generation_notifications, "Client", connect)
+
+    with _client(lambda *_args, **_kwargs: generation_worker.GenerationFailure("模拟生成失败")) as http:
+        url = _url(scenario)
+        _login(http, teacher)
+        _authorize(http, url)
+        assert http.post(url + "/generation", headers=_HEADERS).status_code == 202
+        assert http.get(url + "/generation").json()["generation"]["progress"] == "failed"
+    connect.assert_not_called()
 
 
 @pytest.fixture
@@ -924,7 +1044,7 @@ def test_invalid_recovery_timers_use_defaults_without_blocking_startup(engine, m
     monkeypatch.setattr(generation_worker, "recover_processing_tasks", scan)
     with _client() as http:
         assert http.get("/api/health").status_code == 200
-    scan.assert_called_once_with(engine, timedelta(seconds=1800))
+    scan.assert_called_once_with(engine, timedelta(seconds=1800), notifier=None)
     assert "GENERATION_RECOVERY_INTERVAL_SECONDS" in caplog.text and "60 秒" in caplog.text
     assert "99999999999999999999" not in caplog.text and "not-an-interval" not in caplog.text
 

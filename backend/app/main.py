@@ -10,6 +10,7 @@ from app.course_member_routes import create_course_member_router
 from app.course_routes import create_course_router
 from app.database import load_settings
 from app.feedback_routes import create_feedback_router
+from app.generation_notifications import configured_notifier
 from app.generation_providers import configured_processor
 from app.generation_worker import GenerationProcessor, recovery_lifespan
 from app.review_routes import create_review_router
@@ -40,15 +41,18 @@ def read_health() -> dict[str, str]:
 def create_app(*, generation_processor: GenerationProcessor | None = None) -> FastAPI:
     app = FastAPI(
         title="Course Video Intelligence API", version="0.1.0",
-        # 恢复只核对数据库中已受理的任务，不依赖外部服务或凭据。
+        # 恢复从数据库核对已受理的任务，通知在状态提交后尝试发送。
         lifespan=recovery_lifespan,
     )
+    app.state.generation_notifier = configured_notifier(load_settings())
     app.add_api_route("/api/health", read_health, methods=["GET"])
     cookie_name = get_auth_cookie_name()
     app.include_router(create_auth_router(cookie_name))
     app.include_router(create_course_router(cookie_name))
     app.include_router(create_course_member_router(cookie_name))
-    app.include_router(create_video_router(cookie_name, generation_processor=generation_processor))
+    app.include_router(create_video_router(
+        cookie_name, generation_processor=generation_processor, generation_notifier=app.state.generation_notifier,
+    ))
     app.include_router(create_review_router(cookie_name))
     app.include_router(create_search_router(cookie_name))
     app.include_router(create_feedback_router(cookie_name))

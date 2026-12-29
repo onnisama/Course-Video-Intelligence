@@ -19,6 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app import generation_tasks, models, processing_authorization
 from app.database import load_settings
 from app.engine import EngineUnavailable, get_engine
+from app.generation_notifications import AuraBotNotifier, GenerationResult
 from app.generation_tasks import GenerationRequest
 
 _LOG = logging.getLogger(__name__)
@@ -209,7 +210,10 @@ def _check_send(
     processing_authorization.require_provider_authorization(engine, request.video_id, request.authorization_id, service)
 
 
-def dispatch(engine: Engine, request: GenerationRequest, processor: GenerationProcessor) -> None:
+def dispatch(
+    engine: Engine, request: GenerationRequest, processor: GenerationProcessor,
+    notifier: AuraBotNotifier | None = None,
+) -> None:
     def check_send(
         provided: GenerationRequest, service: processing_authorization.Service,
         data_category: processing_authorization.DataCategory,
@@ -226,7 +230,11 @@ def dispatch(engine: Engine, request: GenerationRequest, processor: GenerationPr
         except generation_tasks.GenerationError:
             return  # 超时或重试已接管此任务。
         if isinstance(outcome, (GenerationSuccess, GenerationFailure)):
-            record_outcome(engine, request, outcome)
+            if record_outcome(engine, request, outcome) and notifier is not None:
+                notifier.notify(
+                    engine, request.course_id, request.task_id,
+                    "succeeded" if isinstance(outcome, GenerationSuccess) else "failed",
+                )
         elif outcome not in ("ignored", "reconcile"):
             _LOG.warning("Unknown generation outcome for task %s", request.task_id)
     except Exception:
@@ -234,13 +242,17 @@ def dispatch(engine: Engine, request: GenerationRequest, processor: GenerationPr
         _LOG.warning("Generation processing or callback was interrupted for task %s", request.task_id)
 
 
-def recover_processing_tasks(engine: Engine, timeout: timedelta = _GENERATION_TIMEOUT) -> int:
+def recover_processing_tasks(
+    engine: Engine, timeout: timedelta = _GENERATION_TIMEOUT, *, notifier: AuraBotNotifier | None = None,
+) -> int:
     with engine.connect() as connection:
-        pending = connection.execute(sa.select(_TASKS.c.task_id, _TASKS.c.video_id).where(
-            _TASKS.c.progress == "processing",
-        )).all()
+        pending = connection.execute(
+            sa.select(_TASKS.c.task_id, _TASKS.c.video_id, _VIDEOS.c.course_id)
+            .join(_VIDEOS, _VIDEOS.c.video_id == _TASKS.c.video_id)
+            .where(_TASKS.c.progress == "processing")
+        ).all()
     changed = 0
-    for task_id, video_id in pending:
+    for task_id, video_id, course_id in pending:
         with engine.begin() as connection:
             task = _lock_current(connection, video_id, task_id)
             if task is None:
@@ -251,29 +263,34 @@ def recover_processing_tasks(engine: Engine, timeout: timedelta = _GENERATION_TI
                 started_at = started_at.replace(tzinfo=UTC)
             if _verify_batch(connection, video_id, task_id) is not None:
                 _finish_success(connection, task_id, video_id, now)
+                result: GenerationResult = "succeeded"
             elif now - started_at >= timeout:
                 _finish_failure(connection, task_id, "生成超时：未收到完整结果，请使用原视频重试。", now)
+                result = "failed"
             else:
                 continue
-            changed += 1
+        changed += 1
+        if notifier is not None:
+            notifier.notify(engine, course_id, task_id, result)
     return changed
 
 
-def _recover_once(timeout: timedelta) -> None:
+def _recover_once(timeout: timedelta, notifier: AuraBotNotifier | None) -> None:
     try:
-        recover_processing_tasks(get_engine(), timeout)
+        recover_processing_tasks(get_engine(), timeout, notifier=notifier)
     except (EngineUnavailable, SQLAlchemyError):
         _LOG.warning("Generation recovery could not read the database")
 
 
 @asynccontextmanager
-async def recovery_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def recovery_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # 开机先核对既有任务，后续周期不重叠执行；恢复只读批次，从不重新派发。
     settings = load_settings()
     timeout_seconds = _configured_seconds(settings, "GENERATION_TASK_TIMEOUT_SECONDS", _GENERATION_TIMEOUT_SECONDS)
     timeout = timedelta(seconds=timeout_seconds)
     interval = _configured_seconds(settings, "GENERATION_RECOVERY_INTERVAL_SECONDS", _RECOVERY_INTERVAL)
-    await asyncio.to_thread(_recover_once, timeout)
+    notifier = app.state.generation_notifier
+    await asyncio.to_thread(_recover_once, timeout, notifier)
     shutdown = asyncio.Event()
 
     async def run() -> None:
@@ -281,7 +298,7 @@ async def recovery_lifespan(_app: FastAPI) -> AsyncIterator[None]:
             try:
                 await asyncio.wait_for(shutdown.wait(), timeout=interval)
             except TimeoutError:
-                await asyncio.to_thread(_recover_once, timeout)
+                await asyncio.to_thread(_recover_once, timeout, notifier)
 
     runner = asyncio.create_task(run())
     try:
