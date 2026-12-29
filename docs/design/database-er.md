@@ -227,6 +227,32 @@ erDiagram
 - `review_submissions` 记录教师或助教的审核提交并按 `(video_id, submitted_at)` 建索引；允许在仍有待确认项时提交，不修改 `videos.video_status`。
 - `revision_logs` 的 `video_id`、`segment_id`、`chapter_id` 外键均设为 `ON DELETE RESTRICT`，并通过检查约束强制三者恰有一个非空，同时限定 `edit` 仅指向片段或章节、`publish` 仅指向视频；对 `video_id`、`segment_id`、`chapter_id`、`operator_id` 分别按 `(外键, operated_at)` 建索引，支撑最近 20 条审核摘要读取及按内容或操作人追溯。
 
+## 错误反馈
+
+```mermaid
+erDiagram
+    users ||--o{ error_feedbacks : "提交"
+    users |o--o{ error_feedbacks : "处理"
+    subtitle_segments |o--o{ error_feedbacks : "关联片段"
+    chapters |o--o{ error_feedbacks : "关联章节"
+    error_feedbacks {
+        uuid feedback_id PK
+        uuid segment_id FK "与 chapter_id 二选一，ON DELETE RESTRICT"
+        uuid chapter_id FK "与 segment_id 二选一，ON DELETE RESTRICT"
+        uuid submitted_by FK
+        text content "去除空白后 1 到 200 字"
+        text status "pending / handled"
+        timestamptz submitted_at
+        uuid handled_by FK "可空"
+        timestamptz handled_at "可空"
+    }
+```
+
+- [0011 迁移](../../backend/alembic/versions/0011_error_feedbacks.py)创建 `error_feedbacks` 表（对应 [#19](https://github.com/onnisama/Course-Video-Intelligence/issues/19)，Alembic 迁移面向 PostgreSQL 执行，SQLite 仅通过 `models.metadata.create_all` 用于非 PG 单元测试）。表内遵循 3NF，不冗余存储 `video_id`、`course_id` 或内容原文；查询时按稳定目标 ID 关联读取视频信息与最新摘录。
+- `segment_id` 与 `chapter_id` 外键均设为 `ON DELETE RESTRICT`，并通过 `ck_error_feedbacks_target` 保证二者恰有一个非空，防止已有反馈的目标被删除或同时关联两类目标。
+- `ck_error_feedbacks_content` 按与 Python `str.strip()` 一致的全部 29 个 Unicode 空白码位裁剪并限定长度 1 到 200 字，`\x00` 与孤立 UTF-16 代理项由应用层校验拒绝；`ck_error_feedbacks_status` 与 `ck_error_feedbacks_handling` 约束状态仅取 `pending`/`handled`，且 `pending` 时 `handled_by`/`handled_at` 均为空、`handled` 时二者均非空。
+- 两条部分唯一索引 `uq_error_feedbacks_pending_segment`（`(submitted_by, segment_id) WHERE status = 'pending' AND segment_id IS NOT NULL`）与 `uq_error_feedbacks_pending_chapter`（`(submitted_by, chapter_id) WHERE status = 'pending' AND chapter_id IS NOT NULL`）保证同一学生对同一目标同时最多保留一条未处理反馈，处理后可再次提交。另建 `ix_error_feedbacks_segment_id`、`ix_error_feedbacks_chapter_id` 与 `ix_error_feedbacks_status_submitted_at` 支撑关联查询与稳定分页。
+
 ## 更新方式
 
 新增功能涉及表或关系时，先在对应 Issue 写清变更范围，再更新此图并关联设计评审。实现 PR 引用对应的设计，提交 Alembic 迁移和约束测试。图中使用实现采用的表名与列名。涉及接口变化时，同步更新 [OpenAPI 契约](openapi.yaml)。
