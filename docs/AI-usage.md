@@ -843,6 +843,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 不采用简单重试或放宽前端分页校验；通过单条 SQL 使总数与分页、视频发布状态与上下文内容基于同一快照。未新增迁移或索引。
 
+##### AI-A-042｜学生错误反馈提交权限标识与权限文档（#19）
+
+- **日期：** 2026-12-29
+- **项目阶段：** v0.3 权限配置与文档
+- **AI 工具及模型：** DeepSeek Harness
+- **使用目的：** 按 `#19` 中与 D 的约定，新增学生错误反馈提交权限 `feedback:submit`，仅允许 `student`，并同步权限说明与回归测试，供 D 的反馈接口复用。
+- **输入内容摘要：** `#19` 评论中的权限与迁移顺序约定、`backend/app/permissions.py`、`docs/design/course-permissions.md`、`backend/tests/test_courses.py`；仅涉及权限配置与文档，不含密钥、真实课程媒体或未授权数据。
+- **AI 产出：** 在 `backend/app/permissions.py` 新增 `CourseAction.FEEDBACK_SUBMIT = "feedback:submit"` 及 `ACTION_ROLES` 的 `student` 映射；更新 `docs/design/course-permissions.md` 的 `content:review` 使用范围、新增 `feedback:submit` 说明及边界；在 `backend/tests/test_courses.py` 的 `ACTION_MATRIX` 补充教师/助教拒绝、学生允许的权限矩阵用例。
+- **AI 参与比例估计：** 90%
+- **人工审核：** 人工确认学生错误反馈功能完善且权限正常。
+- **验证方式与结果：** `pytest -q tests/test_courses.py` 通过 `67 passed`；后端非 PostgreSQL 全量 `790 passed, 80 deselected, 6 subtests passed`；`python ../docs/design/check_openapi.py` 输出 `openapi.yaml: OK`；`git diff --check` 通过。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 仅新增权限标识与测试/文档，不新增接口或迁移；`feedback:submit` 仅学生拥有，反馈列表与处理继续复用 `content:review`。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿
