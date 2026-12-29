@@ -133,6 +133,65 @@ test('上下文 503 可以原地重试，定位与上下文 404 都会清除旧�
   assert.equal(s.refresh.mock.callCount(), 2)
 })
 
+async function startConcurrentRequests(s, targetVideo = id(5)) {
+  s.fetch.mock.mockImplementationOnce(async () => Response.json(page([first, { ...second, video_id: targetVideo }])))
+  await s.search()
+  const [a, b] = s.result.value.items
+  const expansion = Promise.withResolvers()
+  const jump = Promise.withResolvers()
+  s.fetch.mock.mockImplementationOnce(() => expansion.promise)
+  const expanding = s.toggleContext(a)
+  s.fetch.mock.mockImplementationOnce(() => jump.promise)
+  const locating = s.locate(b)
+  return { expansion, expanding, jump, locating, b }
+}
+
+test('视频 A 的上下文迟到并返回 404，清除旧命中并刷新合集，视频 B 仍按最新起点跳转', async t => {
+  const s = setup(t)
+  const { expansion, expanding, jump, locating, b } = await startConcurrentRequests(s)
+  expansion.resolve(http(404, 'VIDEO_NOT_FOUND'))
+  await expanding
+  assert.equal(s.context.value, undefined)
+  assert.equal(s.result.value, undefined)
+  assert.deepEqual(s.refresh.mock.calls[0].arguments, [video])
+  jump.resolve(Response.json(position(b, 8.125)))
+  await locating
+  assert.equal(s.open.mock.callCount(), 1)
+  assert.deepEqual(s.open.mock.calls[0].arguments.slice(0, 2), [b.video_id, 8.125])
+  assert.equal(s.locating.value, '')
+})
+
+test('同视频的另一片段正在定位时，仅视频下架会取消跳转，单条字幕失效不影响它', async t => {
+  const s = setup(t)
+  for (const code of ['VIDEO_NOT_FOUND', 'TARGET_NOT_FOUND']) {
+    s.open.mock.resetCalls()
+    const { expansion, expanding, jump, locating, b } = await startConcurrentRequests(s, video)
+    expansion.resolve(http(404, code))
+    await expanding
+    assert.equal(s.result.value, undefined)
+    jump.resolve(Response.json(position(b, 8.125)))
+    await locating
+    assert.equal(s.open.mock.callCount(), code === 'VIDEO_NOT_FOUND' ? 0 : 1)
+    assert.equal(s.locating.value, '')
+  }
+})
+
+test('并发请求中上下文返回 401 或 403，清空命中并阻止另一视频跳转', async t => {
+  const s = setup(t)
+  for (const status of [401, 403]) {
+    const { expansion, expanding, jump, locating, b } = await startConcurrentRequests(s)
+    expansion.resolve(http(status))
+    await expanding
+    assert.equal(s.denied.mock.calls.at(-1).arguments[0], status)
+    assert.equal(s.context.value, undefined)
+    assert.equal(s.result.value, undefined)
+    jump.resolve(Response.json(position(b, 8.125)))
+    await locating
+    assert.equal(s.open.mock.callCount(), 0)
+    assert.equal(s.locating.value, '')
+  }
+})
+
 test('只按最后一次点击的目标定位，重发后的最新起点替换旧值', async t => {
   const s = setup(t)
   await s.search()

@@ -10,7 +10,13 @@ function apiErrorStatus(error: unknown): number | null {
 
 export type StudentCourseView =
   | { kind: 'loading' | 'unavailable' | 'error' }
-  | { kind: 'course'; course: CourseListItem; videos: PublishedCourseVideo[] | null; videoError?: boolean }
+  | {
+      kind: 'course'
+      course: CourseListItem
+      videos: PublishedCourseVideo[] | null
+      videoError?: boolean
+      videoUnavailable?: boolean
+    }
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'failed'
 
@@ -232,19 +238,27 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     view.value = { kind: 'unavailable' }
   }
 
-  function updatePublished(videos: PublishedCourseVideo[]) {
+  // null means the last known video was removed and the replacement list is still unknown.
+  function updatePublished(videos: PublishedCourseVideo[] | null) {
     if (view.value.kind !== 'course') return
-    if (!videos.some(video => video.id === selectedVideoId.value)) {
+    if (!videos || (selectedVideoId.value && !videos.some(video => video.id === selectedVideoId.value))) {
+      view.value.videoUnavailable = true
       selectedVideoId.value = null
       playbackStatus.value = 'idle'
     }
+    view.value.videoError = false
     view.value.videos = videos
+  }
+
+  function markRefreshFailed() {
+    if (view.value.kind === 'course' && view.value.videos === null) view.value.videoError = true
   }
 
   function selectVideo(videoId: string): boolean {
     if (view.value.kind !== 'course' || !view.value.videos) return false
     const target = view.value.videos.find(video => video.id === videoId)
     if (!target) return false
+    view.value.videoUnavailable = false
     if (selectedVideoId.value === target.id) {
       if (playbackStatus.value !== 'failed') return false
       playbackStatus.value = 'loading'
@@ -285,6 +299,7 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     loadCourse,
     denyAccess,
     updatePublished,
+    markRefreshFailed,
     selectVideo,
     setPlaybackStatus,
     markPlaybackFailed,

@@ -52,26 +52,35 @@ export function useSubtitleSearch(options: SearchOptions) {
     context.value = undefined
   }
 
-  function reset() {
+  function clearResults() {
     query?.abort()
-    position?.abort()
     closeContext()
-    locating.value = ''
     positionError.value = undefined
     loading.value = false
     result.value = undefined
     error.value = ''
   }
 
+  function reset() {
+    position?.abort()
+    locating.value = ''
+    clearResults()
+  }
+
+  function invalidateResults(hiddenVideoId?: string) {
+    // A late context 404 invalidates the page, but a jump to a visible video can still finish.
+    const target = result.value?.items.find(hit => hit.segment_id === locating.value)
+    if (target && target.video_id !== hiddenVideoId && options.hasVideo(target.video_id)) clearResults()
+    else reset()
+    requestedPage.value = 1
+    error.value = '该视频或内容暂不可用'
+  }
+
   watch(keyword, reset, { flush: 'sync' })
 
   // A playback error can independently refresh the playlist while results are open.
   watch(() => result.value?.items.some(hit => !options.hasVideo(hit.video_id)), missing => {
-    if (missing) {
-      reset()
-      requestedPage.value = 1
-      error.value = '该视频或内容暂不可用'
-    }
+    if (missing) invalidateResults()
   })
 
   function current(signal: AbortSignal) {
@@ -91,13 +100,12 @@ export function useSubtitleSearch(options: SearchOptions) {
 
   // An old result is no longer visible. Drop its text and the old total before rechecking the playlist.
   async function unavailable(hit: SearchHit, failure: ApiError) {
-    reset()
-    error.value = '该视频或内容暂不可用'
-    requestedPage.value = 1
+    const hiddenVideoId = failure.code === 'VIDEO_NOT_FOUND' ? hit.video_id : undefined
+    invalidateResults(hiddenVideoId)
     query = new AbortController()
     const { signal } = query
     try {
-      await options.refreshVideos(failure.code === 'VIDEO_NOT_FOUND' ? hit.video_id : undefined)
+      await options.refreshVideos(hiddenVideoId)
     } catch (failure) {
       if (current(signal) && !denied(failure)) error.value = '课程视频暂不可用，请稍后重试'
     }

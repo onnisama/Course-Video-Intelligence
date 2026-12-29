@@ -343,7 +343,7 @@ python -m pytest -q -rs -m "not postgres" tests/test_video_generation.py tests/t
 
 学生进入课程，在「课程合集」旁选择「字幕搜索」。输入关键词可查看本课匹配的视频、字幕和时间点。展开结果查看相邻字幕，点击时间点重新查询最新位置。
 
-当前可用[搜索前端走查](docs/testing/issue-28/README.md)验证交互。检索、上下文及定位服务的对接进度见该页，测试数据仅由隔离浏览器提供。
+[搜索验收记录](docs/testing/issue-28/README.md)包含前端走查命令和真实接口联调结果，覆盖视频下架、列表刷新失败、撤权及跨视频定位。
 
 ### 持续集成
 

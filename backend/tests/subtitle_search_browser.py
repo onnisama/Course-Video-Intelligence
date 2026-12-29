@@ -82,7 +82,7 @@ def _walk(page, media, width):
         first_position: {"segment_id": hits[0]["segment_id"], "start_seconds": 3},
     })
     queries = []
-    revoked = withdrawn = offline = False
+    revoked = withdrawn = offline = playlist_error = False
 
     def respond(route):
         request = route.request
@@ -95,6 +95,8 @@ def _walk(page, media, width):
             return route.fulfill(path=asset) if asset.is_relative_to(DIST) and asset.is_file() else route.abort()
         if revoked and path.startswith(BASE):
             return route.fulfill(status=403, json={"detail": {"code": "FORBIDDEN"}})
+        if path == BASE + "/published-videos" and playlist_error:
+            return route.fulfill(status=503, json={"detail": {"code": "VIDEO_SERVICE_UNAVAILABLE"}})
         if path == BASE + "/subtitle-search":
             q = parse_qs(url.query)
             keyword, number = q["keyword"][0], int(q["page"][0])
@@ -236,7 +238,47 @@ def _walk(page, media, width):
     expect(page.get_by_text("此课程当前不可访问", exact=True)).to_be_visible()
     expect(page.locator("video, li.search-hit, ol.context-list")).to_have_count(0)
     capture("revoked")
-    print(f"{width}px: 检索、上下文、跨视频定位、越界保护、播放恢复与 404/403 清理通过，seeked={actual:.3f}s")
+
+    # 最后一条视频下架。503 不代表合集为空，重试时收到成功响应才能显示空列表。
+    revoked = False
+    playlist = BASE + "/published-videos"
+    responses[playlist] = {"items": VIDEOS[:1]}
+    page.reload()
+    switch.click()
+    search("边界值分析")
+    expect(rows).to_have_count(1)
+    playlist_error = True
+    with page.expect_response(ORIGIN + playlist) as refresh:
+        rows.locator(".hit-time").click()
+    assert refresh.value.status == 503
+    expect(page.get_by_text("该视频暂不可用，课程视频列表刷新失败。", exact=True)).to_be_visible()
+    expect(page.get_by_text("这门课程还没有已发布的视频", exact=False)).to_have_count(0)
+    expect(page.locator("video, li.search-hit")).to_have_count(0)
+    capture("retry")
+    playlist_error = False
+    responses[playlist] = {"items": []}
+    with page.expect_response(ORIGIN + playlist) as retry:
+        page.get_by_role("button", name="重新检查课程视频").click()
+    assert retry.value.status == 200
+    expect(page.get_by_text("暂无已发布视频", exact=True)).to_be_visible()
+
+    # 合集取流失败后，复查发现选中项已下架。保留原因，改选可用视频后移除提示。
+    responses[playlist] = {"items": VIDEOS}
+    page.reload()
+    choices = page.get_by_role("list", name="已发布课程视频合集").get_by_role("button")
+    expect(choices).to_have_count(2)
+    offline = True
+    responses[playlist] = {"items": VIDEOS[:1]}
+    with page.expect_response(ORIGIN + playlist):
+        choices.last.click()
+    notice = page.get_by_text("该视频暂不可用，请选择其他视频", exact=True)
+    expect(notice).to_be_visible()
+    expect(choices).to_have_count(1)
+    expect(page.locator("video")).to_have_count(0)
+    choices.click()
+    expect(page.locator("video")).to_be_visible()
+    expect(notice).to_have_count(0)
+    print(f"{width}px: 检索、上下文、跨视频定位、越界、播放恢复、404/403、503 重试与下架提示通过，seeked={actual:.3f}s")
 
 
 def run():

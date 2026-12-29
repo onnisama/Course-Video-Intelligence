@@ -284,6 +284,46 @@ test('视频列表失败时保留已加载课程信息供局部重试', async ()
   assert.equal(state.view.value.videoError, true)
 })
 
+test('最后一条视频下架后区分刷新中、失败和确认空列表，重试不复用旧状态', async () => {
+  let published = [videoA]
+  const state = useStudentCoursePlayer({
+    getCourseDetail: async () => studentCourse,
+    listPublishedVideos: async () => published,
+  })
+  await state.loadCourse(courseId)
+  state.updatePublished(null)
+  assert.equal(state.view.value.videos, null)
+  assert.equal(state.view.value.videoUnavailable, true)
+  assert.equal(state.view.value.videoError, false)
+  state.markRefreshFailed()
+  assert.equal(state.view.value.videos, null)
+  assert.equal(state.view.value.videoError, true)
+  published = []
+  await state.loadCourse(courseId)
+  assert.deepEqual(state.view.value.videos, [])
+  assert.ok(!state.view.value.videoError && !state.view.value.videoUnavailable)
+})
+
+test('刷新确认所选视频已下架时保留提示，改选后清除，仍可用的视频不因刷新失败丢失', async () => {
+  const state = useStudentCoursePlayer({
+    getCourseDetail: async () => studentCourse,
+    listPublishedVideos: async () => [videoA, videoB],
+  })
+  await state.loadCourse(courseId)
+  state.selectVideo(videoA.id)
+  state.markPlaybackFailed()
+  state.updatePublished([videoB])
+  assert.equal(state.selectedVideoId.value, null)
+  assert.equal(state.view.value.videoUnavailable, true)
+  state.markRefreshFailed()
+  assert.equal(state.view.value.videoError, false)
+  assert.equal(state.selectVideo(videoB.id), true)
+  assert.equal(state.view.value.videoUnavailable, false)
+  state.denyAccess()
+  state.markRefreshFailed()
+  assert.deepEqual(state.view.value, { kind: 'unavailable' })
+})
+
 test('并发重试时中止旧请求且忽略迟到的旧响应', async () => {
   const firstDetail = Promise.withResolvers()
   const secondDetail = Promise.withResolvers()

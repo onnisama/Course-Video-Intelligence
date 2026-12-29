@@ -43,6 +43,7 @@ const {
   loadCourse,
   denyAccess,
   updatePublished,
+  markRefreshFailed,
   selectVideo,
   setPlaybackStatus,
   markPlaybackFailed,
@@ -128,7 +129,10 @@ async function refreshVideos(hiddenId?: string) {
   mediaCheck?.abort()
   mediaCheck = new AbortController()
   const { signal } = mediaCheck
-  if (hiddenId) applyPlaylist(videos.value.filter(video => video.id !== hiddenId))
+  if (hiddenId) {
+    const remaining = videos.value.filter(video => video.id !== hiddenId)
+    applyPlaylist(remaining.length ? remaining : null)
+  }
   try {
     const published = await listPublishedVideos(props.courseId, signal)
     if (signal.aborted) return
@@ -139,13 +143,14 @@ async function refreshVideos(hiddenId?: string) {
     if (failure instanceof ApiError && (failure.status === 401 || failure.status === 403)) {
       handleDenied(failure.status)
     } else {
+      markRefreshFailed()
       throw failure
     }
   }
 }
 
-function applyPlaylist(published: PublishedCourseVideo[]) {
-  if (selectedVideoId.value && !published.some(video => video.id === selectedVideoId.value)) {
+function applyPlaylist(published: PublishedCourseVideo[] | null) {
+  if (selectedVideoId.value && !published?.some(video => video.id === selectedVideoId.value)) {
     stopCurrentPlayback()
   }
   updatePublished(published)
@@ -294,7 +299,6 @@ async function handlePlaybackError(event: Event) {
   // A native media error does not tell us whether access was revoked.
   try {
     await refreshVideos()
-    if (video && !selectedVideoId.value) searching.value = false
   } catch {
     // Keep the player error and retry controls when the check itself is unavailable.
   }
@@ -381,12 +385,14 @@ onBeforeUnmount(() => {
 
     <template v-else-if="view.kind === 'course'">
       <div v-if="view.videoError" class="error retry-box" role="alert">
-        <span>课程视频暂不可用，请重试。</span>
-        <button class="secondary" type="button" @click="reloadCourse">重试</button>
+        <span>{{ view.videoUnavailable ? '该视频暂不可用，课程视频列表刷新失败。' : '课程视频暂不可用，请重试。' }}</span>
+        <button class="secondary" type="button" @click="reloadCourse">
+          {{ view.videoUnavailable ? '重新检查课程视频' : '重试' }}
+        </button>
       </div>
 
       <div v-else-if="view.videos === null" class="state-card" role="status">
-        <p class="state">正在加载已发布视频…</p>
+        <p class="state">{{ view.videoUnavailable ? '该视频暂不可用，正在重新检查课程视频…' : '正在加载已发布视频…' }}</p>
       </div>
 
       <div v-else-if="view.videos.length === 0" class="blank" role="status">
@@ -395,7 +401,7 @@ onBeforeUnmount(() => {
           <rect x="28" y="18" width="88" height="54" rx="10" fill="var(--accent-soft)" />
           <path d="M64 36l20 11-20 11z" fill="currentColor" />
         </svg>
-        <h2>{{ searching ? '该视频或内容暂不可用' : '暂无已发布视频' }}</h2>
+        <h2>{{ view.videoUnavailable || searching ? '该视频或内容暂不可用' : '暂无已发布视频' }}</h2>
         <p class="hint">这门课程还没有已发布的视频。教师发布后，你将在这里看到课程合集并在线观看。</p>
         <a class="secondary action-link" href="./">返回我的课程</a>
       </div>
@@ -458,7 +464,8 @@ onBeforeUnmount(() => {
                   <path d="M8 5.5v13l11-6.5-11-6.5z" />
                 </svg>
               </span>
-              <h2 id="stage-empty-title">{{ searching ? '点击时间点查看讲解' : '请从课程合集选择视频' }}</h2>
+              <h2 v-if="view.videoUnavailable && !searching" id="stage-empty-title">该视频暂不可用，请选择其他视频</h2>
+              <h2 v-else id="stage-empty-title">{{ searching ? '点击时间点查看讲解' : '请从课程合集选择视频' }}</h2>
               <p v-if="searching">展开上下文，查看命中字幕前后的讲解。</p>
               <p v-else>本课共有 {{ view.videos.length }} 条已发布视频，点击或使用方向键与回车即可开始播放。</p>
             </div>
