@@ -815,6 +815,34 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 采纳。
 - **修改或拒绝说明：** 保留管理员审批和服务器摘要检查，新增的路由排障步骤由管理员执行。
 
+##### AI-A-040｜v0.3 课内字幕检索与上下文后端实现及测试（#28、#30、#33）
+
+- **日期：** 2026-12-28
+- **项目阶段：** v0.3 检索后端开发与测试
+- **AI 工具及模型：** DeepSeek Harness
+- **使用目的：** 按 `#28`、`#30`、`#33` 和接口设计 §5.1，在 `dev@fe5847d` 的新分支实现学生课内字幕检索与命中上下文后端，补齐课程权限、已发布与已确认过滤、字面量匹配、分页、上下文邻接查询、OpenAPI 契约和自动化测试。
+- **输入内容摘要：** `dev@fe5847d` 的模型、权限、视频/审核路由与测试夹具，`#28`、`#30`、`#33`、`#27`，接口设计 §5.1、测试计划 `V3-01`/`V3-03`/`ADV-06`，以及现有 `processing_authorization`、`content_review`、`video_routes` 实现（不含密钥、真实课程媒体或未授权数据）。
+- **AI 产出：** 新增 `backend/app/subtitle_search.py`（检索与上下文服务、`SearchError`、响应模型、字面量关键词转义与时间转换）和 `backend/app/search_routes.py`（学生 `video:play_published` 权限、错误映射、禁缓存路由），在 `backend/app/main.py` 注册；新增 `backend/tests/test_subtitle_search.py` 与 `backend/tests/test_subtitle_search_postgres.py`；在 `docs/design/openapi.yaml` 补充两个接口路径、`SegmentId` 参数、检索/上下文 Schema 与错误响应；在 `docs/design/接口设计说明.md` §5.1 明确上下文 404/503 错误码及关键词按字面量、不区分大小写匹配。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 人工审核确认课内字幕检索与上下文后端完整实现，功能完备。
+- **验证方式与结果：** 新增 28 项 SQLite/HTTP 测试全部通过；后端非 PostgreSQL 全量 `757 passed, 50 deselected, 6 subtests passed`；隔离 PostgreSQL 17.12 全量 `50 passed`（含新增 3 项真实 PG 检索/上下文用例）；`python ../docs/design/check_openapi.py` 输出 `openapi.yaml: OK`。另用隔离 PostgreSQL 构造 16 个视频、10,000 条字幕做检索预跑：20 并发、1,000 次请求，P50 20.4 ms、P95 29.4 ms、P99 42.0 ms、最大 1,303.4 ms；该预跑不替代 `#33` 三轮压测基线。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 关键词使用 `ILIKE` 并转义 `%`、`_`、`\` 后按字面量匹配；上下文按最新 `start_seconds, sequence_no` 取邻项，不按 `sequence_no ± 1` 硬算；本次未新增数据库迁移或索引，现有索引与 10,000 条预跑结果满足当前阶段需要，正式三轮压测与生成干扰对照仍按 `#33` 由 D 组织验收。
+
+##### AI-A-041｜检索与上下文评审修复：并发一致性与错误码（#28、#30、#33）
+
+- **日期：** 2026-12-28
+- **项目阶段：** v0.3 检索后端评审修复
+- **AI 工具及模型：** DeepSeek Harness
+- **使用目的：** 按 C 在 PR #120 的 requested changes，修复检索命中总数与分页结果在并发修订时不一致、上下文在重审期间可能返回尚未发布修订稿的问题，并统一搜索与上下文在权限查询阶段数据库不可用时的 503 错误码。
+- **输入内容摘要：** PR #120 评审意见与复现步骤、`backend/app/subtitle_search.py`、`backend/app/search_routes.py`、现有 SQLite/PostgreSQL 测试及接口设计 §5.1；测试仅使用合成账号、合成视频与隔离 PostgreSQL。
+- **AI 产出：** 检索改为单条 CTE SQL 同时返回总数与当前页（超出末页仍返回正确总数）；上下文改为单条 `videos LEFT OUTER JOIN subtitle_segments` 查询同时完成发布状态校验和邻项读取；`RetrievalRoute` 在权限查询数据库异常时按搜索/上下文分别返回 `COURSE_UNAVAILABLE` / `VIDEO_SERVICE_UNAVAILABLE`；新增权限异常错误码测试及两项真实 PostgreSQL 并发回归测试。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 按评审意见修改，人工补充测试。
+- **验证方式与结果：** 新增 SQLite/HTTP 测试 29 项全部通过；后端非 PostgreSQL 全量 `758 passed, 52 deselected, 6 subtests passed`；隔离 PostgreSQL 17.12 全量 `52 passed`（含 5 项检索/上下文真实 PG 用例，其中 2 项为并发一致性回归）；`python ../docs/design/check_openapi.py` 输出 `openapi.yaml: OK`。10,000 条字幕、20 并发、1,000 次请求预跑：P50 28.1 ms、P95 44.8 ms、P99 69.1 ms、最大 1,960.4 ms。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** 不采用简单重试或放宽前端分页校验；通过单条 SQL 使总数与分页、视频发布状态与上下文内容基于同一快照。未新增迁移或索引。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿

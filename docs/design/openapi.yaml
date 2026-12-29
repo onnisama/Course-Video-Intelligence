@@ -20,6 +20,8 @@ tags:
     description: 课程视频上传、处理与核对、学生端查询与播放、教师和助教审核预览及字幕校对
   - name: review
     description: 课程视频审核读稿、章节修订、批量确认、提交审核与教师发布（FR-REV-03、FR-REV-04 / #17、#18）
+  - name: retrieval
+    description: 学生课内字幕检索与命中上下文（FR-SRC-01、FR-SRC-03 / #28、#30、#33）
 paths:
   /api/health:
     get:
@@ -812,6 +814,134 @@ paths:
           $ref: '#/components/responses/VideoReadInvalidRequest'
         '503':
           $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/subtitle-search:
+    get:
+      tags: [retrieval]
+      operationId: searchCourseSubtitles
+      summary: 学生在本课已发布字幕中搜索关键词
+      description: >-
+        通过当前登录会话识别用户，服务端按 course_id 校验 video:play_published 权限。
+        仅检索本课 published 视频中 confirmation=confirmed 的字幕，关键词按字面量、不区分大小写匹配。
+        同一片段多处匹配只计一条，按 video_id、start_seconds、sequence_no 升序分页。
+        撤销课程权限后同一会话再次请求返回 403；无权限或课程不存在统一返回 403，不返回结果或计数。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - name: keyword
+          in: query
+          required: true
+          description: 搜索关键词，去除首尾空白后必须非空；不支持 NUL。
+          schema:
+            type: string
+        - name: page
+          in: query
+          required: false
+          description: 页码，从 1 开始。
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          required: false
+          description: 每页条数，默认 20。
+          schema:
+            type: integer
+            minimum: 1
+            default: 20
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 查询成功。无可见命中时 items 为空且 total 为 0。
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubtitleSearchPage'
+              examples:
+                firstPage:
+                  summary: 第一页命中
+                  value:
+                    items:
+                      - video_id: 11111111-1111-4111-8111-111111111111
+                        video_title: 第 3 讲 偏微分方程
+                        segment_id: 22222222-2222-4222-8222-222222222222
+                        text: 下面讨论偏微分方程的数值解。
+                        start_seconds: 118
+                    page: 1
+                    page_size: 20
+                    total: 1
+                empty:
+                  summary: 无命中
+                  value:
+                    items: []
+                    page: 1
+                    page_size: 20
+                    total: 0
+        '401':
+          $ref: '#/components/responses/RetrievalAuthRequired'
+        '403':
+          $ref: '#/components/responses/RetrievalForbidden'
+        '422':
+          $ref: '#/components/responses/RetrievalInvalidRequest'
+        '503':
+          $ref: '#/components/responses/SearchUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/subtitle-segments/{segment_id}/context:
+    get:
+      tags: [retrieval]
+      operationId: readSubtitleContext
+      summary: 学生读取命中字幕的前后文
+      description: >-
+        每次请求校验当前会话、目标课程 video:play_published 权限、视频归属与 published 状态、
+        片段归属与 confirmed 状态。返回命中片段及同视频可见字幕中按最新 start_seconds、sequence_no
+        紧邻的前后各一条，不跨视频、不补齐不存在的邻项。
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: '#/components/parameters/SegmentId'
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 查询成功，items 按 start_seconds、sequence_no 升序，最多 3 条。
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubtitleContext'
+              examples:
+                middle:
+                  summary: 命中中间片段
+                  value:
+                    video_id: 11111111-1111-4111-8111-111111111111
+                    hit_segment_id: 22222222-2222-4222-8222-222222222222
+                    items:
+                      - segment_id: 33333333-3333-4333-8333-333333333333
+                        text: 上一句字幕。
+                        start_seconds: 115
+                        end_seconds: 118
+                      - segment_id: 22222222-2222-4222-8222-222222222222
+                        text: 下面讨论偏微分方程的数值解。
+                        start_seconds: 118
+                        end_seconds: 120
+                      - segment_id: 44444444-4444-4444-8444-444444444444
+                        text: 下一句字幕。
+                        start_seconds: 120
+                        end_seconds: 123.5
+        '401':
+          $ref: '#/components/responses/RetrievalAuthRequired'
+        '403':
+          $ref: '#/components/responses/RetrievalForbidden'
+        '404':
+          $ref: '#/components/responses/RetrievalNotFound'
+        '422':
+          $ref: '#/components/responses/RetrievalInvalidRequest'
+        '503':
+          $ref: '#/components/responses/ContextUnavailable'
   /api/courses/{course_id}/videos/{video_id}/playback:
     get:
       tags: [videos]
@@ -2786,6 +2916,95 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PublishedCourseVideo'
+    SubtitleSearchHit:
+      type: object
+      required: [video_id, video_title, segment_id, text, start_seconds]
+      properties:
+        video_id:
+          type: string
+          format: uuid
+        video_title:
+          type: string
+          description: 命中片段所属视频的显示名称。
+        segment_id:
+          type: string
+          format: uuid
+        text:
+          type: string
+          description: 命中的字幕文本。
+        start_seconds:
+          type: number
+          minimum: 0
+          description: 命中片段的最新起始时间，单位秒；点击定位时仍按服务端最新数据重新查询。
+    SubtitleSearchPage:
+      type: object
+      required: [items, page, page_size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubtitleSearchHit'
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+          description: 过滤后可见的命中片段数；同一片段多处匹配只计一条。
+    SubtitleContextItem:
+      type: object
+      required: [segment_id, text, start_seconds, end_seconds]
+      properties:
+        segment_id:
+          type: string
+          format: uuid
+        text:
+          type: string
+        start_seconds:
+          type: number
+          minimum: 0
+        end_seconds:
+          type: number
+          minimum: 0
+    SubtitleContext:
+      type: object
+      required: [video_id, hit_segment_id, items]
+      properties:
+        video_id:
+          type: string
+          format: uuid
+        hit_segment_id:
+          type: string
+          format: uuid
+        items:
+          type: array
+          minItems: 1
+          maxItems: 3
+          description: 按 start_seconds、sequence_no 升序排列的命中项及同视频紧邻前后各最多一条。
+          items:
+            $ref: '#/components/schemas/SubtitleContextItem'
+    RetrievalError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: object
+          required: [code]
+          properties:
+            code:
+              type: string
+              enum:
+                - AUTH_REQUIRED
+                - AUTH_UNAVAILABLE
+                - FORBIDDEN
+                - INVALID_REQUEST
+                - COURSE_UNAVAILABLE
+                - VIDEO_SERVICE_UNAVAILABLE
+                - VIDEO_NOT_FOUND
+                - TARGET_NOT_FOUND
     VideoReadError:
       type: object
       required: [detail]
@@ -2846,6 +3065,98 @@ components:
               items:
                 type: string
   responses:
+    RetrievalAuthRequired:
+      description: 需要有效的登录会话。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RetrievalError'
+          example:
+            detail:
+              code: AUTH_REQUIRED
+    RetrievalForbidden:
+      description: 当前账号缺少目标课程的 video:play_published 权限。目标课程不存在或已撤销权限时使用相同响应。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RetrievalError'
+          example:
+            detail:
+              code: FORBIDDEN
+    RetrievalInvalidRequest:
+      description: 路径 UUID、关键词或分页参数不合法。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RetrievalError'
+          example:
+            detail:
+              code: INVALID_REQUEST
+    RetrievalNotFound:
+      description: 视频不存在、不可见、未发布或跨课，或片段不存在、归属不符或未确认。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RetrievalError'
+          examples:
+            videoNotFound:
+              summary: 视频不可见
+              value:
+                detail:
+                  code: VIDEO_NOT_FOUND
+            targetNotFound:
+              summary: 片段不可见或归属不符
+              value:
+                detail:
+                  code: TARGET_NOT_FOUND
+    SearchUnavailable:
+      description: 认证或检索服务暂不可用。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RetrievalError'
+          examples:
+            authUnavailable:
+              value:
+                detail:
+                  code: AUTH_UNAVAILABLE
+            courseUnavailable:
+              value:
+                detail:
+                  code: COURSE_UNAVAILABLE
+    ContextUnavailable:
+      description: 认证或视频服务暂不可用。
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RetrievalError'
+          examples:
+            authUnavailable:
+              value:
+                detail:
+                  code: AUTH_UNAVAILABLE
+            videoUnavailable:
+              value:
+                detail:
+                  code: VIDEO_SERVICE_UNAVAILABLE
     VideoStream:
       description: 没有请求字节范围或服务端忽略该范围时，返回完整的 MP4 二进制内容（H.264 视频、AAC 音频）。
       headers:
