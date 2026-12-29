@@ -849,6 +849,154 @@ paths:
           $ref: '#/components/responses/VideoReadInvalidRequest'
         '503':
           $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/subtitle-segments:
+    get:
+      tags: [videos]
+      operationId: listPublishedSubtitleSegments
+      summary: 学生读取当前视频的完整已确认字幕
+      description: >-
+        每次请求校验本课 video:play_published 权限。仅返回本课已发布视频的已确认片段，
+        按 start_seconds、sequence_no 升序排列，不分页。播放高亮区间为 start_seconds ≤ currentTime < end_seconds。
+        人工修订后保留原 segment_id 和生成来源。视频进入重审后返回 404。
+        视频时长未知时仍可读取有效片段。片段区间无效或超出已知时长时返回 503。
+      externalDocs:
+        description: 学生播放页内容接口约定（Issue #32）
+        url: https://github.com/onnisama/Course-Video-Intelligence/issues/31#issuecomment-8153642010
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 当前视频的可见字幕。视频可见但没有已确认片段时 items 为空。
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishedSubtitleList'
+              example:
+                video_id: 11111111-1111-4111-8111-111111111111
+                items:
+                  - segment_id: 22222222-2222-4222-8222-222222222222
+                    sequence_no: 17
+                    text: 下面讨论偏微分方程式的数值解。
+                    start_seconds: 121.0
+                    end_seconds: 123.5
+                    ai_generated: true
+                    confirmation: confirmed
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/StudentVideoForbidden'
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '422':
+          $ref: '#/components/responses/VideoReadInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/chapters:
+    get:
+      tags: [videos]
+      operationId: listPublishedChapters
+      summary: 学生读取当前视频的章节目录
+      description: >-
+        每次请求校验本课 video:play_published 权限。仅返回本课已发布视频的已确认章节和摘要，
+        按 start_seconds、sequence_no 升序排列，不分页。人工修订后保留原 chapter_id 和生成来源。
+        目录中的时间用于展示，点击时按 chapter_id 重新定位。视频进入重审后返回 404。
+        视频时长未知时仍可读取有效章节。章节区间无效或超出已知时长时返回 503。
+      externalDocs:
+        description: 学生通过章节目录浏览视频（Issue #32）
+        url: https://github.com/onnisama/Course-Video-Intelligence/issues/32
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 当前视频的可见章节。空目录不影响视频播放，读取失败不返回空目录。
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishedChapterList'
+              examples:
+                chapters:
+                  summary: 已发布视频包含已确认章节
+                  value:
+                    video_id: 11111111-1111-4111-8111-111111111111
+                    items:
+                      - chapter_id: 33333333-3333-4333-8333-333333333333
+                        sequence_no: 2
+                        title: 差分法
+                        summary: 用网格上的相邻函数值近似导数。
+                        start_seconds: 300.0
+                        end_seconds: 620.5
+                        ai_generated: true
+                        confirmation: confirmed
+                empty:
+                  summary: 视频可见但没有已确认章节
+                  value:
+                    video_id: 11111111-1111-4111-8111-111111111111
+                    items: []
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/StudentVideoForbidden'
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '422':
+          $ref: '#/components/responses/VideoReadInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
+  /api/courses/{course_id}/videos/{video_id}/chapters/{chapter_id}/position:
+    get:
+      tags: [videos]
+      operationId: getPublishedChapterPosition
+      summary: 学生按章节 ID 查询最新可见起点
+      description: >-
+        点击当前视频的章节时只传三个 ID，无需先搜索。每次请求重新校验会话、本课 video:play_published 权限、
+        视频归属与 published 状态、章节归属与 confirmed 状态。重审期间无法定位。
+        重新发布后，原 chapter_id 返回修订后的起点。播放及后续 Range 请求仍独立验权。
+      externalDocs:
+        description: 学生通过章节目录浏览视频（Issue #32）
+        url: https://github.com/onnisama/Course-Video-Intelligence/issues/32
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: '#/components/parameters/ChapterId'
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 当前可见章节的最新起点，以秒为单位。示例对应章节目录中的「差分法」。
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishedChapterPosition'
+              example:
+                chapter_id: 33333333-3333-4333-8333-333333333333
+                start_seconds: 300.0
+        '401':
+          $ref: '#/components/responses/VideoReadAuthRequired'
+        '403':
+          $ref: '#/components/responses/StudentVideoForbidden'
+        '404':
+          $ref: '#/components/responses/PositionNotFound'
+        '409':
+          $ref: '#/components/responses/InvalidPosition'
+        '422':
+          $ref: '#/components/responses/VideoReadInvalidRequest'
+        '503':
+          $ref: '#/components/responses/VideoReadUnavailable'
   /api/courses/{course_id}/videos/{video_id}/preview:
     get:
       tags: [videos]
@@ -1796,6 +1944,63 @@ components:
         const: bytes
       example: bytes
   schemas:
+    PublishedSubtitleSegment:
+      type: object
+      additionalProperties: false
+      required: [segment_id, sequence_no, text, start_seconds, end_seconds, ai_generated, confirmation]
+      properties:
+        segment_id: {type: string, format: uuid, description: 片段稳定 ID，供定位和反馈使用。}
+        sequence_no: {type: integer, minimum: 1}
+        text: {type: string, minLength: 1}
+        start_seconds: {type: number, minimum: 0, description: 起始时间（秒）。}
+        end_seconds: {type: number, exclusiveMinimum: 0, description: 结束时间（秒），大于起始时间。}
+        ai_generated: {type: boolean, description: 是否源自该视频的生成任务，人工修订后保留。}
+        confirmation: {type: string, const: confirmed}
+    PublishedSubtitleList:
+      type: object
+      additionalProperties: false
+      required: [video_id, items]
+      properties:
+        video_id: {type: string, format: uuid}
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublishedSubtitleSegment'
+    PublishedChapter:
+      type: object
+      additionalProperties: false
+      required: [chapter_id, sequence_no, title, summary, start_seconds, end_seconds, ai_generated, confirmation]
+      properties:
+        chapter_id: {type: string, format: uuid, description: 章节稳定 ID，供定位和反馈使用。}
+        sequence_no: {type: integer, minimum: 1}
+        title: {type: string, minLength: 1, maxLength: 200}
+        summary: {type: string, minLength: 1, maxLength: 2000}
+        start_seconds: {type: number, minimum: 0, description: 起始时间（秒）。}
+        end_seconds: {type: number, exclusiveMinimum: 0, description: 结束时间（秒），大于起始时间。}
+        ai_generated: {type: boolean, description: 是否源自该视频的生成任务，人工修订后保留。}
+        confirmation: {type: string, const: confirmed}
+    PublishedChapterList:
+      type: object
+      additionalProperties: false
+      required: [video_id, items]
+      properties:
+        video_id: {type: string, format: uuid}
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublishedChapter'
+    PublishedChapterPosition:
+      type: object
+      additionalProperties: false
+      required: [chapter_id, start_seconds]
+      properties:
+        chapter_id:
+          type: string
+          format: uuid
+        start_seconds:
+          type: number
+          minimum: 0
+          description: 最新已确认的章节起点，可带小数，严格小于视频时长。
     SubtitleEdit:
       type: object
       additionalProperties: false
