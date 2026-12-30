@@ -47,6 +47,7 @@ const {
   denyAccess,
   updatePublished,
   markRefreshFailed,
+  syncSelectedDuration,
   selectVideo,
   setPlaybackStatus,
   markPlaybackFailed,
@@ -155,12 +156,26 @@ function applyPlaylist(published: PublishedCourseVideo[] | null) {
   updatePublished(published)
 }
 
+// 视频撤回会卸载章节面板。由课程页等待服务端确认合集，失败时保留重试入口。
+function handleChapterUnavailable(videoId: string) {
+  if (videoId !== selectedVideoId.value) return
+  applyPlaylist(null)
+  void recheckVideos()
+}
+
+async function recheckVideos() {
+  try {
+    await refreshVideos()
+  } catch {
+    // 合集未确认时显示课程页的刷新错误，媒体加载失败时保留播放器的重试操作。
+  }
+}
+
 // Both panels unmount on switch and cancel their own pending jump.
 async function openPosition(videoId: string, seconds: number, signal: AbortSignal) {
   signal.throwIfAborted()
-  const video = videos.value.find(item => item.id === videoId)
-  if (!video) throw new ApiError(404)
-  if (video.durationSeconds !== null && seconds >= video.durationSeconds) throw new ApiError(409)
+  if (!hasVideo(videoId)) throw new ApiError(404)
+  // 合集时长可能已过期。字幕和章节都按最新定位响应与实际媒体时长校验。
   staging.value = { id: videoId, signal }
   try {
     await nextTick()
@@ -177,6 +192,7 @@ async function openPosition(videoId: string, seconds: number, signal: AbortSigna
       stopCurrentPlayback()
       selectVideo(videoId)
     }
+    syncSelectedDuration(media.duration)
     currentTime.value = media.currentTime
     setPlaybackStatus('paused')
   } finally {
@@ -224,12 +240,14 @@ function handlePlaybackWaiting(event: Event): void {
 function handlePlaybackPause(event: Event): void {
   const videoEl = getActiveVideo(event)
   if (!videoEl) return
+  currentTime.value = videoEl.currentTime
   setPlaybackStatus(videoEl.ended ? 'ended' : 'paused')
 }
 
 function handlePlaybackEnded(event: Event): void {
   const videoEl = getActiveVideo(event)
   if (!videoEl) return
+  currentTime.value = videoEl.currentTime
   setPlaybackStatus('ended')
 }
 
@@ -248,6 +266,7 @@ function handleTimeUpdate(event: Event): void {
 function handlePlaybackReady(event: Event): void {
   const videoEl = getActiveVideo(event)
   if (!videoEl || playbackStatus.value !== 'loading') return
+  syncSelectedDuration(videoEl.duration)
   currentTime.value = videoEl.currentTime
   if (videoEl.ended) {
     setPlaybackStatus('ended')
@@ -271,7 +290,7 @@ function handlePlaybackReady(event: Event): void {
   })
 }
 
-async function handlePlaybackError(event: Event) {
+function handlePlaybackError(event: Event) {
   const video = getActiveVideo(event)
   if (video) {
     stopCurrentPlayback()
@@ -281,11 +300,7 @@ async function handlePlaybackError(event: Event) {
     return
   }
   // A native media error does not tell us whether access was revoked.
-  try {
-    await refreshVideos()
-  } catch {
-    // Keep the player error and retry controls when the check itself is unavailable.
-  }
+  void recheckVideos()
 }
 
 function seekByDirection(direction: -1 | 1): boolean {
@@ -507,8 +522,8 @@ onBeforeUnmount(() => {
               :video="selectedVideo"
               :current-time="currentTime"
               :is-current-session="isCurrentSession"
-              :refresh-videos="refreshVideos"
               :open-position="openPosition"
+              @unavailable="handleChapterUnavailable"
               @denied="handleDenied"
             />
             <PlayerSidePanel v-else-if="panel === 'chapters'" title="章节目录">

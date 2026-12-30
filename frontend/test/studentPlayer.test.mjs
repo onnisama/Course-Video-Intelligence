@@ -363,6 +363,22 @@ test('视频列表失败时保留已加载课程信息供局部重试', async ()
   assert.equal(state.view.value.videoError, true)
 })
 
+test('媒体时长只纠正当前视频已有的时长，未知时长仍隐藏，无效元数据不覆盖列表', async () => {
+  const state = useStudentCoursePlayer({
+    getCourseDetail: async () => studentCourse,
+    listPublishedVideos: async () => [{ ...videoA }, { ...videoB }],
+  })
+  await state.loadCourse(courseId)
+  state.selectVideo(videoA.id)
+  for (const invalid of [0, -1, NaN, Infinity]) state.syncSelectedDuration(invalid)
+  assert.equal(state.selectedVideo.value.durationSeconds, 75)
+  state.syncSelectedDuration(3600)
+  assert.equal(state.selectedVideo.value.durationSeconds, 3600)
+  state.selectVideo(videoB.id)
+  state.syncSelectedDuration(12)
+  assert.deepEqual(state.videos.value.map(video => video.durationSeconds), [3600, null])
+})
+
 test('最后一条视频下架后区分刷新中、失败和确认空列表，重试不复用旧状态', async () => {
   let published = [videoA]
   const state = useStudentCoursePlayer({

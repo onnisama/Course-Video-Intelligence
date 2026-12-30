@@ -5,9 +5,9 @@ import PlayerSidePanel from './PlayerSidePanel.vue'
 import { formatChapterTime, useChapterNavigation, type ChapterPanelProps } from '../useChapterNavigation'
 
 const props = defineProps<ChapterPanelProps>()
-const emit = defineEmits<{ denied: [status: 401 | 403] }>()
-const { chapters, state, activeId, locating, notice, positionError, load, locate, refreshPlaylist } =
-  useChapterNavigation(props, status => emit('denied', status))
+const emit = defineEmits<{ denied: [status: 401 | 403]; unavailable: [videoId: string] }>()
+const { chapters, state, activeId, locating, notice, positionError, load, locate } =
+  useChapterNavigation(props, status => emit('denied', status), id => emit('unavailable', id))
 const meta = computed(() => state.value === 'ready' ? `共 ${chapters.value.length} 章` : undefined)
 const allGenerated = computed(() => chapters.value.length > 0 && chapters.value.every(item => item.ai_generated))
 const rows = computed(() => chapters.value.map(chapter => {
@@ -43,7 +43,6 @@ function toggleSummary(id: string) {
     <div v-else-if="state !== 'ready'" class="message" role="alert">
       <p>{{ notice }}</p>
       <button v-if="state === 'failed'" type="button" class="secondary" @click="load()">重新加载</button>
-      <button v-if="state === 'refreshFailed'" type="button" class="secondary" @click="refreshPlaylist()">重新检查课程视频</button>
     </div>
     <template v-else>
       <p v-if="notice" class="hint message" role="status">{{ notice }}</p>

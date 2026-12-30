@@ -104,7 +104,7 @@ export interface StudentCoursePlayerOptions {
 }
 
 /**
- * Format video duration when provided by the backend.
+ * Format a known video duration.
  * Returns null when duration is missing or invalid so callers never render fake durations.
  */
 export function formatVideoDuration(seconds: number | null): string | null {
@@ -296,7 +296,7 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     view.value = { kind: 'unavailable' }
   }
 
-  // null means the last known video was removed and the replacement list is still unknown.
+  // null means a video was removed and the replacement list is still unknown.
   function updatePublished(videos: PublishedCourseVideo[] | null) {
     if (view.value.kind !== 'course') return
     if (!videos || (selectedVideoId.value && !videos.some(video => video.id === selectedVideoId.value))) {
@@ -310,6 +310,13 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
 
   function markRefreshFailed() {
     if (view.value.kind === 'course' && view.value.videos === null) view.value.videoError = true
+  }
+
+  // 只纠正已显示的旧时长，列表返回 null 的视频仍按约定隐藏时长。
+  function syncSelectedDuration(seconds: number) {
+    const video = selectedVideo.value
+    if (!video || video.durationSeconds === null || !Number.isFinite(seconds) || seconds <= 0) return
+    video.durationSeconds = seconds
   }
 
   function selectVideo(videoId: string): boolean {
@@ -358,6 +365,7 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     denyAccess,
     updatePublished,
     markRefreshFailed,
+    syncSelectedDuration,
     selectVideo,
     setPlaybackStatus,
     markPlaybackFailed,

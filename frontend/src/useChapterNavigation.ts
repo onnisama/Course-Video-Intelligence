@@ -10,7 +10,6 @@ export interface ChapterPanelProps {
   currentTime: number | null
   isCurrentSession: () => boolean
   openPosition: (videoId: string, seconds: number, signal: AbortSignal) => Promise<void>
-  refreshVideos: (hiddenId?: string) => Promise<void>
 }
 
 export function formatChapterTime(seconds: number): string {
@@ -18,9 +17,11 @@ export function formatChapterTime(seconds: number): string {
   return formatVideoDuration(seconds) ?? '—'
 }
 
-export function useChapterNavigation(props: ChapterPanelProps, onDenied: (status: 401 | 403) => void) {
+export function useChapterNavigation(
+  props: ChapterPanelProps, onDenied: (status: 401 | 403) => void, onUnavailable: (videoId: string) => void,
+) {
   const chapters = shallowRef<PublishedChapter[]>([])
-  const state = ref<'loading' | 'ready' | 'failed' | 'unavailable' | 'refreshFailed' | 'denied'>('loading')
+  const state = ref<'loading' | 'ready' | 'failed' | 'unavailable' | 'denied'>('loading')
   const notice = ref('')
   const locating = ref('')
   const positionError = ref<{ id: string; message: string; retryable: boolean }>()
@@ -61,19 +62,12 @@ export function useChapterNavigation(props: ChapterPanelProps, onDenied: (status
     return false
   }
 
-  async function refreshPlaylist() {
-    const signal = begin()
-    if (!current(signal)) return
+  function videoUnavailable() {
+    cancel()
     chapters.value = []
     state.value = 'unavailable'
     notice.value = '该视频或内容暂不可用'
-    try {
-      await props.refreshVideos(props.video.id)
-    } catch (error) {
-      if (!current(signal, error)) return
-      state.value = 'refreshFailed'
-      notice.value = '该视频暂不可用，课程合集刷新失败'
-    }
+    onUnavailable(props.video.id)
   }
 
   async function load(message = '') {
@@ -89,7 +83,7 @@ export function useChapterNavigation(props: ChapterPanelProps, onDenied: (status
       state.value = 'ready'
     } catch (error) {
       if (!current(signal, error)) return
-      if (error instanceof ApiError && error.status === 404) return refreshPlaylist()
+      if (error instanceof ApiError && error.status === 404) return videoUnavailable()
       state.value = 'failed'
       notice.value = '章节目录加载失败，请重试'
     }
@@ -105,8 +99,6 @@ export function useChapterNavigation(props: ChapterPanelProps, onDenied: (status
     try {
       const seconds = await getChapterPosition(courseId, video.id, id, signal)
       if (!current(signal)) return
-      if (video.durationSeconds === null || !Number.isFinite(video.durationSeconds) ||
-          seconds >= video.durationSeconds) throw new ApiError(409, 'INVALID_POSITION')
       await props.openPosition(video.id, seconds, signal)
       if (!current(signal)) return
       // 起点已修订时，终点、摘要和相邻区间也可能变化，一起重新读取。
@@ -116,7 +108,7 @@ export function useChapterNavigation(props: ChapterPanelProps, onDenied: (status
       const status = error instanceof ApiError ? error.status : 0
       if (error instanceof ApiError && status === 404) {
         if (error.code === 'TARGET_NOT_FOUND') return load('该视频或内容暂不可用，已刷新章节目录')
-        return refreshPlaylist()
+        return videoUnavailable()
       }
       const message = status === 409 ? '时间点无效，无法跳转'
         : status === 422 ? '定位参数有误，请刷新' : '视频暂不可用，请稍后重试'
@@ -132,5 +124,5 @@ export function useChapterNavigation(props: ChapterPanelProps, onDenied: (status
     void load()
   }, { immediate: true })
 
-  return { chapters, state, activeId, locating, notice, positionError, load, locate, refreshPlaylist }
+  return { chapters, state, activeId, locating, notice, positionError, load, locate }
 }

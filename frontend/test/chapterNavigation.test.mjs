@@ -80,20 +80,20 @@ test('定位响应的 ID 必须匹配，起点缺失、非数字或为负时禁�
 })
 
 // 用响应式属性模拟播放页，作用域停止等价于面板卸载。只有 HTTP 和播放器边界使用替身。
-async function mountPanel(t, respond, overrides = {}) {
+async function mountPanel(t, respond) {
   const fetch = t.mock.method(globalThis, 'fetch', respond)
   const openPosition = t.mock.fn(async () => {})
-  const refreshVideos = t.mock.fn(async () => {})
+  const unavailable = t.mock.fn()
   const denied = t.mock.fn()
   const props = reactive({
     courseId, video: { id: videoId, title: '数值分析', durationSeconds: 700 }, currentTime: null,
-    isCurrentSession: () => true, openPosition, refreshVideos, ...overrides,
+    isCurrentSession: () => true, openPosition,
   })
   const scope = effectScope()
   t.after(() => scope.stop())
-  const panel = scope.run(() => useChapterNavigation(props, denied))
+  const panel = scope.run(() => useChapterNavigation(props, denied, unavailable))
   await settle()
-  return { ...panel, props, fetch, openPosition, refreshVideos, denied, scope }
+  return { ...panel, props, fetch, openPosition, unavailable, denied, scope }
 }
 
 test('当前章节按播放时间左闭右开高亮，暂停、空档及小数秒正确处理', async t => {
@@ -155,18 +155,36 @@ test('读目录失败可重试，只有成功返回空数组才显示空目录',
   assert.equal(p.openPosition.mock.callCount(), 0)
 })
 
-test('定位超界、时长未知、409 或 422 保持原位，503 可重试至第 0 秒', async t => {
+test('合集时长未知或过期时仍将服务端确认的起点交给播放器校验', async t => {
+  const p = await mountPanel(t, async url => url === path ? list() : position(second))
+  for (const duration of [null, 120, 300]) {
+    p.props.video.durationSeconds = duration
+    await p.locate(second.chapter_id)
+    assert.equal(p.positionError.value, undefined)
+  }
+  assert.deepEqual(p.openPosition.mock.calls.map(call => call.arguments.slice(0, 2)),
+    [[videoId, 300], [videoId, 300], [videoId, 300]])
+})
+
+test('最新起点超出实际媒体时长时提示时间点无效，保留当前高亮', async t => {
+  const p = await mountPanel(t, async url => url === path ? list() : position(second))
+  p.props.currentTime = 15
+  p.openPosition.mock.mockImplementation(async () => { throw new ApiError(409, 'INVALID_POSITION') })
+  await p.locate(second.chapter_id)
+  assert.equal(p.openPosition.mock.callCount(), 1)
+  assert.match(p.positionError.value.message, /时间点无效/)
+  assert.equal(p.positionError.value.retryable, false)
+  assert.equal(p.activeId.value, first.chapter_id)
+})
+
+test('定位接口返回 409 或 422 保持原位，503 可重试至第 0 秒', async t => {
   const p = await mountPanel(t, async () => list())
   p.props.currentTime = 310
-  for (const [response, duration, message] of [
-    [position({ ...first, start_seconds: 700 }), 700, '时间点无效'],
-    [position({ ...first, start_seconds: 701 }), 700, '时间点无效'],
-    [position(first), null, '时间点无效'],
-    [failure(409, 'INVALID_POSITION'), 700, '时间点无效'],
-    [failure(422, 'INVALID_REQUEST'), 700, '定位参数有误'],
-    [failure(503, 'VIDEO_SERVICE_UNAVAILABLE'), 700, '视频暂不可用'],
+  for (const [response, message] of [
+    [failure(409, 'INVALID_POSITION'), '时间点无效'],
+    [failure(422, 'INVALID_REQUEST'), '定位参数有误'],
+    [failure(503, 'VIDEO_SERVICE_UNAVAILABLE'), '视频暂不可用'],
   ]) {
-    p.props.video.durationSeconds = duration
     p.fetch.mock.mockImplementation(async () => response)
     await p.locate(first.chapter_id)
     assert.ok(p.positionError.value.message.includes(message))
@@ -189,11 +207,11 @@ test('章节失效只刷新目录，视频下架则清空目录并通知播放�
   await p.locate(first.chapter_id)
   assert.deepEqual(p.chapters.value, [second])
   assert.match(p.notice.value, /已刷新/)
-  assert.equal(p.refreshVideos.mock.callCount(), 0)
+  assert.equal(p.unavailable.mock.callCount(), 0)
   await p.locate(second.chapter_id)
   assert.equal(p.state.value, 'unavailable')
   assert.deepEqual(p.chapters.value, [])
-  assert.deepEqual(p.refreshVideos.mock.calls[0].arguments, [videoId])
+  assert.deepEqual(p.unavailable.mock.calls[0].arguments, [videoId])
   assert.equal(p.openPosition.mock.callCount(), 0)
 })
 
@@ -237,7 +255,7 @@ test('后点的章节优先，旧定位迟到或等待媒体时切换视频均�
   assert.equal(signal.aborted, true)
   media.reject(new ApiError(404, 'VIDEO_NOT_FOUND'))
   await jump
-  assert.equal(p.refreshVideos.mock.callCount(), 0)
+  assert.equal(p.unavailable.mock.callCount(), 0)
   assert.deepEqual(p.chapters.value, [])
   assert.equal(p.state.value, 'ready')
 })
@@ -274,16 +292,12 @@ test('等待定位期间会话被替换时，丢弃成功响应并通知播放�
   assert.equal(p.denied.mock.calls[0].arguments[0], 401)
 })
 
-test('视频下架且合集刷新失败时保留错误，重试合集不重复请求失效章节', async t => {
-  const refreshVideos = t.mock.fn(async () => { throw new ApiError(503) })
-  const p = await mountPanel(t, async () => failure(404, 'VIDEO_NOT_FOUND'), { refreshVideos })
-  assert.equal(p.state.value, 'refreshFailed')
-  assert.match(p.notice.value, /合集刷新失败/)
-  assert.deepEqual(p.chapters.value, [])
-  refreshVideos.mock.mockImplementation(async () => {})
-  await p.refreshPlaylist()
+test('加载目录发现视频下架时仅通知课程页一次，不重复请求失效目录', async t => {
+  const p = await mountPanel(t, async () => failure(404, 'VIDEO_NOT_FOUND'))
   assert.equal(p.state.value, 'unavailable')
-  assert.deepEqual(refreshVideos.mock.calls.map(call => call.arguments[0]), [videoId, videoId])
+  assert.deepEqual(p.chapters.value, [])
+  assert.equal(p.unavailable.mock.callCount(), 1)
+  assert.deepEqual(p.unavailable.mock.calls[0].arguments, [videoId])
   assert.equal(p.fetch.mock.callCount(), 1)
 })
 
