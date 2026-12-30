@@ -2104,6 +2104,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** 根据三轮独立复审意见逐项收敛：① 前端在筛选/翻页加载期间立即清空旧行并禁用操作，末页清空刷新 503 时保留待回退页码且不误报空状态，区分手动与写后刷新文案，视频列表不可用时保留「去审核」降级入口；② 仅当目标存在于当前页快照且为 `pending` 时才局部扣减 `pendingTotal`，离页或延迟跨实例事件置为「待处理数待同步」并在刷新恢复后对齐，避免高估或二次扣减；③ 后端将重复提交并发冲突改为有界重试并返回受控 `503`，将数据库空白检查扩展至与 Python `str.isspace()` 一致的全部 29 个 Unicode 码位，明确 `0011` 为 PostgreSQL 迁移，对齐 OpenAPI `content` 校验口径并补齐真实 PostgreSQL 并发交错与跨实例回归用例。
 
+##### AI-D-022｜课内字幕搜索性能压测套件、隔离部署模板与验证脚本（#33）
+
+- **日期：** 2026-12-30
+- **项目阶段：** v0.3 性能测试准备与验证
+- **AI 工具及模型：** Antigravity
+- **使用目的：** 按 SRS §5.1 与测试计划 §6.2 编写 `#33` 课内字幕搜索压测隔离部署栈、`M-05` 合成数据造数与真值导出脚本、20 并发压测与 nearest-rank 统计脚本、服务端只读采集脚本及对应单元测试，并在本机 Docker 完成全链路自验。
+- **输入内容摘要：** `origin/dev@2d84ef2` 的检索与认证后端、`deploy/compose.yaml`、`deploy/compose.qq-demo.yaml`、`deploy/qq_demo_app.py`、`docs/srs/SRS.md` §5.1、`docs/testing/测试计划.md` §6.2 及 `#33` 协作约定；仅使用本机隔离 Docker 容器与合成数据，不含真实凭据、服务器公网地址或共享环境数据。
+- **AI 产出：** 新增 `deploy/perf/compose.perf.yaml`、`deploy/perf/perf_app.py`、`deploy/perf/mock/__init__.py`、`deploy/perf/collect_server_metrics.sh`、`deploy/perf/README.md`，以及 `backend/tests/perf_subtitle_search_seed.py`、`backend/tests/perf_subtitle_search_runner.py`、`backend/tests/test_perf_subtitle_search.py`。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 成员 D 审阅压测口径、隔离安全守卫、Mock 处理器接入约定与本机 Docker 全链路验证结果后确认提交。
+- **验证方式与结果：** `docker compose -p course-video-perf -f deploy/perf/compose.perf.yaml config --quiet` 与 `bash -n deploy/perf/collect_server_metrics.sh` 通过；`docs/design/check_openapi.py` 返回 `openapi.yaml: OK`；`pytest tests/test_perf_subtitle_search.py -v` 通过（`7 passed`），全量非 PG `pytest -m "not postgres" -q` 通过（`821 passed, 6 subtests passed`）；在本机隔离 Docker（`postgres:17.12-bookworm`，`alembic 0011 (head)`）完成 `M-05` 灌数（10,000 条已发布已确认字幕 + 300 条干扰字幕）、`collect_server_metrics.sh` 采集含 `EXPLAIN (ANALYZE, BUFFERS)`、20 并发双轮短测（2,053 请求 0 失败）及离线 `analyze` 复算，验证后已 `down -v` 清理；`git diff --check` 通过。
+- **处理结论：** 采纳。
+- **修改或拒绝说明：** 隔离栈采用跨平台网桥模式替代 `network_mode: host` 以兼顾 Windows 本机自验与 Linux 服务器运行；`nearest-rank` 采用 `Decimal` 精确上取整规避浮点边界误差；客户端使用 `asyncio.wait_for` 强制 3000 ms 总请求硬期限；采集脚本对 `uptime` 做存在性检查以消除非 Linux 环境告警。
+
 ## 7. 迭代检查与违规处理
 
 每轮迭代回顾时， AI 使用负责人至少检查：
