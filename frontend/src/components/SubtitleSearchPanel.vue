@@ -11,7 +11,7 @@ const props = defineProps<{
   refreshVideos: (hiddenId?: string) => Promise<void>
   openPosition: (videoId: string, seconds: number, signal: AbortSignal) => Promise<void>
 }>()
-const emit = defineEmits<{ close: []; denied: [status: 401 | 403] }>()
+const emit = defineEmits<{ denied: [status: 401 | 403] }>()
 const field = ref<HTMLInputElement>()
 const {
   input, keyword, loading, error, result, requestedPage, context, locating, positionError,
@@ -24,14 +24,7 @@ onBeforeUnmount(reset)
 </script>
 
 <template>
-  <PlayerSidePanel title="字幕搜索" heading-id="search-heading">
-    <template #header-extra>
-      <button class="link back" type="button" @click="emit('close')">
-        <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8">
-          <path d="M12 5 7 10l5 5" />
-        </svg>课程合集
-      </button>
-    </template>
+  <PlayerSidePanel title="字幕搜索">
     <template #toolbar>
       <form role="search" aria-label="搜索本课程字幕" @submit.prevent="search()">
         <input ref="field" v-model="input" type="search" aria-label="字幕关键词"
@@ -103,12 +96,11 @@ onBeforeUnmount(reset)
 </template>
 
 <style scoped>
-form, .back, .summary, nav, .hit-head, .hit-time, .context-action {
+form, .summary, nav, .hit-head, .hit-time, .context-action {
   display: flex;
   align-items: center;
   gap: var(--s2);
 }
-.back { gap: var(--s1); }
 input { font-size: var(--text-base); }
 .summary, .context-action, .stamp {
   color: var(--muted);

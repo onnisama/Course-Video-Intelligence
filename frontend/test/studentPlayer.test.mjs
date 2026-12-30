@@ -11,8 +11,87 @@ import {
   getPlaybackStatusDisplay,
   nextPlaylistIndex,
   resolveMediaPlaybackStatus,
+  seekToPosition,
   useStudentCoursePlayer,
 } from '../src/studentPlayer.ts'
+
+function stagedMedia(fields = {}) {
+  return Object.assign(new EventTarget(), {
+    readyState: 1, duration: 600, currentTime: 33, autoplay: true, paused: false,
+    pause() { this.paused = true },
+  }, fields)
+}
+
+test('字幕与章节都等 seeked 后再完成定位，保持暂停并保留原始小数秒和零秒', async () => {
+  const media = stagedMedia()
+  for (const target of [118, 300, 462.125, 0]) {
+    let settled = false
+    const jump = seekToPosition(media, target, new AbortController().signal, () => {}).then(() => { settled = true })
+    assert.equal(media.currentTime, target)
+    assert.ok(media.paused && !media.autoplay)
+    media.seeking = true
+    media.dispatchEvent(new Event('seeked'))
+    await Promise.resolve()
+    assert.equal(settled, false)
+    media.seeking = false
+    media.dispatchEvent(new Event('seeked'))
+    await jump
+    assert.equal(settled, true)
+  }
+})
+
+test('定位拒绝无效目标和不可用媒体时长，不暂停或改写原位置', async () => {
+  for (const [time, duration] of [[-1, 20], [NaN, 20], [Infinity, 20], [20, 20], [21, 20], [0, NaN], [0, Infinity]]) {
+    const media = stagedMedia({ duration, currentTime: 2 })
+    await assert.rejects(seekToPosition(media, time, new AbortController().signal, () => {}), { status: 409 })
+    assert.equal(media.currentTime, 2)
+    assert.equal(media.paused, false)
+  }
+})
+
+test('同一目标等元数据和实际跳转时都重新校验会话与可见性', async () => {
+  for (const deniedAt of [1, 2]) {
+    const media = stagedMedia({ readyState: 0 })
+    let checks = 0
+    const jump = seekToPosition(media, 0, new AbortController().signal, () => {
+      if (++checks === deniedAt) throw new ApiError(403)
+    })
+    assert.equal(media.currentTime, 33)
+    media.dispatchEvent(new Event('loadedmetadata'))
+    await Promise.resolve()
+    if (deniedAt === 1) assert.equal(media.currentTime, 33)
+    else media.dispatchEvent(new Event('seeked'))
+    await assert.rejects(jump, { status: 403 })
+  }
+})
+
+test('面板切换或媒体加载失败时结束等待，迟到事件不会执行旧跳转', async () => {
+  for (const readyState of [0, 1]) {
+    for (const cancel of [true, false]) {
+      const controller = new AbortController()
+      const media = stagedMedia({ readyState })
+      const jump = seekToPosition(media, 300, controller.signal, () => {})
+      if (cancel) controller.abort()
+      else media.dispatchEvent(new Event('error'))
+      await assert.rejects(jump)
+      media.currentTime = 118
+      media.dispatchEvent(new Event('loadedmetadata'))
+      media.dispatchEvent(new Event('seeked'))
+      assert.equal(media.currentTime, 118)
+    }
+  }
+})
+
+test('实际落点误差允许正负一秒，超过阈值不能报告成功', async () => {
+  for (const offset of [-1, 1, -1.1, 1.1, NaN]) {
+    const media = stagedMedia()
+    const jump = seekToPosition(media, 118, new AbortController().signal, () => {})
+    media.currentTime = 118 + offset
+    media.dispatchEvent(new Event('seeked'))
+    if (Math.abs(offset) <= 1) await jump
+    else await assert.rejects(jump, { status: 503 })
+  }
+})
 
 const courseId = '11111111-1111-4111-8111-111111111111'
 const videoA = { id: '22222222-2222-4222-8222-222222222221', title: '第一讲', durationSeconds: 75 }
@@ -282,6 +361,22 @@ test('视频列表失败时保留已加载课程信息供局部重试', async ()
   assert.equal(state.view.value.course.title, '数据结构')
   assert.equal(state.view.value.videos, null)
   assert.equal(state.view.value.videoError, true)
+})
+
+test('媒体时长只纠正当前视频已有的时长，未知时长仍隐藏，无效元数据不覆盖列表', async () => {
+  const state = useStudentCoursePlayer({
+    getCourseDetail: async () => studentCourse,
+    listPublishedVideos: async () => [{ ...videoA }, { ...videoB }],
+  })
+  await state.loadCourse(courseId)
+  state.selectVideo(videoA.id)
+  for (const invalid of [0, -1, NaN, Infinity]) state.syncSelectedDuration(invalid)
+  assert.equal(state.selectedVideo.value.durationSeconds, 75)
+  state.syncSelectedDuration(3600)
+  assert.equal(state.selectedVideo.value.durationSeconds, 3600)
+  state.selectVideo(videoB.id)
+  state.syncSelectedDuration(12)
+  assert.deepEqual(state.videos.value.map(video => video.durationSeconds), [3600, null])
 })
 
 test('最后一条视频下架后区分刷新中、失败和确认空列表，重试不复用旧状态', async () => {

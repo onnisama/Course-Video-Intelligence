@@ -8,6 +8,7 @@ import {
   publishedVideoPlaybackUrl,
   type PublishedCourseVideo,
 } from './api'
+import ChapterPanel from './components/ChapterPanel.vue'
 import PlayerSidePanel from './components/PlayerSidePanel.vue'
 import SubtitleSearchPanel from './components/SubtitleSearchPanel.vue'
 import VideoPlaylist from './components/VideoPlaylist.vue'
@@ -16,6 +17,7 @@ import {
   formatVideoDuration,
   getPlaybackStatusDisplay,
   resolveMediaPlaybackStatus,
+  seekToPosition,
   useStudentCoursePlayer,
 } from './studentPlayer'
 
@@ -27,9 +29,10 @@ const staging = ref<{ id: string; signal: AbortSignal }>()
 const stageColumn = ref<HTMLElement | null>(null)
 const sideColumn = ref<HTMLElement | null>(null)
 const stoppedVideos = new WeakSet<HTMLVideoElement>()
-const searching = ref(false)
-const searchButton = ref<HTMLButtonElement>()
-const fromSearch = ref(false)
+const panel = ref<'playlist' | 'chapters' | 'search'>('playlist')
+const searching = computed(() => panel.value === 'search')
+const fromPosition = ref(false)
+const currentTime = ref<number | null>(null)
 let mediaCheck: AbortController | undefined
 
 const {
@@ -44,6 +47,7 @@ const {
   denyAccess,
   updatePublished,
   markRefreshFailed,
+  syncSelectedDuration,
   selectVideo,
   setPlaybackStatus,
   markPlaybackFailed,
@@ -90,6 +94,7 @@ function getActiveVideo(event: Event): HTMLVideoElement | null {
 }
 
 function stopCurrentPlayback(): void {
+  currentTime.value = null
   const videoEl = player.value
   if (!videoEl) return
   stoppedVideos.add(videoEl)
@@ -100,22 +105,16 @@ function stopCurrentPlayback(): void {
 
 function reloadCourse(): void {
   mediaCheck?.abort()
-  searching.value = false
-  fromSearch.value = false
+  panel.value = 'playlist'
+  fromPosition.value = false
   stopCurrentPlayback()
   void loadCourse(props.courseId)
-}
-
-async function closeSearch() {
-  searching.value = false
-  await nextTick()
-  searchButton.value?.focus({ preventScroll: true })
 }
 
 function handleDenied(status: 401 | 403) {
   mediaCheck?.abort()
   stopCurrentPlayback()
-  searching.value = false
+  panel.value = 'playlist'
   denyAccess()
   if (status === 401) emit('session-expired')
 }
@@ -124,7 +123,7 @@ function hasVideo(id: string) {
   return videos.value.some(video => video.id === id)
 }
 
-// Rechecking access belongs to the course, even when the search panel has already closed.
+// Rechecking access belongs to the course, even after the initiating panel closes.
 async function refreshVideos(hiddenId?: string) {
   mediaCheck?.abort()
   mediaCheck = new AbortController()
@@ -152,55 +151,49 @@ async function refreshVideos(hiddenId?: string) {
 function applyPlaylist(published: PublishedCourseVideo[] | null) {
   if (selectedVideoId.value && !published?.some(video => video.id === selectedVideoId.value)) {
     stopCurrentPlayback()
+    if (panel.value === 'chapters') panel.value = 'playlist'
   }
   updatePublished(published)
 }
 
-function waitForMetadata(media: HTMLVideoElement, signal: AbortSignal) {
-  signal.throwIfAborted()
-  if (media.error) throw new ApiError(503)
-  if (media.readyState >= HTMLMediaElement.HAVE_METADATA) return
-  return new Promise<void>((resolve, reject) => {
-    const events = new AbortController()
-    const timeout = setTimeout(failed, 15000)
-    function finish() {
-      clearTimeout(timeout)
-      events.abort()
-    }
-    function failed() {
-      finish()
-      reject(new ApiError(503))
-    }
-    const settings = { signal: events.signal }
-    media.addEventListener('loadedmetadata', () => { finish(); resolve() }, settings)
-    media.addEventListener('error', failed, settings)
-    signal.addEventListener('abort', failed, settings)
-  })
+// 视频撤回会卸载章节面板。由课程页等待服务端确认合集，失败时保留重试入口。
+function handleChapterUnavailable(videoId: string) {
+  if (videoId !== selectedVideoId.value) return
+  applyPlaylist(null)
+  void recheckVideos()
 }
 
-// Keep the current video and its position until the new target has valid metadata.
+async function recheckVideos() {
+  try {
+    await refreshVideos()
+  } catch {
+    // 合集未确认时显示课程页的刷新错误，媒体加载失败时保留播放器的重试操作。
+  }
+}
+
+// Both panels unmount on switch and cancel their own pending jump.
 async function openPosition(videoId: string, seconds: number, signal: AbortSignal) {
-  const video = videos.value.find(item => item.id === videoId)
-  if (!video) throw new ApiError(404)
-  if (video.durationSeconds !== null && seconds >= video.durationSeconds) throw new ApiError(409)
+  signal.throwIfAborted()
+  if (!hasVideo(videoId)) throw new ApiError(404)
+  // 合集时长可能已过期。字幕和章节都按最新定位响应与实际媒体时长校验。
   staging.value = { id: videoId, signal }
   try {
     await nextTick()
     signal.throwIfAborted()
     const media = mediaElements.value.find(el => el.dataset.videoId === videoId)
     if (!media) throw new ApiError(503)
-    await waitForMetadata(media, signal)
+    await seekToPosition(media, seconds, signal, () => {
+      if (!props.isCurrentSession()) throw new ApiError(401)
+      if (!hasVideo(videoId) || stoppedVideos.has(media)) throw new ApiError(404)
+    })
     signal.throwIfAborted()
-    if (!props.isCurrentSession()) throw new ApiError(401)
-    if (!hasVideo(videoId) || stoppedVideos.has(media)) throw new ApiError(404)
-    if (!Number.isFinite(media.duration) || seconds >= media.duration) throw new ApiError(409)
-    media.pause()
-    media.currentTime = seconds
+    fromPosition.value = true
     if (media !== player.value) {
       stopCurrentPlayback()
-      fromSearch.value = true
       selectVideo(videoId)
     }
+    syncSelectedDuration(media.duration)
+    currentTime.value = media.currentTime
     setPlaybackStatus('paused')
   } finally {
     if (staging.value?.signal === signal) staging.value = undefined
@@ -209,14 +202,14 @@ async function openPosition(videoId: string, seconds: number, signal: AbortSigna
 
 function handleSelectVideo(video: PublishedCourseVideo): void {
   if (selectedVideoId.value === video.id && !playbackFailed.value) return
-  fromSearch.value = false
+  fromPosition.value = false
   stopCurrentPlayback()
   selectVideo(video.id)
 }
 
 function retrySelectedVideo(): void {
   if (!selectedVideo.value) return
-  fromSearch.value = false
+  fromPosition.value = false
   stopCurrentPlayback()
   selectVideo(selectedVideo.value.id)
 }
@@ -247,24 +240,34 @@ function handlePlaybackWaiting(event: Event): void {
 function handlePlaybackPause(event: Event): void {
   const videoEl = getActiveVideo(event)
   if (!videoEl) return
+  currentTime.value = videoEl.currentTime
   setPlaybackStatus(videoEl.ended ? 'ended' : 'paused')
 }
 
 function handlePlaybackEnded(event: Event): void {
   const videoEl = getActiveVideo(event)
   if (!videoEl) return
+  currentTime.value = videoEl.currentTime
   setPlaybackStatus('ended')
 }
 
 function handlePlaybackSeeked(event: Event): void {
   const videoEl = getActiveVideo(event)
   if (!videoEl) return
+  currentTime.value = videoEl.currentTime
   syncPlaybackStateFromElement(videoEl)
+}
+
+function handleTimeUpdate(event: Event): void {
+  const videoEl = getActiveVideo(event)
+  if (videoEl) currentTime.value = videoEl.currentTime
 }
 
 function handlePlaybackReady(event: Event): void {
   const videoEl = getActiveVideo(event)
   if (!videoEl || playbackStatus.value !== 'loading') return
+  syncSelectedDuration(videoEl.duration)
+  currentTime.value = videoEl.currentTime
   if (videoEl.ended) {
     setPlaybackStatus('ended')
     return
@@ -275,7 +278,7 @@ function handlePlaybackReady(event: Event): void {
     }
     return
   }
-  if (fromSearch.value) {
+  if (fromPosition.value || staging.value?.id === selectedVideoId.value) {
     setPlaybackStatus('paused')
     return
   }
@@ -287,7 +290,7 @@ function handlePlaybackReady(event: Event): void {
   })
 }
 
-async function handlePlaybackError(event: Event) {
+function handlePlaybackError(event: Event) {
   const video = getActiveVideo(event)
   if (video) {
     stopCurrentPlayback()
@@ -297,11 +300,7 @@ async function handlePlaybackError(event: Event) {
     return
   }
   // A native media error does not tell us whether access was revoked.
-  try {
-    await refreshVideos()
-  } catch {
-    // Keep the player error and retry controls when the check itself is unavailable.
-  }
+  void recheckVideos()
 }
 
 function seekByDirection(direction: -1 | 1): boolean {
@@ -430,7 +429,7 @@ onBeforeUnmount(() => {
               class="video-player"
               :src="publishedVideoPlaybackUrl(view.course.id, id)"
               controls
-              :autoplay="id === selectedVideoId && !playbackFailed && !fromSearch"
+              :autoplay="id === selectedVideoId && !playbackFailed && !fromPosition"
               playsinline
               preload="metadata"
               aria-labelledby="student-video-title"
@@ -442,6 +441,7 @@ onBeforeUnmount(() => {
               @waiting="handlePlaybackWaiting"
               @pause="handlePlaybackPause"
               @ended="handlePlaybackEnded"
+              @timeupdate="handleTimeUpdate"
               @seeked="handlePlaybackSeeked"
               @error="handlePlaybackError"
             />
@@ -487,32 +487,63 @@ onBeforeUnmount(() => {
         </section>
 
         <div ref="sideColumn" class="side-column">
-          <SubtitleSearchPanel
-            v-if="searching"
-            :key="view.course.id"
-            :course-id="view.course.id"
-            :is-current-session="isCurrentSession"
-            :has-video="hasVideo"
-            :refresh-videos="refreshVideos"
-            :open-position="openPosition"
-            @denied="handleDenied"
-            @close="closeSearch"
-          />
-          <PlayerSidePanel v-else title="课程合集" heading-id="playlist-heading" :meta="playlistMeta">
-            <template #header-extra>
-              <button ref="searchButton" type="button" class="link back" @click="searching = true">
-                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <div class="side-card">
+            <nav class="panel-nav" aria-label="课程视频导航">
+              <button type="button" :aria-pressed="panel === 'playlist'" @click="panel = 'playlist'">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <rect x="2" y="3" width="16" height="12" rx="2" />
+                  <path d="M7 18h6" /><path d="m8 6 5 3-5 3z" fill="currentColor" stroke="none" />
+                </svg>课程合集
+              </button>
+              <button type="button" :aria-pressed="panel === 'chapters'" @click="panel = 'chapters'">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M7 4h11M7 10h11M7 16h11M2 4h1M2 10h1M2 16h1" />
+                </svg>章节目录
+              </button>
+              <button type="button" :aria-pressed="searching" @click="panel = 'search'">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
                   <circle cx="8" cy="8" r="6" /><path d="m13 13 5 5" />
                 </svg>字幕搜索
               </button>
-            </template>
-            <VideoPlaylist
-              :videos="view.videos"
-              :selected-video-id="selectedVideoId"
-              :playback-status="playbackStatus"
-              @select="handleSelectVideo"
+            </nav>
+            <SubtitleSearchPanel
+              v-if="searching"
+              :key="view.course.id"
+              :course-id="view.course.id"
+              :is-current-session="isCurrentSession"
+              :has-video="hasVideo"
+              :refresh-videos="refreshVideos"
+              :open-position="openPosition"
+              @denied="handleDenied"
             />
-          </PlayerSidePanel>
+            <ChapterPanel
+              v-else-if="panel === 'chapters' && selectedVideo"
+              :course-id="view.course.id"
+              :video="selectedVideo"
+              :current-time="currentTime"
+              :is-current-session="isCurrentSession"
+              :open-position="openPosition"
+              @unavailable="handleChapterUnavailable"
+              @denied="handleDenied"
+            />
+            <PlayerSidePanel v-else-if="panel === 'chapters'" title="章节目录">
+              <div class="select-prompt">
+                <p>选择视频后即可查看这段视频的章节。</p>
+                <button class="secondary" type="button" @click="panel = 'playlist'">选择视频</button>
+              </div>
+            </PlayerSidePanel>
+            <PlayerSidePanel v-else title="课程合集">
+              <template #toolbar>
+                <p class="playlist-meta">{{ selectedVideo ? '当前播放' : '已发布视频' }}<span>{{ playlistMeta }}</span></p>
+              </template>
+              <VideoPlaylist
+                :videos="view.videos"
+                :selected-video-id="selectedVideoId"
+                :playback-status="playbackStatus"
+                @select="handleSelectVideo"
+              />
+            </PlayerSidePanel>
+          </div>
         </div>
       </div>
     </template>
@@ -590,7 +621,7 @@ onBeforeUnmount(() => {
 .player-layout {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(300px, 22vw, 440px);
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 440px);
   grid-template-rows: auto minmax(auto, 1fr);
   gap: var(--s3) var(--s5);
   align-items: stretch;
@@ -724,9 +755,67 @@ onBeforeUnmount(() => {
   position: relative;
   min-width: 0;
 }
-.side-column > :deep(.side-panel) {
+.side-card {
   position: absolute;
   inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border: var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.panel-nav {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: none;
+  padding: 0 var(--s2);
+  border-bottom: var(--border);
+}
+.panel-nav button {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 54px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.panel-nav svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+.panel-nav button:focus-visible { outline-offset: -4px; }
+.panel-nav button:hover, .panel-nav button[aria-pressed="true"] { color: var(--accent); }
+.panel-nav button[aria-pressed="true"]::after {
+  content: '';
+  position: absolute;
+  inset: auto var(--s3) -1px;
+  height: 3px;
+  background: var(--accent);
+  border-radius: 3px 3px 0 0;
+}
+.playlist-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.select-prompt {
+  display: grid;
+  justify-items: center;
+  gap: var(--s4);
+  padding: var(--s8) var(--s4);
+  font-size: var(--text-sm);
+  color: var(--muted);
 }
 @media (prefers-reduced-motion: no-preference) {
   .blank,
@@ -755,9 +844,9 @@ onBeforeUnmount(() => {
   .side-column {
     position: static;
   }
-  .side-column > :deep(.side-panel) {
+  .side-card {
     position: static;
-    max-height: min(55svh, 460px);
+    max-height: clamp(300px, 55svh, 460px);
   }
 }
 @media (max-width: 700px) {
@@ -827,5 +916,8 @@ onBeforeUnmount(() => {
     width: 44px;
     height: 44px;
   }
+}
+@media (max-width: 340px) {
+  .panel-nav svg { display: none; }
 }
 </style>
