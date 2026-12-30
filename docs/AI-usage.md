@@ -872,6 +872,20 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **修改或拒绝说明：** 帮助接入 QQ bot，修改了过程中所遇到的问题。
 - **PR #128 评审修订：** Codex 补充逐次投递权限复核、恢复通知后台派发、绑定重复键校验与分角色文案。使用隔离数据库和模拟 AuraBot 复验发送期间的撤权、降权、停用，以及网关缓慢时的启动和后续恢复行为。
 
+##### AI-A-044｜v0.3 全系统权限闭环回归与验收记录（#27、V3-07）
+
+- **日期：** 2026-12-30
+- **项目阶段：** v0.3 权限闭环验收
+- **AI 工具及模型：** DeepSeek Harness
+- **使用目的：** 完成 `#27` 在 v0.3 的全系统权限闭环验收，覆盖 `V3-07` 的跨课程隔离、未发布内容隔离、越权写入、重审隔离与重新发布恢复、学生/助教撤权，并形成可复跑证据。
+- **输入内容摘要：** `#27` 正文、测试计划 `V3-07`、`dev@942961c` 的课程/成员/审核/检索/上下文/播放/字幕/章节/定位/反馈路由与测试夹具、`docs/design/course-permissions.md`；仅使用合成账号、合成内容与临时隔离 PostgreSQL 17.12，不含密钥、真实课程媒体或未授权数据。
+- **AI 产出：** 新增 `backend/tests/test_permission_closure.py`（7 个跨模块场景，按 SQLite/PostgreSQL 参数化）与 `docs/testing/issue-27/README.md` 验收记录；在 `docs/design/course-permissions.md` 补充 v0.3 权限边界与 `#27` 闭环说明。未修改生产代码、接口契约或迁移。
+- **AI 参与比例估计：** 90%
+- **人工审核：** 人工确认测试全系统权限闭环回归完成。
+- **验证方式与结果：** 新增用例 SQLite `7 passed, 7 skipped`；临时隔离 PostgreSQL 17.12 上 `14 passed`；后端全量非 PostgreSQL `821 passed, 97 deselected, 6 subtests passed`；前端 `pnpm test` `247 passed`、`pnpm run typecheck` 与 `pnpm run build` 通过；`python ../docs/design/check_openapi.py` 输出 `openapi.yaml: OK`。
+- **处理结论：** 采纳。
+- **修改或拒绝说明：** 现有实现已满足 `#27` 权限要求，本次以跨模块回归固定行为并补充验收证据；正式交叉签收仍按测试计划由 A/D/B/C 对应成员完成，B 的反馈入口与 C 的 PR #127 合并后需补前端人工签收。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿

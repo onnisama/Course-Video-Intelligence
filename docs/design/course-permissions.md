@@ -31,6 +31,8 @@
 
 教师和助教可以在已上传列表看到草稿，只有视频进入 `pending_review` 或 `published` 才能预览。预览只读取原视频。已发布视频回到待审核后，教师和助教仍可预览，学生播放请求返回 `404`，重新发布后恢复。
 
+v0.3 的学生检索、上下文、完整字幕、章节目录、字幕/章节定位与反馈提交同样先校验会话和课程角色，再按课程归属、`published` 状态和 `confirmed` 内容过滤。重审期间学生端返回 `404`/`409`，撤权后同一会话的下一次请求返回 `403`；检索结果、命中数和上下文均不计入未发布或其他课程内容。
+
 ## 调用方式
 
 业务模块在读写课程资源前调用统一入口，不自行查询 `course_members`，也不依赖前端隐藏按钮：
@@ -94,3 +96,4 @@ role = require_course_permission(engine, identity, course_id, CourseAction.VIDEO
 - 课程列表与详情的接口回归覆盖非成员读取和未登录访问。教师通过 #24 的成员管理接口撤销学生或助教权限后，原会话读取本课详情返回 `403`，列表仅保留其他获授权课程，其他课程详情仍可读取。
 - 视频列表和播放接口接入后，逐项验证未登录、跨课程、未发布内容和撤销后直接请求播放链接的访问限制。 [#9 上传](https://github.com/onnisama/Course-Video-Intelligence/issues/9) · [#10 已上传视频](https://github.com/onnisama/Course-Video-Intelligence/issues/10) · [#25 学生课程入口](https://github.com/onnisama/Course-Video-Intelligence/issues/25)
 - 审核和检索接口接入后，验证跨课程写入被拒绝且数据无变化。检索结果与命中数只统计本课已发布且调用者有权读取的内容。 [#18 审核发布](https://github.com/onnisama/Course-Video-Intelligence/issues/18) · [#28 课内字幕检索](https://github.com/onnisama/Course-Video-Intelligence/issues/28)
+- v0.3 闭环：新增[跨模块权限闭环回归](../../backend/tests/test_permission_closure.py)与[验收记录](../testing/issue-27/README.md)，覆盖 `V3-07` 的跨课程隔离、未发布内容隔离、越权写入不落库、重审隔离/重新发布恢复以及学生/助教撤权；自动化在 SQLite 与隔离 PostgreSQL 17.12 均通过。
