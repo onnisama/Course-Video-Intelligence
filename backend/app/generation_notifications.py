@@ -14,13 +14,15 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.course_members import list_active_course_staff_ids
+from app.courses import CourseRole, resolve_course_role
 
 _LOG = logging.getLogger(__name__)
 _QQ_NUMBER = re.compile(r"[1-9][0-9]{4,11}")
 type GenerationResult = Literal["succeeded", "failed"]
-_MESSAGES: dict[GenerationResult, str] = {
-    "succeeded": "字幕与章节生成完成，待审核。",
-    "failed": "本次视频生成失败，请登录平台查看。",
+_SUCCESS_MESSAGE = "字幕与章节生成完成，待审核。请登录平台，在该课程的视频列表中打开审核。"
+_FAILURE_MESSAGES = {
+    CourseRole.TEACHER: "本次视频生成失败，请登录平台，在该课程的视频列表中查看处理状态。",
+    CourseRole.TA: "本次视频生成失败，请联系该课程的教师查看失败原因并处理。",
 }
 
 
@@ -39,16 +41,30 @@ class AuraBotNotifier:
         except SQLAlchemyError:
             _LOG.warning("无法查询生成通知收件人，任务 %s", task_id)
             return
-        targets = dict.fromkeys(self.bindings[user_id] for user_id in staff if user_id in self.bindings)
+        targets = [(user_id, self.bindings[user_id]) for user_id in staff if user_id in self.bindings]
         if not targets:
             return
         headers = {"Authorization": f"Bearer {self.token}"}
         if self.dsh_cookie:
             headers["Cookie"] = self.dsh_cookie
-        text = f"[CourseMind 演示] {_MESSAGES[result]} 任务 {task_id}"
+        attempted: set[str] = set()
+        accepted = 0
         with Client(timeout=10, trust_env=False) as client:
-            accepted = sum(self._send(client, headers, qq, text, task_id) for qq in targets)
-        _LOG.info("AuraBot 生成通知任务 %s，状态 %s，收件人数 %d，受理 %d", task_id, result, len(targets), accepted)
+            for user_id, qq in targets:
+                if qq in attempted:
+                    continue
+                try:
+                    role = resolve_course_role(engine, user_id, course_id)
+                except SQLAlchemyError:
+                    _LOG.warning("无法复核生成通知收件人，已跳过，任务 %s", task_id)
+                    continue
+                if role not in (CourseRole.TEACHER, CourseRole.TA):
+                    continue
+                message = _SUCCESS_MESSAGE if result == "succeeded" else _FAILURE_MESSAGES[role]
+                text = f"[CourseMind 演示] {message} 任务 {task_id}"
+                attempted.add(qq)
+                accepted += self._send(client, headers, qq, text, task_id)
+        _LOG.info("AuraBot 生成通知任务 %s，状态 %s，收件人数 %d，受理 %d", task_id, result, len(attempted), accepted)
 
     def _send(self, client: Client, headers: dict[str, str], qq: str, text: str, task_id: UUID) -> bool:
         try:
@@ -92,7 +108,7 @@ def configured_notifier(settings: dict[str, str | None]) -> AuraBotNotifier | No
 
 
 def _read_bindings(path: Path) -> dict[UUID, str]:
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
     if not isinstance(raw, dict):
         raise ValueError
     bindings: dict[UUID, str] = {}
@@ -102,6 +118,15 @@ def _read_bindings(path: Path) -> dict[UUID, str]:
             raise ValueError
         bindings[uid] = qq
     return bindings
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    values: dict[str, object] = {}
+    for key, value in pairs:
+        if key in values:
+            raise ValueError
+        values[key] = value
+    return values
 
 
 def _valid_header_value(value: str) -> bool:

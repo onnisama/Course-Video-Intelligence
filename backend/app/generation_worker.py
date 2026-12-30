@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import partial
 import logging
 from math import isfinite
 from typing import Literal, Protocol
@@ -32,6 +33,7 @@ _AUTHORIZATION_FAILURES = {
     "AUTHORIZATION_SCOPE_INSUFFICIENT": "外发授权未覆盖本次处理，请核对授权范围后重试。",
 }
 _RECOVERY_INTERVAL = 60
+_RECOVERY_NOTIFICATION_QUEUE_SIZE = 256
 _GENERATION_TIMEOUT_SECONDS = 1800
 _GENERATION_TIMEOUT = timedelta(seconds=_GENERATION_TIMEOUT_SECONDS)
 _CHAPTER_TITLE_MAX_LENGTH = 200
@@ -243,7 +245,8 @@ def dispatch(
 
 
 def recover_processing_tasks(
-    engine: Engine, timeout: timedelta = _GENERATION_TIMEOUT, *, notifier: AuraBotNotifier | None = None,
+    engine: Engine, timeout: timedelta = _GENERATION_TIMEOUT, *,
+    on_recovered: Callable[[UUID, UUID, GenerationResult], None] | None = None,
 ) -> int:
     with engine.connect() as connection:
         pending = connection.execute(
@@ -270,16 +273,25 @@ def recover_processing_tasks(
             else:
                 continue
         changed += 1
-        if notifier is not None:
-            notifier.notify(engine, course_id, task_id, result)
+        if on_recovered is not None:
+            on_recovered(course_id, task_id, result)
     return changed
 
 
-def _recover_once(timeout: timedelta, notifier: AuraBotNotifier | None) -> None:
+def _recover_once(timeout: timedelta, notifier: AuraBotNotifier | None) -> list[Callable[[], None]]:
+    notifications: list[Callable[[], None]] = []
     try:
-        recover_processing_tasks(get_engine(), timeout, notifier=notifier)
+        engine = get_engine()
+        if notifier is None:
+            recover_processing_tasks(engine, timeout)
+        else:
+            def collect(course_id: UUID, task_id: UUID, result: GenerationResult) -> None:
+                notifications.append(partial(notifier.notify, engine, course_id, task_id, result))
+
+            recover_processing_tasks(engine, timeout, on_recovered=collect)
     except (EngineUnavailable, SQLAlchemyError):
         _LOG.warning("Generation recovery could not read the database")
+    return notifications
 
 
 @asynccontextmanager
@@ -290,22 +302,52 @@ async def recovery_lifespan(app: FastAPI) -> AsyncIterator[None]:
     timeout = timedelta(seconds=timeout_seconds)
     interval = _configured_seconds(settings, "GENERATION_RECOVERY_INTERVAL_SECONDS", _RECOVERY_INTERVAL)
     notifier = app.state.generation_notifier
-    await asyncio.to_thread(_recover_once, timeout, notifier)
     shutdown = asyncio.Event()
+    queue: asyncio.Queue[Callable[[], None] | None] = asyncio.Queue(maxsize=_RECOVERY_NOTIFICATION_QUEUE_SIZE)
+
+    async def recover() -> None:
+        notifications = await asyncio.to_thread(_recover_once, timeout, notifier)
+        dropped = 0
+        for notify in notifications:
+            try:
+                queue.put_nowait(notify)
+            except asyncio.QueueFull:
+                dropped += 1
+        if dropped:
+            _LOG.warning("生成恢复通知队列已满，跳过 %d 条通知", dropped)
+
+    async def deliver() -> None:
+        while not shutdown.is_set():
+            notify = await queue.get()
+            if notify is None or shutdown.is_set():
+                return
+            try:
+                await asyncio.to_thread(notify)
+            except Exception as error:
+                _LOG.warning("生成恢复通知发送中断，类别 %s", type(error).__name__)
 
     async def run() -> None:
         while not shutdown.is_set():
             try:
                 await asyncio.wait_for(shutdown.wait(), timeout=interval)
             except TimeoutError:
-                await asyncio.to_thread(_recover_once, timeout, notifier)
+                await recover()
 
+    # 先恢复所有状态，再启动独立通知协程。AuraBot 等待与启动、后续扫描解耦。
+    await recover()
+    delivery = asyncio.create_task(deliver()) if notifier is not None else None
     runner = asyncio.create_task(run())
     try:
         yield
     finally:
         shutdown.set()
-        await runner
+        try:
+            await runner
+        finally:
+            if delivery is not None:
+                if queue.empty():
+                    queue.put_nowait(None)
+                await delivery
 
 
 def _configured_seconds(settings: dict[str, str | None], name: str, default: int) -> int:
