@@ -1,4 +1,4 @@
-"""#28–#31 学生端浏览器走查。先构建 frontend/dist，再在 backend 运行 python -m tests.subtitle_search_browser。
+"""#28–#32 学生端浏览器走查。先构建 frontend/dist，再在 backend 运行 python -m tests.subtitle_search_browser。
 
 需要 Python Playwright、Chrome 和 ffmpeg。所有请求均由本地夹具响应，验证前端交互，不替代后端验权测试。
 设置 CVI_SEARCH_EVIDENCE 指定可选截图目录。
@@ -206,6 +206,7 @@ def _walk(page, media, width):
         const v = document.querySelector('video')
         return v && v.currentSrc === path && !v.seeking && v.paused && Math.abs(v.currentTime - 3) < 0.1
     }""", arg=ORIGIN + first + "/playback")
+    expect(page.locator(".stage-bar .video-duration")).to_have_count(0)
     capture("switch")
 
     # 搜索结果页仍开着时，发布状态发生变化。旧视频、命中总数和播放器都应立即清除。
@@ -278,7 +279,116 @@ def _walk(page, media, width):
     choices.click()
     expect(page.locator("video")).to_be_visible()
     expect(notice).to_have_count(0)
-    print(f"{width}px: 检索、上下文、跨视频定位、越界、播放恢复、404/403、503 重试与下架提示通过，seeked={actual:.3f}s")
+    offline = False
+    responses[playlist] = {"items": VIDEOS}
+    _chapter_navigation(page, responses, second, capture)
+    print(f"{width}px: 检索、定位、播放恢复、旧时长、章节高亮与多视频下架重试通过，seeked={actual:.3f}s")
+
+
+def _chapter_navigation(page, responses, video_path, capture):
+    """从字幕进入视频，再用同一个播放器定位修订后的章节。"""
+    # 合集中的旧时长仅 1 秒。字幕 8.125 秒、章节 1.125 秒均在实际媒体范围内。
+    playlist = BASE + "/published-videos"
+    responses[playlist] = {"items": [VIDEOS[0], dict(VIDEOS[1], duration_seconds=1)]}
+    chapter_id = str(UUID(int=301, version=4))
+    directory = video_path + "/chapters"
+    position = directory + "/" + chapter_id + "/position"
+    chapter = dict(chapter_id=chapter_id, sequence_no=1, title="边界练习", summary="从零开始",
+                   start_seconds=0, end_seconds=6, ai_generated=True, confirmation="confirmed")
+    responses[directory] = {"video_id": VIDEOS[1]["video_id"], "items": [chapter]}
+    responses[position] = {"chapter_id": chapter_id, "start_seconds": 1.125}
+    page.reload()
+    chapters = page.get_by_role("button", name="章节目录", exact=True)
+    search = page.get_by_role("button", name="字幕搜索", exact=True)
+
+    def jump_from_search():
+        page.get_by_role("searchbox").fill("如何判断")
+        page.get_by_role("button", name="搜索", exact=True).click()
+        page.locator(".hit-time").click()
+        page.wait_for_function("""s => {
+            const v = document.querySelector('video')
+            return v && v.paused && !v.seeking && v.currentTime === s && v.offsetWidth > 0
+        }""", arg=LATEST)
+
+    chapters.click()
+    expect(page.get_by_role("button", name="选择视频", exact=True)).to_be_visible()
+    search.click()
+    jump_from_search()
+    expect(page.locator(".stage-bar .video-duration")).to_have_text("0:12")
+    page.evaluate("window.originalPlayer = document.querySelector('video')")
+    chapters.click()
+    jump = page.locator("button.jump")
+    expect(jump).to_contain_text("0:00")
+    expect(jump).not_to_have_attribute("aria-current", "true")
+    chapter["start_seconds"] = 1.125
+    with page.expect_response(ORIGIN + directory):
+        jump.click()
+    expect(jump).to_have_attribute("aria-current", "true")
+    expect(jump.locator(".timestamp")).to_have_text("0:01")
+    assert page.evaluate("""() => {
+        const v = document.querySelector('video')
+        return v === window.originalPlayer && v.paused && !v.seeking && v.currentTime === 1.125
+    }""")
+    capture("chapter")
+    _check_chapter_boundaries(page, jump)
+    page.locator("video").evaluate("v => v.currentTime = 6")
+    expect(jump).not_to_have_attribute("aria-current", "true")
+
+    # 切到搜索后再释放更早的章节响应，不能覆盖刚选中的字幕。
+    pending = []
+    page.route(ORIGIN + position, lambda route: pending.append(route), times=1)
+    with page.expect_request(ORIGIN + position):
+        jump.click()
+    search.click()
+    jump_from_search()
+    pending[0].fulfill(json=responses[position])
+    responses[directory]["items"] = []
+    chapters.click()
+    expect(page.get_by_text("当前视频暂无章节", exact=True)).to_be_visible()
+    expect(page.locator("video")).to_have_count(1)
+    assert page.evaluate("window.originalPlayer.currentTime") == LATEST
+
+    # 多视频课程中章节面板随视频下架而卸载。刷新失败后由课程页重试，不能展示未核实的剩余列表。
+    responses[directory]["items"] = [chapter]
+    page.get_by_role("button", name="课程合集", exact=True).click()
+    choices = page.get_by_role("list", name="已发布课程视频合集").get_by_role("button")
+    expect(choices).to_have_count(2)
+    chapters.click()
+    page.route(ORIGIN + position, lambda route: route.fulfill(
+        status=404, json={"detail": {"code": "VIDEO_NOT_FOUND"}}), times=1)
+    page.route(ORIGIN + playlist, lambda route: route.fulfill(
+        status=503, json={"detail": {"code": "VIDEO_SERVICE_UNAVAILABLE"}}), times=1)
+    with page.expect_response(ORIGIN + playlist) as refresh:
+        jump.click()
+    assert refresh.value.status == 503
+    expect(page.get_by_role("alert")).to_contain_text("课程视频列表刷新失败")
+    expect(page.locator("video, button.jump, .playlist-item")).to_have_count(0)
+    capture("chapter-refresh-failure")
+    responses[playlist] = {"items": VIDEOS[:1]}
+    with page.expect_response(ORIGIN + playlist) as retry:
+        page.get_by_role("button", name="重新检查课程视频", exact=True).click()
+    assert retry.value.status == 200
+    expect(choices).to_have_count(1)
+    expect(choices).to_contain_text(VIDEOS[0]["title"])
+    expect(page.locator("video, button.jump")).to_have_count(0)
+
+
+def _check_chapter_boundaries(page, jump):
+    """暂停或结束可先于下一次进度通知。仅派发待测事件，在浏览器异步派发 seeked 前检查高亮。"""
+    player = page.locator("video")
+    for event, seconds in (("pause", 6), ("ended", 12)):
+        player.evaluate("v => v.currentTime = 2")
+        page.wait_for_function("!window.originalPlayer.seeking")
+        expect(jump).to_have_attribute("aria-current", "true")
+        highlighted = player.evaluate("""async (v, [event, time]) => {
+            v.currentTime = time
+            v.dispatchEvent(new Event(event))
+            await Promise.resolve()
+            return !!document.querySelector('button.jump[aria-current=true]')
+        }""", [event, seconds])
+        assert not highlighted, f"{event} 后仍高亮上一个区间"
+    player.evaluate("v => v.currentTime = 2")
+    expect(jump).to_have_attribute("aria-current", "true")
 
 
 def run():

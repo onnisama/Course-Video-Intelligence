@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 
-import type { CourseListItem, PublishedCourseVideo } from './api'
+import { ApiError, type CourseListItem, type PublishedCourseVideo } from './api.ts'
 
 function apiErrorStatus(error: unknown): number | null {
   if (!(error instanceof Error) || error.name !== 'ApiError') return null
@@ -104,7 +104,7 @@ export interface StudentCoursePlayerOptions {
 }
 
 /**
- * Format video duration when provided by the backend.
+ * Format a known video duration.
  * Returns null when duration is missing or invalid so callers never render fake durations.
  */
 export function formatVideoDuration(seconds: number | null): string | null {
@@ -139,6 +139,64 @@ export function computeSeekTarget(
   if (!Number.isFinite(currentTime) || !Number.isFinite(duration) || duration <= 0) return null
   const step = computeSeekStep(duration)
   return Math.min(duration, Math.max(0, currentTime + direction * step))
+}
+
+function waitForMedia(
+  media: HTMLVideoElement, event: 'loadedmetadata' | 'seeked', signal: AbortSignal,
+  start?: () => void,
+) {
+  signal.throwIfAborted()
+  return new Promise<void>((resolve, reject) => {
+    const handlers = new AbortController()
+    const options = { signal: handlers.signal }
+    const timeout = setTimeout(failed, 15000)
+    function cleanup() {
+      clearTimeout(timeout)
+      handlers.abort()
+    }
+    function failed() {
+      cleanup()
+      reject(new ApiError(503))
+    }
+    media.addEventListener(event, () => {
+      // A cancelled seek can finish while the next one is still in progress.
+      if (event === 'seeked' && media.seeking) return
+      cleanup()
+      resolve()
+    }, options)
+    media.addEventListener('error', failed, options)
+    signal.addEventListener('abort', failed, options)
+    try {
+      start?.()
+    } catch {
+      failed()
+    }
+  })
+}
+
+/** 字幕和章节共用。切换视频前先在目标媒体上核实起点，保持暂停并等待实际定位完成。 */
+export async function seekToPosition(
+  media: HTMLVideoElement, seconds: number, signal: AbortSignal, verifyTarget: () => void,
+) {
+  signal.throwIfAborted()
+  if (!Number.isFinite(seconds) || seconds < 0) throw new ApiError(409, 'INVALID_POSITION')
+  if (media.error) throw new ApiError(503)
+  if (media.readyState < 1) await waitForMedia(media, 'loadedmetadata', signal)
+  signal.throwIfAborted()
+  verifyTarget()
+  if (!Number.isFinite(media.duration) || seconds >= media.duration) {
+    throw new ApiError(409, 'INVALID_POSITION')
+  }
+  await waitForMedia(media, 'seeked', signal, () => {
+    media.autoplay = false
+    media.pause()
+    media.currentTime = seconds
+  })
+  signal.throwIfAborted()
+  verifyTarget()
+  if (!Number.isFinite(media.currentTime) || Math.abs(media.currentTime - seconds) > 1) {
+    throw new ApiError(503)
+  }
 }
 
 /**
@@ -238,7 +296,7 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     view.value = { kind: 'unavailable' }
   }
 
-  // null means the last known video was removed and the replacement list is still unknown.
+  // null means a video was removed and the replacement list is still unknown.
   function updatePublished(videos: PublishedCourseVideo[] | null) {
     if (view.value.kind !== 'course') return
     if (!videos || (selectedVideoId.value && !videos.some(video => video.id === selectedVideoId.value))) {
@@ -252,6 +310,13 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
 
   function markRefreshFailed() {
     if (view.value.kind === 'course' && view.value.videos === null) view.value.videoError = true
+  }
+
+  // 只纠正已显示的旧时长，列表返回 null 的视频仍按约定隐藏时长。
+  function syncSelectedDuration(seconds: number) {
+    const video = selectedVideo.value
+    if (!video || video.durationSeconds === null || !Number.isFinite(seconds) || seconds <= 0) return
+    video.durationSeconds = seconds
   }
 
   function selectVideo(videoId: string): boolean {
@@ -300,6 +365,7 @@ export function useStudentCoursePlayer(options: StudentCoursePlayerOptions) {
     denyAccess,
     updatePublished,
     markRefreshFailed,
+    syncSelectedDuration,
     selectVideo,
     setPlaybackStatus,
     markPlaybackFailed,
