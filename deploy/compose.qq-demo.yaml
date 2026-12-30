@@ -1,0 +1,85 @@
+name: course-video-qq-demo
+
+services:
+  db:
+    image: postgres:17.12-bookworm
+    env_file:
+      - path: ${QQ_DEMO_CONFIG_DIR:?Set the private demo configuration directory}/postgres.env
+        format: raw
+    environment:
+      POSTGRES_DB: course_qq_demo
+      POSTGRES_USER: course_qq_demo
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    ports:
+      - "127.0.0.1:15426:5432"
+    volumes:
+      - demo_db:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, course_qq_demo, -d, course_qq_demo]
+      interval: 3s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  backend:
+    image: ${QQ_DEMO_BACKEND_IMAGE:?Set the demo backend image}
+    build: ../backend
+    network_mode: host
+    env_file:
+      - path: ${QQ_DEMO_CONFIG_DIR:?Set the private demo configuration directory}/backend.env
+        format: raw
+    environment:
+      POSTGRES_DB: course_qq_demo
+      POSTGRES_USER: course_qq_demo
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "15426"
+      AUTH_COOKIE_NAME: coursemind_qq_demo_session
+      VIDEO_STORAGE_DIR: /app/media
+      AURABOT_QQ_BINDINGS_PATH: /run/qq-demo-bindings.json
+    volumes:
+      - demo_media:/app/media
+      - ./qq_demo_app.py:/app/backend/qq_demo_app.py:ro
+      - type: bind
+        source: ${QQ_DEMO_CONFIG_DIR:?Set the private demo configuration directory}/bindings.json
+        target: /run/qq-demo-bindings.json
+        read_only: true
+        bind:
+          create_host_path: false
+    command: [python, -m, uvicorn, "qq_demo_app:app", --host, 127.0.0.1, --port, "18426"]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:18426/api/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 8
+    restart: unless-stopped
+
+  web:
+    image: ${QQ_DEMO_WEB_IMAGE:?Set the demo frontend image}
+    build:
+      context: ..
+      dockerfile: frontend/Dockerfile
+    network_mode: host
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        template=/etc/nginx/templates/default.conf.template
+        sed -e 's/listen 80;/listen 127.0.0.1:18082;/' -e 's@http://backend:8000@http://127.0.0.1:18426@g' "$$template" >/tmp/qq-demo.nginx
+        cat /tmp/qq-demo.nginx >"$$template"
+        exec /docker-entrypoint.sh nginx -g 'daemon off;'
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:18082/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 8
+    restart: unless-stopped
+
+volumes:
+  demo_db:
+  demo_media:

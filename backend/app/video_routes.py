@@ -21,6 +21,7 @@ from app import (
     published_content, subtitle_review, video_playback, video_upload, videos,
 )
 from app.courses import PermissionDenied
+from app.generation_notifications import AuraBotNotifier
 from app.generation_providers import ExternalProcessor
 
 _UPLOAD_BODY = {
@@ -270,6 +271,7 @@ class CourseVideoRoute(APIRoute):
 
 def create_video_router(
     cookie_name: str, *, generation_processor: generation_worker.GenerationProcessor | None = None,
+    generation_notifier: AuraBotNotifier | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/courses", tags=["videos"], route_class=CourseVideoRoute)
     session_cookie = APIKeyCookie(name=cookie_name, scheme_name="SessionCookie", auto_error=False)
@@ -599,7 +601,9 @@ def create_video_router(
             ),
         )
         if generation_processor is not None:
-            background.add_task(generation_worker.dispatch, session.engine, accepted, generation_processor)
+            background.add_task(
+                generation_worker.dispatch, session.engine, accepted, generation_processor, generation_notifier,
+            )
         return accepted
 
     @router.get(

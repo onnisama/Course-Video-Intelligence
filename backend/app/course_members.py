@@ -84,6 +84,19 @@ def list_course_members(engine: Engine, course_id: UUID) -> list[CourseMemberRec
     return [_to_record(row) for row in rows]
 
 
+def list_active_course_staff_ids(engine: Engine, course_id: UUID) -> list[UUID]:
+    members = models.course_members
+    users = models.users
+    query = (
+        sa.select(members.c.user_id)
+        .join(users, users.c.id == members.c.user_id)
+        .where(members.c.course_id == course_id, members.c.role.in_((CourseRole.TEACHER, CourseRole.TA)), users.c.is_active)
+        .order_by(_role_order(), members.c.user_id)
+    )
+    with engine.connect() as connection:
+        return list(connection.scalars(query))
+
+
 def lookup_active_user_by_username(engine: Engine, username: str) -> auth.UserIdentity:
     """精确查找活跃账号，仅返回最小身份信息。"""
     normalized = auth.normalize_username(username)
