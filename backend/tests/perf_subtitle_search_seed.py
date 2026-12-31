@@ -253,6 +253,7 @@ def _insert_video_with_segments(
     chapter_summary: str,
     chapter_confirmation: str,
     uploaded_at: datetime,
+    failure_reason: str | None = None,
 ) -> UUID:
     video_id = _det_uuid(f"video:{video_key}")
     auth_id = _det_uuid(f"auth:{video_key}")
@@ -290,16 +291,28 @@ def _insert_video_with_segments(
             valid_until=uploaded_at + timedelta(days=30),
         )
     )
+    if task_progress == "failed":
+        if not failure_reason or not failure_reason.strip():
+            raise ValueError("task_progress='failed' 时必须提供非空 failure_reason。")
+        finished_at: datetime | None = uploaded_at + timedelta(minutes=12)
+        stored_failure_reason: str | None = failure_reason
+    elif task_progress == "succeeded":
+        finished_at = uploaded_at + timedelta(minutes=12)
+        stored_failure_reason = None
+    else:
+        finished_at = None
+        stored_failure_reason = None
+
     connection.execute(
         models.generation_tasks.insert().values(
             task_id=task_id,
             video_id=video_id,
             attempt_no=1,
             progress=task_progress,
-            failure_reason=None,
+            failure_reason=stored_failure_reason,
             authorization_id=auth_id,
             started_at=uploaded_at + timedelta(minutes=2),
-            finished_at=uploaded_at + timedelta(minutes=12) if task_progress == "succeeded" else None,
+            finished_at=finished_at,
         )
     )
 
@@ -613,6 +626,7 @@ def seed_m05(engine: Engine, *, password: str) -> dict[str, object]:
             )
 
         # 2. 目标课程干扰视频 A：draft（20 条 pending 字幕，含草稿专属词及 5 个命中词）
+        # 不能设为 processing：recover_processing_tasks 会扫描含完整批次的 processing 任务并将其推进为 pending_review / succeeded。
         _insert_video_with_segments(
             connection,
             video_key="target-draft-01",
@@ -621,7 +635,8 @@ def seed_m05(engine: Engine, *, password: str) -> dict[str, object]:
             title="未发布草稿干扰视频（不应被检索）",
             original_filename="m05-interference-draft.mp4",
             video_status="draft",
-            task_progress="processing",
+            task_progress="failed",
+            failure_reason="压测草稿干扰样本（保持 draft 状态，不触发恢复扫描）",
             segments=_build_interference_segments("未发布草稿专属词", 20, mix_confirmed=False),
             chapter_title="草稿干扰章节",
             chapter_summary="草稿阶段干扰数据，不应对学生检索可见。",

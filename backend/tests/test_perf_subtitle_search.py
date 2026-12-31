@@ -16,8 +16,10 @@ import sys
 import types
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 
+from app import generation_worker, models
 from tests import perf_subtitle_search_runner as runner
 from tests import perf_subtitle_search_seed as seeder
 
@@ -217,3 +219,39 @@ def test_perf_app_mock_switch_and_fail_closed(monkeypatch):
     })
     assert app_mock.title == "Course Video Intelligence API"
     assert captured["delay"] == "45"
+
+
+def test_m05_draft_interference_survives_recovery_scan(engine):
+    seeder.seed_m05(engine, password="isolated-test-password")
+
+    assert generation_worker.recover_processing_tasks(engine) == 0
+
+    draft_id = seeder._det_uuid("video:target-draft-01")
+    pending_review_id = seeder._det_uuid("video:target-pending-review-01")
+    with engine.connect() as connection:
+        draft_row = connection.execute(
+            sa.select(
+                models.videos.c.video_status,
+                models.generation_tasks.c.progress,
+                models.generation_tasks.c.finished_at,
+                models.generation_tasks.c.failure_reason,
+            )
+            .join(models.generation_tasks, models.generation_tasks.c.video_id == models.videos.c.video_id)
+            .where(models.videos.c.video_id == draft_id)
+        ).mappings().one()
+        pending_review_status = connection.execute(
+            sa.select(models.videos.c.video_status).where(models.videos.c.video_id == pending_review_id)
+        ).scalar_one()
+
+    assert draft_row["video_status"] == "draft"
+    assert draft_row["progress"] == "failed"
+    assert draft_row["finished_at"] is not None
+    assert draft_row["failure_reason"]
+    assert pending_review_status == "pending_review"
+
+    manifest = seeder.export_manifest(engine)
+    by_keyword = {q["keyword"]: q["expected_total"] for q in manifest["queries"]}
+    assert len(manifest["queries"]) == len(seeder.QUERY_SPECS)
+    for spec in seeder.QUERY_SPECS:
+        assert by_keyword[spec.keyword] == spec.expected_total
+    assert by_keyword["未发布草稿专属词"] == 0
