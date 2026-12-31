@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import wave
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 import sqlalchemy as sa
 
@@ -20,6 +21,10 @@ from tests.test_course_routes import ORIGIN, sign_in
 
 _MOCK_DIR = Path(__file__).resolve().parents[2] / "deploy" / "perf" / "mock"
 _ENABLED = {"PERF_MOCK_GENERATION": "1", "PERF_MOCK_DELAY_SECONDS": "0"}
+_EXTERNAL_SETTINGS = (
+    "BAILIAN_API_KEY", "BAILIAN_WORKSPACE_ID", "TONGJI_AGI_API_KEY",
+    "AURABOT_ORIGIN", "AURABOT_TOKEN", "AURABOT_DSH_COOKIE", "AURABOT_QQ_BINDINGS_PATH",
+)
 
 
 @pytest.fixture
@@ -42,23 +47,59 @@ def test_invalid_mock_configuration_fails_closed(perf, overrides):
         mock.build_processor({**_ENABLED, **overrides})
 
 
-def test_driver_requires_isolated_mock_stack(perf, monkeypatch):
+@pytest.mark.parametrize("key,value", [
+    ("POSTGRES_DB", "course_video"), ("PERF_MOCK_GENERATION", "0"),
+    ("AUTH_COOKIE_NAME", "coursemind_session"), ("PERF_TEST_PASSWORD", ""),
+    *((key, "external-fixture") for key in _EXTERNAL_SETTINGS),
+])
+def test_driver_requires_isolated_mock_stack(perf, monkeypatch, key, value):
     _, driver = perf
-    for key in ("BAILIAN_API_KEY", "TONGJI_AGI_API_KEY", "AURABOT_ORIGIN"):
-        monkeypatch.delenv(key, raising=False)
-    for key, value in {
+    for name in _EXTERNAL_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    for name, setting in {
         "PERF_MOCK_GENERATION": "1", "PERF_MOCK_PROCESSOR": "mock_generation:build_processor",
         "POSTGRES_HOST": "db", "POSTGRES_DB": "course_perf", "AUTH_COOKIE_NAME": "coursemind_perf_session",
         "PERF_TEST_PASSWORD": "fixture",
     }.items():
-        monkeypatch.setenv(key, value)
+        monkeypatch.setenv(name, setting)
     driver.check_environment()
-    for key, value in (("POSTGRES_DB", "course_video"), ("PERF_MOCK_GENERATION", "0"),
-                       ("BAILIAN_API_KEY", "fixture"), ("AUTH_COOKIE_NAME", "coursemind_session")):
-        with monkeypatch.context() as patch:
-            patch.setenv(key, value)
-            with pytest.raises(RuntimeError):
-                driver.check_environment()
+    monkeypatch.setenv(key, value)
+    with pytest.raises(RuntimeError) as error:
+        driver.check_environment()
+    assert "external-fixture" not in str(error.value)
+
+
+@pytest.mark.parametrize("last_status", [
+    {"video_status": "draft", "generation": {"progress": "failed"}},
+    {"video_status": "draft", "generation": {"progress": "processing"}},
+    {"video_status": "pending_review", "generation": None},
+    {"video_status": "draft"},
+])
+def test_driver_checks_entire_batch_before_first_submission(perf, last_status):
+    _, driver = perf
+    course = uuid4()
+    path = f"/api/courses/{course}"
+    title = "PERF33-生成干扰-batch"
+    first, last = str(uuid4()), str(uuid4())
+    checked = []
+
+    def respond(request):
+        assert request.method == "GET", "后续视频异常时，前面的新草稿也不能派发"
+        if request.url.path == path:
+            return httpx.Response(200, json={"title": title})
+        if request.url.path == f"{path}/videos":
+            return httpx.Response(200, json={"items": [
+                {"video_id": video, "title": f"{title}-{i}", "video_status": "draft"}
+                for i, video in enumerate((first, last))
+            ]})
+        checked.append(request.url.path)
+        status = {"video_status": "draft", "generation": None} if len(checked) == 1 else last_status
+        return httpx.Response(200, json=status)
+
+    with httpx.Client(transport=httpx.MockTransport(respond), base_url=ORIGIN) as client:
+        with pytest.raises(ValueError, match=last):
+            driver.run(client, course, 1)
+    assert checked == [f"{path}/videos/{video}/generation" for video in (first, last)]
 
 
 @pytest.mark.parametrize("second_start,limit,ok,peak", [
@@ -68,7 +109,8 @@ def test_window_uses_only_actual_execution_times(perf, second_start, limit, ok, 
     from check_window import check_window
 
     first, second = str(uuid4()), str(uuid4())
-    generation = {"count": 2, "tasks": [{"task_id": first}, {"task_id": second}], "max_concurrency": limit}
+    tasks = [{"task_id": task, "progress": "succeeded"} for task in (first, second)]
+    generation = {"count": 2, "tasks": tasks, "max_concurrency": limit}
     summary = {"meta": {"started_at_utc": "2026-12-30T00:00:01Z", "finished_at_utc": "2026-12-30T00:00:09Z"}}
 
     def slot(task, start, end):
@@ -82,6 +124,67 @@ def test_window_uses_only_actual_execution_times(perf, second_start, limit, ok, 
     assert result["passed"] is ok
     assert result["peak_concurrency"] == peak
     assert bool(result["gaps"]) == (second_start > 5)
+
+
+@pytest.fixture
+def window_data(perf):
+    task = {"task_id": str(uuid4()), "progress": "succeeded"}
+    generation = {"count": 1, "tasks": [task], "max_concurrency": 1}
+    summary = {"meta": {"started_at_utc": "2026-12-30T00:00:01Z", "finished_at_utc": "2026-12-30T00:00:09Z"}}
+    log = (f"perf33 task={task['task_id']} start=2026-12-30T08:00:00+08:00 "
+           "end=2026-12-30T08:00:10+08:00 elapsed_s=10\n")
+    return generation, summary, log
+
+
+def test_window_ignores_noise_but_requires_matching_slot(window_data):
+    from check_window import check_window
+
+    generation, summary, log = window_data
+    noise = "perf33 task=bad-id start=? end=? elapsed_s=?\n"
+    assert check_window(generation, summary, noise + log)["passed"]
+    with pytest.raises(ValueError, match="缺少"):
+        check_window(generation, summary, noise)
+    with pytest.raises(ValueError, match="重复"):
+        check_window(generation, summary, log + log)
+
+
+@pytest.mark.parametrize("count,rows", [(1, 2), (2, 2), (2, 1)])
+def test_window_rejects_duplicate_or_miscounted_tasks(window_data, count, rows):
+    from check_window import check_window
+
+    generation, summary, log = window_data
+    generation["tasks"] *= rows
+    generation["count"] = count
+    with pytest.raises(ValueError):
+        check_window(generation, summary, log)
+
+
+@pytest.mark.parametrize("progress", ["failed", "processing", None])
+def test_window_requires_successful_tasks(window_data, progress):
+    from check_window import check_window
+
+    generation, summary, log = window_data
+    task = generation["tasks"][0]
+    if progress is None:
+        del task["progress"]
+    else:
+        task["progress"] = progress
+    with pytest.raises(ValueError, match="成功"):
+        check_window(generation, summary, log)
+
+
+@pytest.mark.parametrize("field", ["started_at_utc", "finished_at_utc", "start", "end"])
+def test_window_rejects_timestamps_without_timezone(window_data, field):
+    from check_window import check_window
+
+    generation, summary, log = window_data
+    if field in summary["meta"]:
+        summary["meta"][field] = summary["meta"][field].removesuffix("Z")
+    else:
+        time = "08:00:00" if field == "start" else "08:00:10"
+        log = log.replace(f"{time}+08:00", time)
+    with pytest.raises(ValueError, match="时区"):
+        check_window(generation, summary, log)
 
 
 def test_audio_timing_preserves_fraction_and_rechecks(perf):
@@ -188,7 +291,10 @@ def test_revocation_during_asr_stops_writes(teacher_stack, perf, engine, monkeyp
     monkeypatch.setattr(mock, "sleep", revoke)
     with pytest.raises(RuntimeError, match="未成功进入待审核"):
         driver.run(client, course, 1)
+    with pytest.raises(ValueError, match=str(video)):
+        driver.run(client, course, 1)
     with engine.connect() as db:
+        assert db.scalar(sa.select(sa.func.count()).select_from(models.generation_tasks)) == 1
         assert db.scalar(sa.select(models.generation_tasks.c.progress)) == "failed"
         assert db.scalar(sa.select(models.videos.c.video_status)) == "draft"
         for table in (models.subtitle_segments, models.chapters):

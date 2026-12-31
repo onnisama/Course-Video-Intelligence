@@ -10,21 +10,38 @@ from uuid import UUID
 _SLOT = re.compile(r"perf33 task=(\S+) start=(\S+) end=(\S+) elapsed_s=")
 
 
+def _timestamp(value: str) -> datetime:
+    instant = datetime.fromisoformat(value)
+    if instant.tzinfo is None or instant.utcoffset() is None:
+        raise ValueError("时间戳须包含时区，请使用 Z 或明确的 UTC 偏移。")
+    return instant
+
+
 def check_window(generation: dict, summary: dict, log: str) -> dict:
     """以实际持有执行槽的时间为准，排队时间和无关任务均不算作覆盖。"""
     meta = summary["meta"]
-    start, end = (datetime.fromisoformat(meta[key]) for key in ("started_at_utc", "finished_at_utc"))
-    tasks = {UUID(task["task_id"]) for task in generation["tasks"]}
-    if end <= start or not tasks or len(tasks) != generation["count"]:
-        raise ValueError("检索窗口或生成任务清单无效。")
+    start, end = (_timestamp(meta[key]) for key in ("started_at_utc", "finished_at_utc"))
+    if end <= start:
+        raise ValueError("检索窗口的结束时间须晚于开始时间。")
+    rows = generation["tasks"]
+    count = generation["count"]
+    tasks = {UUID(task["task_id"]) for task in rows}
+    if not rows or len(rows) != count or len(tasks) != count:
+        raise ValueError("生成任务清单为空、数量不符或任务编号重复。")
+    if any(task.get("progress") != "succeeded" for task in rows):
+        raise ValueError("生成任务清单中有未成功的任务。")
 
     seen = set()
     events = []
     for task, begin, finish in _SLOT.findall(log):
-        task_id = UUID(task)
+        try:
+            task_id = UUID(task)
+        except ValueError:
+            # 混合日志中的无效编号不参与统计。本轮任务仍须逐一匹配执行记录。
+            continue
         if task_id not in tasks:
             continue
-        a, b = datetime.fromisoformat(begin), datetime.fromisoformat(finish)
+        a, b = _timestamp(begin), _timestamp(finish)
         if task_id in seen or b <= a:
             raise ValueError("处理器日志有重复任务或错误的起止时间。")
         seen.add(task_id)

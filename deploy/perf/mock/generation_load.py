@@ -29,8 +29,12 @@ def check_environment() -> None:
         "PERF_MOCK_GENERATION": "1", "PERF_MOCK_PROCESSOR": "mock_generation:build_processor",
         "POSTGRES_HOST": "db", "POSTGRES_DB": "course_perf", "AUTH_COOKIE_NAME": "coursemind_perf_session",
     }
+    external_settings = (
+        "BAILIAN_API_KEY", "BAILIAN_WORKSPACE_ID", "TONGJI_AGI_API_KEY",
+        "AURABOT_ORIGIN", "AURABOT_TOKEN", "AURABOT_DSH_COOKIE", "AURABOT_QQ_BINDINGS_PATH",
+    )
     if any(os.getenv(key) != value for key, value in required.items()) or any(
-        os.getenv(key) for key in ("BAILIAN_API_KEY", "TONGJI_AGI_API_KEY", "AURABOT_ORIGIN")
+        os.getenv(key) for key in external_settings
     ):
         raise RuntimeError("请使用 #33 默认隔离栈并开启本地 Mock，禁止使用真实服务配置。")
     if not os.getenv("PERF_TEST_PASSWORD"):
@@ -103,11 +107,20 @@ def run(client: httpx.Client, course_id: UUID, interval: float) -> dict:
         not item["title"].startswith(title + "-") or item["video_status"] != "draft" for item in items
     ):
         raise ValueError("请先准备一组独立的新草稿视频。")
-    pending = []
+    # 失败后视频仍是草稿。整批预检通过后才能开始派发，避免中途才发现旧任务。
+    videos = []
     for item in items:
+        video = f"{course}/videos/{item['video_id']}"
+        status = client.get(f"{video}/generation").raise_for_status().json()
+        if (status.get("video_status") != "draft" or "generation" not in status
+                or status["generation"] is not None):
+            raise ValueError(f"视频 {item['video_id']} 未通过新草稿检查，本批未派发。请重新准备样片。")
+        videos.append(video)
+
+    pending = []
+    for video in videos:
         if pending:
             time.sleep(interval)
-        video = f"{course}/videos/{item['video_id']}"
         task_id = client.post(f"{video}/generation").raise_for_status().json()["task_id"]
         print(f"perf33 submitted {task_id}", file=sys.stderr, flush=True)
         pending.append((video, task_id))
