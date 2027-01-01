@@ -10,6 +10,8 @@ import {
 } from './api'
 import ChapterPanel from './components/ChapterPanel.vue'
 import PlayerSidePanel from './components/PlayerSidePanel.vue'
+import StudentFeedbackDialog from './components/StudentFeedbackDialog.vue'
+import SubtitlePanel from './components/SubtitlePanel.vue'
 import SubtitleSearchPanel from './components/SubtitleSearchPanel.vue'
 import VideoPlaylist from './components/VideoPlaylist.vue'
 import {
@@ -20,16 +22,24 @@ import {
   seekToPosition,
   useStudentCoursePlayer,
 } from './studentPlayer'
+import { formatChapterTime } from './useChapterNavigation'
+import {
+  STUDENT_FEEDBACK_MAX_LENGTH,
+  useStudentFeedback,
+} from './useStudentFeedback'
+import { formatSubtitleTime } from './useSubtitlePanel'
 
 const props = defineProps<{ courseId: string; isCurrentSession: () => boolean }>()
 const emit = defineEmits<{ 'session-expired': []; verified: [value: boolean] }>()
 
 const mediaElements = ref<HTMLVideoElement[]>([])
+const subtitlePanelRef = ref<InstanceType<typeof SubtitlePanel> | null>(null)
+const chapterPanelRef = ref<InstanceType<typeof ChapterPanel> | null>(null)
 const staging = ref<{ id: string; signal: AbortSignal }>()
 const stageColumn = ref<HTMLElement | null>(null)
 const sideColumn = ref<HTMLElement | null>(null)
 const stoppedVideos = new WeakSet<HTMLVideoElement>()
-const panel = ref<'playlist' | 'chapters' | 'search'>('playlist')
+const panel = ref<'playlist' | 'subtitles' | 'chapters' | 'search'>('playlist')
 const searching = computed(() => panel.value === 'search')
 const fromPosition = ref(false)
 const currentTime = ref<number | null>(null)
@@ -103,8 +113,67 @@ function stopCurrentPlayback(): void {
   videoEl.load()
 }
 
+const {
+  activeTarget: feedbackTarget,
+  content: feedbackContent,
+  submitting: feedbackSubmitting,
+  error: feedbackError,
+  notice: feedbackNotice,
+  trimmedLength: feedbackLength,
+  isTargetPending: isFeedbackPending,
+  open: openFeedback,
+  close: closeFeedback,
+  dismissNotice: dismissFeedbackNotice,
+  reset: resetFeedback,
+  submit: submitFeedback,
+} = useStudentFeedback({
+  courseId: () => props.courseId,
+  isCurrentSession: props.isCurrentSession,
+  onDenied: status => handleDenied(status),
+  onUnavailable: videoId => handleContentUnavailable(videoId),
+  onTargetNotFound: target => {
+    if (target.targetType === 'subtitle_segment' && panel.value === 'subtitles') {
+      void subtitlePanelRef.value?.reload()
+    } else if (target.targetType === 'chapter' && panel.value === 'chapters') {
+      void chapterPanelRef.value?.reload()
+    }
+  },
+})
+
+function openSubtitleFeedback(segment: {
+  segment_id: string
+  video_id: string
+  video_title: string
+  text: string
+  start_seconds: number
+}) {
+  openFeedback({
+    targetType: 'subtitle_segment',
+    targetId: segment.segment_id,
+    videoId: segment.video_id,
+    title: `${segment.video_title} · ${formatSubtitleTime(segment.start_seconds)}`,
+    excerpt: segment.text,
+  })
+}
+
+function openChapterFeedback(chapter: {
+  chapter_id: string
+  title: string
+  start_seconds: number
+}) {
+  if (!selectedVideo.value) return
+  openFeedback({
+    targetType: 'chapter',
+    targetId: chapter.chapter_id,
+    videoId: selectedVideo.value.id,
+    title: `${selectedVideo.value.title} · ${formatChapterTime(chapter.start_seconds)}`,
+    excerpt: chapter.title,
+  })
+}
+
 function reloadCourse(): void {
   mediaCheck?.abort()
+  resetFeedback(true)
   panel.value = 'playlist'
   fromPosition.value = false
   stopCurrentPlayback()
@@ -113,6 +182,7 @@ function reloadCourse(): void {
 
 function handleDenied(status: 401 | 403) {
   mediaCheck?.abort()
+  resetFeedback(true)
   stopCurrentPlayback()
   panel.value = 'playlist'
   denyAccess()
@@ -151,16 +221,28 @@ async function refreshVideos(hiddenId?: string) {
 function applyPlaylist(published: PublishedCourseVideo[] | null) {
   if (selectedVideoId.value && !published?.some(video => video.id === selectedVideoId.value)) {
     stopCurrentPlayback()
-    if (panel.value === 'chapters') panel.value = 'playlist'
+    if (panel.value === 'chapters' || panel.value === 'subtitles') panel.value = 'playlist'
+  }
+  if (feedbackTarget.value && !published?.some(video => video.id === feedbackTarget.value!.videoId) && !feedbackSubmitting.value) {
+    closeFeedback()
   }
   updatePublished(published)
 }
 
-// 视频撤回会卸载章节面板。由课程页等待服务端确认合集，失败时保留重试入口。
+// 视频撤回会卸载章节或字幕面板。由课程页等待服务端确认合集，失败时保留重试入口。
 function handleChapterUnavailable(videoId: string) {
   if (videoId !== selectedVideoId.value) return
   applyPlaylist(null)
   void recheckVideos()
+}
+
+function handleContentUnavailable(videoId: string) {
+  if (videoId === selectedVideoId.value) {
+    applyPlaylist(null)
+    void recheckVideos()
+  } else {
+    void refreshVideos(videoId).catch(() => {})
+  }
 }
 
 async function recheckVideos() {
@@ -328,6 +410,7 @@ function isSeekShortcutTarget(target: EventTarget | null): boolean {
 }
 
 function handleSeekKeydown(event: KeyboardEvent): void {
+  if (feedbackTarget.value !== null) return
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
   if (!isSeekShortcutTarget(event.target)) return
@@ -347,6 +430,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   mediaCheck?.abort()
+  resetFeedback(true)
   window.removeEventListener('keydown', handleSeekKeydown)
   stopCurrentPlayback()
   dispose()
@@ -495,6 +579,12 @@ onBeforeUnmount(() => {
                   <path d="M7 18h6" /><path d="m8 6 5 3-5 3z" fill="currentColor" stroke="none" />
                 </svg>课程合集
               </button>
+              <button type="button" :aria-pressed="panel === 'subtitles'" @click="panel = 'subtitles'">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <rect x="2" y="4" width="16" height="12" rx="2" />
+                  <path d="M5 10h6M5 13h10M13 10h2" />
+                </svg>视频字幕
+              </button>
               <button type="button" :aria-pressed="panel === 'chapters'" @click="panel = 'chapters'">
                 <svg viewBox="0 0 20 20" aria-hidden="true">
                   <path d="M7 4h11M7 10h11M7 16h11M2 4h1M2 10h1M2 16h1" />
@@ -506,6 +596,15 @@ onBeforeUnmount(() => {
                 </svg>字幕搜索
               </button>
             </nav>
+            <div
+              v-if="feedbackNotice"
+              class="feedback-notice"
+              :data-tone="feedbackNotice.tone"
+              :role="feedbackNotice.tone === 'warning' ? 'alert' : 'status'"
+            >
+              <span>{{ feedbackNotice.message }}</span>
+              <button type="button" class="link" @click="dismissFeedbackNotice">关闭</button>
+            </div>
             <SubtitleSearchPanel
               v-if="searching"
               :key="view.course.id"
@@ -515,9 +614,21 @@ onBeforeUnmount(() => {
               :refresh-videos="refreshVideos"
               :open-position="openPosition"
               @denied="handleDenied"
-            />
-            <ChapterPanel
-              v-else-if="panel === 'chapters' && selectedVideo"
+            >
+              <template #feedback="{ segment }">
+                <button
+                  type="button"
+                  class="link feedback-trigger"
+                  :disabled="isFeedbackPending('subtitle_segment', segment.segment_id)"
+                  @click="openSubtitleFeedback(segment)"
+                >
+                  {{ isFeedbackPending('subtitle_segment', segment.segment_id) ? '已提交反馈' : '反馈错误' }}
+                </button>
+              </template>
+            </SubtitleSearchPanel>
+            <SubtitlePanel
+              v-else-if="panel === 'subtitles' && selectedVideo"
+              ref="subtitlePanelRef"
               :course-id="view.course.id"
               :video="selectedVideo"
               :current-time="currentTime"
@@ -525,7 +636,52 @@ onBeforeUnmount(() => {
               :open-position="openPosition"
               @unavailable="handleChapterUnavailable"
               @denied="handleDenied"
-            />
+            >
+              <template #feedback="{ segment }">
+                <button
+                  type="button"
+                  class="link feedback-trigger"
+                  :disabled="isFeedbackPending('subtitle_segment', segment.segment_id)"
+                  @click="openSubtitleFeedback({
+                    segment_id: segment.segment_id,
+                    video_id: selectedVideo.id,
+                    video_title: selectedVideo.title,
+                    text: segment.text,
+                    start_seconds: segment.start_seconds,
+                  })"
+                >
+                  {{ isFeedbackPending('subtitle_segment', segment.segment_id) ? '已提交反馈' : '反馈错误' }}
+                </button>
+              </template>
+            </SubtitlePanel>
+            <PlayerSidePanel v-else-if="panel === 'subtitles'" title="视频字幕">
+              <div class="select-prompt">
+                <p>选择视频后即可查看这段视频的字幕。</p>
+                <button class="secondary" type="button" @click="panel = 'playlist'">选择视频</button>
+              </div>
+            </PlayerSidePanel>
+            <ChapterPanel
+              v-else-if="panel === 'chapters' && selectedVideo"
+              ref="chapterPanelRef"
+              :course-id="view.course.id"
+              :video="selectedVideo"
+              :current-time="currentTime"
+              :is-current-session="isCurrentSession"
+              :open-position="openPosition"
+              @unavailable="handleChapterUnavailable"
+              @denied="handleDenied"
+            >
+              <template #feedback="{ chapter }">
+                <button
+                  type="button"
+                  class="link feedback-trigger"
+                  :disabled="isFeedbackPending('chapter', chapter.chapter_id)"
+                  @click="openChapterFeedback(chapter)"
+                >
+                  {{ isFeedbackPending('chapter', chapter.chapter_id) ? '已提交反馈' : '反馈错误' }}
+                </button>
+              </template>
+            </ChapterPanel>
             <PlayerSidePanel v-else-if="panel === 'chapters'" title="章节目录">
               <div class="select-prompt">
                 <p>选择视频后即可查看这段视频的章节。</p>
@@ -547,6 +703,18 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </template>
+
+    <StudentFeedbackDialog
+      :target="feedbackTarget"
+      :content="feedbackContent"
+      :trimmed-length="feedbackLength"
+      :max-length="STUDENT_FEEDBACK_MAX_LENGTH"
+      :submitting="feedbackSubmitting"
+      :error="feedbackError"
+      @update:content="feedbackContent = $event"
+      @submit="submitFeedback"
+      @close="closeFeedback"
+    />
   </section>
 </template>
 
@@ -768,9 +936,9 @@ onBeforeUnmount(() => {
 }
 .panel-nav {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   flex: none;
-  padding: 0 var(--s2);
+  padding: 0 var(--s1);
   border-bottom: var(--border);
 }
 .panel-nav button {
@@ -778,15 +946,18 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: var(--s2);
+  gap: var(--s1);
   min-height: 54px;
+  padding-inline: var(--s1);
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-weight: 600;
+  white-space: nowrap;
 }
 .panel-nav svg {
-  width: 16px;
-  height: 16px;
+  flex: none;
+  width: 15px;
+  height: 15px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.7;
@@ -797,10 +968,34 @@ onBeforeUnmount(() => {
 .panel-nav button[aria-pressed="true"]::after {
   content: '';
   position: absolute;
-  inset: auto var(--s3) -1px;
+  inset: auto var(--s2) -1px;
   height: 3px;
   background: var(--accent);
   border-radius: 3px 3px 0 0;
+}
+.feedback-notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s4);
+  background: var(--success-soft);
+  color: var(--success);
+  border-bottom: var(--border);
+  font-size: var(--text-xs);
+}
+.feedback-notice[data-tone="warning"] {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.feedback-notice .link {
+  flex: none;
+  font-size: var(--text-xs);
+}
+.feedback-trigger {
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 .playlist-meta {
   display: flex;
@@ -917,7 +1112,12 @@ onBeforeUnmount(() => {
     height: 44px;
   }
 }
-@media (max-width: 340px) {
+@media (max-width: 480px) {
   .panel-nav svg { display: none; }
+  .panel-nav button {
+    font-size: var(--text-xs);
+    gap: 0;
+    min-height: 48px;
+  }
 }
 </style>
