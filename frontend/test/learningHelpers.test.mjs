@@ -7,10 +7,13 @@ import {
   buildWebVtt,
   filterReviewRows,
   findActiveCaptionText,
+  formatCaptionDisplayText,
   formatPlaybackRate,
   formatVttTimestamp,
   getPublishBlockReason,
   isSupportedMp4File,
+  isVideoInFullscreen,
+  isVideoInPictureInPicture,
   loadCcEnabled,
   loadLastSelectedVideoId,
   loadPlaybackRate,
@@ -18,11 +21,13 @@ import {
   nextPlaybackRate,
   parseAppLocation,
   parseBatchUsernames,
+  resolveNativeTrackMode,
   saveCcEnabled,
   saveLastSelectedVideoId,
   savePlaybackRate,
   savePlaybackTime,
   suggestVideoTitle,
+  syncVideoCaptionTracks,
 } from '../src/learningHelpers.ts'
 
 function memoryStorage() {
@@ -228,6 +233,86 @@ test('nextPlaybackRate 与 formatPlaybackRate 按标准档位循环', () => {
   assert.equal(formatPlaybackRate(1), '1.0×')
   assert.equal(formatPlaybackRate(1.25), '1.25×')
   assert.equal(formatPlaybackRate(2), '2.0×')
+})
+
+test('formatCaptionDisplayText 去常规行文标点、句间改单空格并保留数学/数字/代码符号', () => {
+  assert.equal(formatCaptionDisplayText(''), '')
+  assert.equal(formatCaptionDisplayText('，。！？；：、“”‘’《》…—'), '')
+  assert.equal(formatCaptionDisplayText('欢迎来到本课程，今天我们学习有限差分法。'), '欢迎来到本课程 今天我们学习有限差分法')
+  assert.equal(formatCaptionDisplayText('第一步：划分网格。第二步：近似导数！'), '第一步 划分网格 第二步 近似导数')
+  assert.equal(formatCaptionDisplayText('什么叫“边界条件”？见《数值分析》。'), '什么叫边界条件 见数值分析')
+  assert.equal(formatCaptionDisplayText('圆周率约 3.14，版本 v0.3，时间 1:58，比例 1:2。'), '圆周率约 3.14 版本 v0.3 时间 1:58 比例 1:2')
+  assert.equal(formatCaptionDisplayText('样本数 1,000，准确率 0.05%，复杂度 O(n)！'), '样本数 1,000 准确率 0.05% 复杂度 O(n)')
+  assert.equal(formatCaptionDisplayText('使用 C++ 的 std::vector，以及 foo.bar() 和 x-y。'), '使用 C++ 的 std::vector 以及 foo.bar() 和 x-y')
+  assert.equal(formatCaptionDisplayText("Don't forget f'(x) = 2x, \"please\" wait..."), "Don't forget f'(x) = 2x please wait")
+  assert.equal(formatCaptionDisplayText('第一行，结束。\r\n\r\n第二行；继续！'), '第一行 结束\n第二行 继续')
+  assert.equal(formatCaptionDisplayText('第一句 A --> B。'), '第一句 A --> B')
+})
+
+test('findActiveCaptionText 与 buildWebVtt 自动应用画面无标点格式化', () => {
+  const segments = [
+    { start_seconds: 0, end_seconds: 4, text: '你好，世界！这是第二句。' },
+    { start_seconds: 4, end_seconds: 6, text: '……！？' },
+    { start_seconds: 6, end_seconds: 10, text: '时间 1:58，π≈3.14。' },
+  ]
+  assert.equal(findActiveCaptionText(segments, 1), '你好 世界 这是第二句')
+  assert.equal(findActiveCaptionText(segments, 5), '')
+  assert.equal(findActiveCaptionText(segments, 7), '时间 1:58 π≈3.14')
+  assert.equal(
+    buildWebVtt(segments),
+    'WEBVTT\n\n00:00:00.000 --> 00:00:04.000\n你好 世界 这是第二句\n\n00:00:06.000 --> 00:00:10.000\n时间 1:58 π≈3.14\n',
+  )
+})
+
+test('resolveNativeTrackMode 与全屏/画中画轨道同步仅作用于字幕轨且避免无谓写入', () => {
+  assert.equal(resolveNativeTrackMode({ ccEnabled: true, isFullscreen: false, isPictureInPicture: false }), 'hidden')
+  assert.equal(resolveNativeTrackMode({ ccEnabled: false, isFullscreen: true, isPictureInPicture: false }), 'hidden')
+  assert.equal(resolveNativeTrackMode({ ccEnabled: true, isFullscreen: true, isPictureInPicture: false }), 'showing')
+  assert.equal(resolveNativeTrackMode({ ccEnabled: true, isFullscreen: false, isPictureInPicture: true }), 'showing')
+
+  const video = { textTracks: [], webkitDisplayingFullscreen: false }
+  const other = { textTracks: [] }
+  assert.equal(isVideoInFullscreen(video, { fullscreenElement: video }), true)
+  assert.equal(isVideoInFullscreen(video, { webkitFullscreenElement: video }), true)
+  assert.equal(isVideoInFullscreen(video, { fullscreenElement: other }), false)
+  assert.equal(isVideoInFullscreen({ webkitDisplayingFullscreen: true }, null), true)
+  assert.equal(isVideoInPictureInPicture(video, { pictureInPictureElement: video }), true)
+  assert.equal(isVideoInPictureInPicture(video, { pictureInPictureElement: other }), false)
+  assert.equal(isVideoInPictureInPicture(null, { pictureInPictureElement: video }), false)
+
+  let subWrites = 0
+  const track = (kind, mode) => {
+    let current = mode
+    return {
+      kind,
+      get mode() { return current },
+      set mode(next) { subWrites += 1; current = next },
+    }
+  }
+  const subtitle = track('subtitles', 'hidden')
+  const caption = track('captions', 'disabled')
+  const untyped = track(undefined, 'hidden')
+  const chapters = track('chapters', 'hidden')
+  const metadata = track('metadata', 'disabled')
+  const mockVideo = { textTracks: [subtitle, caption, untyped, chapters, metadata] }
+
+  syncVideoCaptionTracks(mockVideo, 'showing')
+  assert.equal(subtitle.mode, 'showing')
+  assert.equal(caption.mode, 'showing')
+  assert.equal(untyped.mode, 'showing')
+  assert.equal(chapters.mode, 'hidden')
+  assert.equal(metadata.mode, 'disabled')
+  assert.equal(subWrites, 3)
+
+  // 已处于目标模式时不再重复写入
+  syncVideoCaptionTracks(mockVideo, 'showing')
+  assert.equal(subWrites, 3)
+
+  syncVideoCaptionTracks(mockVideo, 'hidden')
+  assert.equal(subtitle.mode, 'hidden')
+  assert.equal(caption.mode, 'hidden')
+  assert.equal(untyped.mode, 'hidden')
+  assert.equal(subWrites, 6)
 })
 
 test('parseAppLocation 正确解析学生端与管理审核端 URL 参数', () => {

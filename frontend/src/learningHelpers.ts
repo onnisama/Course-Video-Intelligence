@@ -139,6 +139,46 @@ export interface VttSegmentInput {
   text: string
 }
 
+export function formatCaptionDisplayText(raw: string): string {
+  if (!raw) return ''
+  const lines = raw
+    .split(/\r?\n/)
+    .map(source => {
+      let line = source
+        .replace(/[“”‘’「」『』《》〈〉【】"]/g, '')
+        .replace(/[，。、；：！？…—～]+/g, ' ')
+        .replace(/\.{2,}/g, ' ')
+        .replace(/[;?!]+/g, ' ')
+        .replace(/,/g, (_match, offset: number, src: string) => {
+          const prev = src[offset - 1] ?? ''
+          const tail = src.slice(offset + 1)
+          return /\d/.test(prev) && /^\d{3}(?!\d)/.test(tail) ? ',' : ' '
+        })
+        .replace(/\./g, (_match, offset: number, src: string) => {
+          const prev = src[offset - 1] ?? ''
+          const next = src[offset + 1] ?? ''
+          return /[\p{L}\p{N}]/u.test(prev) && /[\p{L}\p{N}]/u.test(next) ? '.' : ' '
+        })
+        .replace(/:/g, (_match, offset: number, src: string) => {
+          const prev = src[offset - 1] ?? ''
+          const next = src[offset + 1] ?? ''
+          if (prev === ':' || next === ':') return ':'
+          if (/\d/.test(prev) && /\d/.test(next)) return ':'
+          return ' '
+        })
+        .replace(/'/g, (_match, offset: number, src: string) => {
+          const prev = src[offset - 1] ?? ''
+          const next = src[offset + 1] ?? ''
+          if (/[A-Za-z]/.test(prev) && (/[A-Za-z]/.test(next) || next === '(')) return '\''
+          return ''
+        })
+      line = line.replace(/[ \t\u00A0\u3000]+/g, ' ').trim()
+      return line
+    })
+    .filter(Boolean)
+  return lines.join('\n')
+}
+
 export function buildWebVtt(segments: readonly VttSegmentInput[]): string {
   const blocks: string[] = []
   for (const segment of segments) {
@@ -150,7 +190,7 @@ export function buildWebVtt(segments: readonly VttSegmentInput[]): string {
     ) {
       continue
     }
-    const text = segment.text.trim().replaceAll('-->', '->')
+    const text = formatCaptionDisplayText(segment.text).replaceAll('-->', '->')
     if (!text) continue
     blocks.push(
       `${formatVttTimestamp(segment.start_seconds)} --> ${formatVttTimestamp(segment.end_seconds)}\n${text}`,
@@ -172,10 +212,72 @@ export function findActiveCaptionText(
       seg.start_seconds <= currentTime &&
       currentTime < seg.end_seconds
     ) {
-      return seg.text
+      return formatCaptionDisplayText(seg.text)
     }
   }
   return ''
+}
+
+export type NativeTrackMode = 'showing' | 'hidden'
+
+export interface CaptionTrackLike {
+  kind?: string
+  mode: string
+}
+
+export interface CaptionVideoLike {
+  textTracks?: ArrayLike<CaptionTrackLike> | null
+  webkitDisplayingFullscreen?: boolean
+}
+
+export interface CaptionDocumentLike {
+  fullscreenElement?: unknown
+  webkitFullscreenElement?: unknown
+  pictureInPictureElement?: unknown
+}
+
+export function resolveNativeTrackMode(options: {
+  ccEnabled: boolean
+  isFullscreen: boolean
+  isPictureInPicture: boolean
+}): NativeTrackMode {
+  return options.ccEnabled && (options.isFullscreen || options.isPictureInPicture)
+    ? 'showing'
+    : 'hidden'
+}
+
+export function isVideoInFullscreen(
+  videoEl: CaptionVideoLike | null | undefined,
+  doc?: CaptionDocumentLike | null,
+): boolean {
+  if (!videoEl) return false
+  if (doc && (doc.fullscreenElement === videoEl || doc.webkitFullscreenElement === videoEl)) {
+    return true
+  }
+  return Boolean(videoEl.webkitDisplayingFullscreen)
+}
+
+export function isVideoInPictureInPicture(
+  videoEl: CaptionVideoLike | null | undefined,
+  doc?: CaptionDocumentLike | null,
+): boolean {
+  if (!videoEl || !doc) return false
+  return doc.pictureInPictureElement === videoEl
+}
+
+export function syncVideoCaptionTracks(
+  videoEl: CaptionVideoLike | null | undefined,
+  mode: NativeTrackMode,
+): void {
+  const tracks = videoEl?.textTracks
+  if (!tracks) return
+  for (let i = 0; i < tracks.length; i += 1) {
+    const track = tracks[i]
+    if (!track) continue
+    if (track.kind === 'subtitles' || track.kind === 'captions' || !track.kind) {
+      if (track.mode !== mode) track.mode = mode
+    }
+  }
 }
 
 export function savePlaybackTime(

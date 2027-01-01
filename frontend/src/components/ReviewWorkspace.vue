@@ -5,8 +5,12 @@ import {
   buildWebVtt,
   findActiveCaptionText,
   getPublishBlockReason,
+  isVideoInFullscreen,
+  isVideoInPictureInPicture,
   loadCcEnabled,
+  resolveNativeTrackMode,
   saveCcEnabled,
+  syncVideoCaptionTracks,
 } from '../learningHelpers'
 import { canSeek, shortcutAllowed, timecode } from '../review'
 import { entryId, type Entry, type Kind } from '../reviewApi'
@@ -48,8 +52,23 @@ function safeStorage(): Storage | null {
   }
 }
 const ccEnabled = ref(loadCcEnabled(safeStorage()))
+const nativeCaptionActive = ref(false)
 const captionTrackUrl = ref('')
 const activeCaptionText = computed(() => findActiveCaptionText(book.value?.subtitles ?? [], time.value))
+
+function syncReviewCaptionTracks() {
+  const el = player.value
+  const doc = typeof document === 'undefined' ? null : document
+  const isFullscreen = isVideoInFullscreen(el, doc)
+  const isPictureInPicture = isVideoInPictureInPicture(el, doc)
+  nativeCaptionActive.value = isFullscreen || isPictureInPicture
+  const mode = resolveNativeTrackMode({
+    ccEnabled: ccEnabled.value,
+    isFullscreen,
+    isPictureInPicture,
+  })
+  syncVideoCaptionTracks(el, mode)
+}
 
 function revokeCaptionTrack() {
   if (captionTrackUrl.value) {
@@ -253,11 +272,17 @@ function failedMedia() {
   void checkAccess()
 }
 
+watch([player, ccEnabled, captionTrackUrl], () => {
+  void nextTick(syncReviewCaptionTracks)
+}, { immediate: true })
+
 onMounted(() => {
   heading.value?.focus({ preventScroll: true })
   window.scrollTo(0, 0)
   window.addEventListener('keydown', keydown)
   window.addEventListener('beforeunload', beforeUnload)
+  document.addEventListener('fullscreenchange', syncReviewCaptionTracks)
+  document.addEventListener('webkitfullscreenchange', syncReviewCaptionTracks)
   void refresh()
 })
 onBeforeUnmount(() => {
@@ -265,6 +290,8 @@ onBeforeUnmount(() => {
   revokeCaptionTrack()
   dispose()
   window.removeEventListener('beforeunload', beforeUnload)
+  document.removeEventListener('fullscreenchange', syncReviewCaptionTracks)
+  document.removeEventListener('webkitfullscreenchange', syncReviewCaptionTracks)
   const el = player.value
   if (el) {
     el.pause()
@@ -334,8 +361,12 @@ onBeforeUnmount(() => {
         <section class="source" :class="{ composing: !!draft }" aria-label="原视频与校对">
           <div class="player-frame">
             <video ref="player" controls playsinline preload="metadata" :src="preview" :aria-label="video.title"
-              @loadedmetadata="waitingFor && seek(waitingFor)" @timeupdate="updateTime" @seeked="updateTime"
-              @seeking="updateTime" @error="failedMedia" @canplay="mediaError = ''">
+              @loadedmetadata="syncReviewCaptionTracks(); waitingFor && seek(waitingFor)" @timeupdate="updateTime" @seeked="updateTime"
+              @seeking="updateTime" @error="failedMedia" @canplay="mediaError = ''"
+              @enterpictureinpicture="syncReviewCaptionTracks"
+              @leavepictureinpicture="syncReviewCaptionTracks"
+              @webkitbeginfullscreen="syncReviewCaptionTracks"
+              @webkitendfullscreen="syncReviewCaptionTracks">
               <track
                 v-if="captionTrackUrl"
                 :key="captionTrackUrl"
@@ -343,9 +374,10 @@ onBeforeUnmount(() => {
                 srclang="zh"
                 label="审核字幕"
                 :src="captionTrackUrl"
+                @load="syncReviewCaptionTracks"
               >
             </video>
-            <div v-if="ccEnabled && activeCaptionText" class="review-cc-overlay" aria-hidden="true">
+            <div v-if="ccEnabled && activeCaptionText && !nativeCaptionActive" class="review-cc-overlay" aria-hidden="true">
               <span>{{ activeCaptionText }}</span>
             </div>
           </div>
@@ -560,6 +592,7 @@ video { display: block; width: 100%; height: 100%; min-height: 0; background: va
   color: #f9fafb;
   font-size: clamp(0.84rem, 1.25vw, 0.98rem);
   line-height: 1.45;
+  white-space: pre-line;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 .composing .review-cc-overlay { bottom: 42px; }
