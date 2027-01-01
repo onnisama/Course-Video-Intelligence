@@ -27,7 +27,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   sessionExpired: []
   accessDenied: []
-  review: [video: CourseVideo]
+  review: [video: CourseVideo, focus?: { targetType: FeedbackTargetType; targetId: string }]
 }>()
 
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
@@ -171,7 +171,7 @@ function onVideoChange(event: Event): void {
 
 function openVideoReview(item: CourseFeedbackItem): void {
   const video = reviewableVideo(item)
-  if (video) emit('review', video)
+  if (video) emit('review', video, { targetType: item.targetType, targetId: item.targetId })
 }
 
 function startCourseLoad(courseId: string): void {
@@ -453,10 +453,9 @@ defineExpose({ pendingTotal, pendingTotalStale, loading, refreshing, refresh })
 
 <style scoped>
 .feedback-panel {
-  border: var(--border);
   border-radius: var(--radius-lg);
   background: var(--paper);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-card);
   padding: var(--s6);
 }
 

@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { CourseVideo } from '../api'
+import { getPublishBlockReason } from '../learningHelpers'
 import { canSeek, shortcutAllowed, timecode } from '../review'
-import { entryId, type Entry } from '../reviewApi'
+import { entryId, type Entry, type Kind } from '../reviewApi'
+import { computeReviewProgress, nudgeTimestamp } from '../timelineVisuals'
 import { useReview } from '../useReview'
 import ReviewTimeline from './ReviewTimeline.vue'
 
-const props = defineProps<{ video: CourseVideo; teacher: boolean }>()
+const props = defineProps<{
+  video: CourseVideo
+  teacher: boolean
+  focusTarget?: { targetType: Kind; targetId: string } | null
+}>()
 const emit = defineEmits<{ close: []; accessDenied: []; sessionExpired: []; missing: [] }>()
 const {
   beforeUnload, dispose, checkAccess, historyStale, switchTo,
@@ -23,14 +29,88 @@ const heading = ref<HTMLElement>()
 const expandedTitle = ref(false)
 const player = ref<HTMLVideoElement>()
 const editor = ref<HTMLElement>()
+const timelineRef = ref<InstanceType<typeof ReviewTimeline>>()
+const focusHandled = ref(false)
 const time = ref(0)
 const waitingFor = ref<string>()
 const mediaError = ref('')
 const subtitle = computed(() => kind.value === 'subtitle_segment')
 const label = computed(() => subtitle.value ? '字幕' : '章节')
-const ready = computed(() => book.value && book.value.subtitles.length && book.value.chapters.length)
+const ready = computed(() => Boolean(book.value && book.value.subtitles.length && book.value.chapters.length))
+const publishBlockReason = computed(() => {
+  if (!book.value || published.value || !props.teacher) return ''
+  return getPublishBlockReason({
+    locked: locked.value,
+    editing: !!original.value,
+    ready: ready.value,
+    unconfirmedSubtitles: book.value.unconfirmed.subtitle_segment,
+    unconfirmedChapters: book.value.unconfirmed.chapter,
+  })
+})
+const otherTabPending = computed<Kind | null>(() => {
+  if (!book.value || published.value || !props.teacher || original.value) return null
+  if (kind.value === 'subtitle_segment' && book.value.unconfirmed.subtitle_segment === 0 && book.value.unconfirmed.chapter > 0) {
+    return 'chapter'
+  }
+  if (kind.value === 'chapter' && book.value.unconfirmed.chapter === 0 && book.value.unconfirmed.subtitle_segment > 0) {
+    return 'subtitle_segment'
+  }
+  return null
+})
+const reviewProgress = computed(() => {
+  if (!book.value) return null
+  return computeReviewProgress(
+    book.value.subtitles.length,
+    book.value.unconfirmed.subtitle_segment,
+    book.value.chapters.length,
+    book.value.unconfirmed.chapter,
+  )
+})
+const auditionEnd = ref<number | null>(null)
+const draftStartPreview = computed(() => {
+  const n = Number(draft.value?.start)
+  return draft.value?.start.trim() && Number.isFinite(n) && n >= 0 ? timecode(n) : '—'
+})
+const draftEndPreview = computed(() => {
+  const n = Number(draft.value?.end)
+  return draft.value?.end.trim() && Number.isFinite(n) && n >= 0 ? timecode(n) : '—'
+})
 const actions = { edit: '修订', confirm: '确认', publish: '发布' }
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
+
+function stopAudition() {
+  auditionEnd.value = null
+}
+
+function captureTime(edge: 'start' | 'end') {
+  if (!draft.value || !book.value) return
+  draft.value[edge] = nudgeTimestamp(time.value, 0, book.value.video.duration_seconds)
+}
+
+function nudgeTime(edge: 'start' | 'end', delta: number) {
+  if (!draft.value || !book.value) return
+  draft.value[edge] = nudgeTimestamp(draft.value[edge], delta, book.value.video.duration_seconds)
+}
+
+function auditionClip() {
+  const el = player.value
+  if (!el || !draft.value || !book.value) return
+  const start = Number(draft.value.start)
+  const end = Number(draft.value.end)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) return
+  if (el.readyState < 1 || !canSeek(start, el.duration)) {
+    mediaError.value = '请等待预览加载完成后再试听。'
+    return
+  }
+  mediaError.value = ''
+  auditionEnd.value = Math.min(end, el.duration)
+  el.currentTime = start
+  time.value = start
+  void el.play().catch(() => {
+    stopAudition()
+    mediaError.value = '试听播放失败，请检查预览。'
+  })
+}
 
 function seek(id: string) {
   const item = rows.value.find(row => entryId(row) === id)
@@ -49,15 +129,74 @@ function seek(id: string) {
 }
 
 function updateTime() {
-  time.value = player.value?.currentTime ?? 0
+  const el = player.value
+  time.value = el?.currentTime ?? 0
+  if (auditionEnd.value !== null && el && time.value >= auditionEnd.value) {
+    el.pause()
+    stopAudition()
+  }
 }
 
 async function openEditor(item: Entry) {
+  stopAudition()
   edit(item)
   if (!original.value || entryId(original.value) !== entryId(item)) return
   await nextTick()
   editor.value?.querySelector<HTMLElement>('textarea,input')?.focus()
 }
+
+async function saveAndNext() {
+  if (!original.value || !pending.value || locked.value) return
+  const currentId = entryId(original.value)
+  const listBefore = rows.value
+  const currentIdx = listBefore.findIndex(item => entryId(item) === currentId)
+  await save()
+  if (original.value || error.value || !book.value || published.value) return
+  const updatedList = rows.value
+  const nextPending = updatedList.slice(currentIdx + 1).find(item => item.confirmation === 'pending')
+    ?? updatedList.find(item => item.confirmation === 'pending' && entryId(item) !== currentId)
+  if (!nextPending) {
+    message.value = '本组已无其他未确认条目。'
+    return
+  }
+  const nextId = entryId(nextPending)
+  seek(nextId)
+  await timelineRef.value?.scrollToEntry(nextId)
+  await openEditor(nextPending)
+}
+
+function handleEditorKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && !busy.value) {
+    event.preventDefault()
+    if (canLeave()) {
+      stopAudition()
+      clearEditor()
+    }
+    return
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && pending.value && !locked.value) {
+    event.preventDefault()
+    void save()
+  }
+}
+
+watch(book, async (loaded) => {
+  if (!loaded || focusHandled.value || !props.focusTarget) return
+  focusHandled.value = true
+  const { targetType, targetId } = props.focusTarget
+  if (kind.value !== targetType) switchTo(targetType)
+  await nextTick()
+  const found = (targetType === 'subtitle_segment' ? loaded.subtitles : loaded.chapters)
+    .find(item => entryId(item) === targetId)
+  if (!found) {
+    error.value = '学生反馈关联的条目已变更或删除，请核对当前列表。'
+    return
+  }
+  seek(targetId)
+  await timelineRef.value?.scrollToEntry(targetId)
+  await openEditor(found)
+  message.value = '已定位到学生反馈条目，核对后可保存修改。'
+})
 
 function keydown(event: KeyboardEvent) {
   const el = player.value
@@ -82,6 +221,7 @@ onMounted(() => {
   void refresh()
 })
 onBeforeUnmount(() => {
+  stopAudition()
   dispose()
   window.removeEventListener('beforeunload', beforeUnload)
   const el = player.value
@@ -106,12 +246,39 @@ onBeforeUnmount(() => {
         </button>
         <template v-else>{{ video.title }}</template>
       </h1>
+      <div v-if="reviewProgress && !published" class="readiness" :class="{ ready: reviewProgress.readyToPublish }"
+        :title="book ? `字幕已确认 ${book.subtitles.length - book.unconfirmed.subtitle_segment}/${book.subtitles.length} · 章节已确认 ${book.chapters.length - book.unconfirmed.chapter}/${book.chapters.length}` : undefined"
+        role="status">
+        <div class="readiness-meta tabular">
+          <span>{{ reviewProgress.readyToPublish ? '全部已确认' : `总进度 ${reviewProgress.confirmedItems}/${reviewProgress.totalItems}` }}</span>
+          <strong>{{ reviewProgress.percent }}%</strong>
+        </div>
+        <div class="readiness-track" aria-hidden="true">
+          <div class="readiness-fill" :style="{ width: `${reviewProgress.percent}%` }"></div>
+        </div>
+      </div>
       <span v-if="book" class="badge" :data-status="book.video.video_status">{{ published ? '已发布' : '待审核' }}</span>
       <button class="secondary" type="button" :disabled="busy" @click="refresh">
         {{ loading ? '正在读取…' : '刷新审核稿' }}
       </button>
       <template v-if="book && !published">
-        <button v-if="teacher" type="button" class="primary" :disabled="locked || !!original || !ready ||
+        <button
+          v-if="teacher && otherTabPending"
+          type="button"
+          class="blocker-pill"
+          @click="switchTo(otherTabPending)"
+        >
+          去确认{{ otherTabPending === 'chapter' ? '章节' : '字幕' }}（{{ book.unconfirmed[otherTabPending] }}）
+        </button>
+        <span
+          v-else-if="teacher && publishBlockReason"
+          id="publish-block-reason"
+          class="blocker-text"
+        >{{ publishBlockReason }}</span>
+        <button v-if="teacher" type="button" class="primary"
+          :title="publishBlockReason || '发布并开放学生访问'"
+          :aria-describedby="publishBlockReason && !otherTabPending ? 'publish-block-reason' : undefined"
+          :disabled="locked || !!original || !ready ||
           !!book.unconfirmed.subtitle_segment || !!book.unconfirmed.chapter" @click="publish">发布视频</button>
         <button v-else type="button" class="primary" :disabled="locked || !!original || !ready" @click="submit">提交审核</button>
       </template>
@@ -134,12 +301,20 @@ onBeforeUnmount(() => {
             </span>
             <span v-else class="hint"><kbd>空格</kbd> 播放 / 暂停</span>
           </div>
-          <form v-if="original && draft" ref="editor" class="editor" tabindex="0" aria-label="校对编辑器" @submit.prevent="save">
+          <form v-if="original && draft" ref="editor" class="editor" tabindex="0" aria-label="校对编辑器"
+                @submit.prevent="save" @keydown="handleEditorKeydown">
             <div class="bar">
               <strong>校对{{ label }} · 第 {{ original.sequence_no }} {{ subtitle ? '句' : '章' }}</strong>
               <span v-if="dirty" class="badge" data-status="pending_review">未保存</span>
+              <button class="link audition-btn" type="button" @click="auditionClip">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M2 1v10l9-5z" /></svg>
+                {{ auditionEnd !== null ? '试听中…' : '单句试听' }}
+              </button>
               <button class="link" type="button" @click="seek(entryId(original))">重听原声</button>
-              <button class="secondary" type="button" :disabled="busy" @click="canLeave() && clearEditor()">取消</button>
+              <button class="secondary" type="button" :disabled="busy" @click="canLeave() && (stopAudition(), clearEditor())">取消</button>
+              <button v-if="!published" type="button" class="secondary" :disabled="locked || !pending" @click="saveAndNext">
+                保存并下一条
+              </button>
               <button type="submit" class="primary" :disabled="locked || !pending">{{ saving ? '保存中…' : '保存修改' }}</button>
             </div>
             <div v-if="current && original.version !== current.version" class="compare">
@@ -153,11 +328,36 @@ onBeforeUnmount(() => {
                 <textarea v-if="subtitle" v-model="draft.text" rows="2" />
                 <textarea v-else v-model="draft.summary" rows="3" />
               </label>
-              <label class="field">开始（秒）<input v-model="draft.start" inputmode="decimal"></label>
-              <label class="field">结束（秒）<input v-model="draft.end" inputmode="decimal"></label>
+              <div class="field time-field">
+                <div class="time-head">
+                  <label for="review-start-sec">开始（秒）</label>
+                  <span class="time-preview tabular">{{ draftStartPreview }}</span>
+                </div>
+                <div class="time-controls">
+                  <button type="button" class="nudge-btn" title="减 0.5 秒" @click="nudgeTime('start', -0.5)">-0.5</button>
+                  <input id="review-start-sec" v-model="draft.start" inputmode="decimal" class="tabular">
+                  <button type="button" class="nudge-btn" title="加 0.5 秒" @click="nudgeTime('start', 0.5)">+0.5</button>
+                  <button type="button" class="capture-btn" title="填入当前播放时间" @click="captureTime('start')">取当前</button>
+                </div>
+              </div>
+              <div class="field time-field">
+                <div class="time-head">
+                  <label for="review-end-sec">结束（秒）</label>
+                  <span class="time-preview tabular">{{ draftEndPreview }}</span>
+                </div>
+                <div class="time-controls">
+                  <button type="button" class="nudge-btn" title="减 0.5 秒" @click="nudgeTime('end', -0.5)">-0.5</button>
+                  <input id="review-end-sec" v-model="draft.end" inputmode="decimal" class="tabular">
+                  <button type="button" class="nudge-btn" title="加 0.5 秒" @click="nudgeTime('end', 0.5)">+0.5</button>
+                  <button type="button" class="capture-btn" title="填入当前播放时间" @click="captureTime('end')">取当前</button>
+                </div>
+              </div>
             </fieldset>
             <p v-if="invalid" class="media-error" role="alert">{{ invalid }}</p>
-            <p v-else-if="published" class="hint">修改将暂停学生访问，重新发布后恢复。</p>
+            <p v-else-if="published" class="hint" :class="{ 'ta-warn': !teacher }">
+              {{ teacher ? '修改将暂停学生访问，重新确认并发布后恢复。' : '注意：修改将暂停学生访问，助教无发布权限，保存后请通知教师重新发布。' }}
+            </p>
+            <p v-else class="hint shortcut-hint"><kbd>Ctrl+Enter</kbd> 保存 · <kbd>Esc</kbd> 取消编辑</p>
           </form>
           <div v-else class="summary">
             <strong>待确认</strong>
@@ -171,11 +371,12 @@ onBeforeUnmount(() => {
             <button type="button" :aria-pressed="subtitle" @click="switchTo('subtitle_segment')">字幕校对</button>
             <button type="button" :aria-pressed="!subtitle" @click="switchTo('chapter')">章节摘要</button>
           </div>
-          <ReviewTimeline v-model="selected" :rows="rows" :kind="kind" :time="time"
+          <ReviewTimeline ref="timelineRef" v-model="selected" :rows="rows" :kind="kind" :time="time"
             :editing="original && entryId(original)" :locked="locked" :published="published"
             @seek="seek(entryId($event))" @edit="openEditor" />
           <div v-if="!published" class="confirm">
-            <button class="secondary" type="button" :disabled="locked || !!original || !selected.length"
+            <span v-if="original" class="hint confirm-editing-hint">编辑中，保存或取消后可批量确认</span>
+            <button v-else class="secondary" type="button" :disabled="locked || !selected.length"
               @click="confirmItems(false)">确认所选（{{ selected.length }}）</button>
             <button class="link" type="button" :disabled="locked || !!original || !book.unconfirmed[kind]"
               @click="confirmItems(true)">确认全部{{ label }}</button>
@@ -208,31 +409,117 @@ h1 { flex: 1; min-width: 0; font-size: var(--text-xl); outline: none; overflow-w
 .title-toggle .link { flex: none; }
 .title-toggle[aria-expanded=false] span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .title-toggle[aria-expanded=true] span:first-child { min-width: 0; overflow-wrap: anywhere; }
-.stage { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(390px, 1fr); gap: var(--s5); }
+.stage { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(400px, 1fr); gap: var(--s5); }
+.readiness {
+  display: grid;
+  gap: 4px;
+  min-width: 148px;
+  cursor: help;
+}
+.readiness-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.readiness-meta strong { color: var(--accent); font-family: var(--mono); }
+.readiness.ready .readiness-meta strong,
+.readiness.ready .readiness-meta span { color: var(--success); font-weight: 600; }
+.readiness-track {
+  height: 5px;
+  border-radius: var(--pill);
+  background: var(--surface-hover);
+  overflow: hidden;
+}
+.readiness-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 260ms var(--ease-out), background-color 200ms var(--ease-out);
+}
+.readiness.ready .readiness-fill { background: var(--success); }
+.blocker-pill, .blocker-text {
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.blocker-pill {
+  padding: 5px 10px;
+  border-radius: var(--pill);
+  background: var(--amber-soft);
+  color: var(--warning);
+  font-weight: 600;
+}
+.blocker-pill:hover { opacity: .88; }
+.blocker-text { color: var(--warning); }
+.ta-warn { color: var(--warning); font-weight: 500; }
+.shortcut-hint kbd {
+  background: var(--surface);
+  color: var(--muted);
+  border-color: var(--rule-strong);
+  font-size: 0.68rem;
+}
+.confirm-editing-hint { font-size: var(--text-xs); }
 .source, aside {
-  min-width: 0; height: clamp(390px, calc(100svh - 204px - var(--notice, 0px)), 850px); display: grid;
-  background: var(--paper); border: var(--border); border-radius: var(--radius-lg);
-  box-shadow: var(--shadow); overflow: hidden;
+  min-width: 0; height: clamp(410px, calc(100svh - 204px - var(--notice, 0px)), 850px); display: grid;
+  background: var(--paper); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card); overflow: hidden;
 }
 .source { grid-template-rows: minmax(0, 1fr) auto auto; }
 .composing { grid-template-rows: minmax(145px, 1fr) auto minmax(0, auto); }
-video { display: block; width: 100%; height: 100%; min-height: 0; background: var(--ink); }
+video { display: block; width: 100%; height: 100%; min-height: 0; background: var(--stage-bg); }
 .transport, .summary, .confirm { padding: var(--s3) var(--s4); justify-content: space-between; }
-.transport { background: var(--canvas); }
+.transport { background: var(--stage-bg); color: rgba(255, 255, 255, 0.85); border-top: 1px solid rgba(255, 255, 255, 0.08); }
 output, kbd { font: 600 var(--text-sm) var(--mono); }
-output span { color: var(--muted); font-weight: 400; }
-kbd { background: var(--paper); padding: 2px var(--s2); border: var(--border); border-radius: var(--radius-sm); }
+output span { color: rgba(255, 255, 255, 0.55); font-weight: 400; }
+.transport .hint { color: rgba(255, 255, 255, 0.58); font-size: var(--text-xs); }
+kbd { background: rgba(255, 255, 255, 0.12); color: #fff; padding: 1px 6px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 5px; font-size: 0.72rem; }
 .media-error { color: var(--error); font-size: var(--text-sm); }
-.summary, .editor, .confirm { border-top: var(--border); font-size: var(--text-sm); }
-.summary { justify-content: flex-start; padding-block: var(--s4); }
-.summary .hint, .bar .link { margin-left: auto; }
+.summary, .editor, .confirm { border-top: 1px solid var(--rule); font-size: var(--text-sm); }
+.summary { justify-content: flex-start; padding-block: var(--s3); background: var(--canvas); }
+.summary .hint, .audition-btn { margin-left: auto; }
+.audition-btn { display: inline-flex; align-items: center; gap: 4px; color: var(--warning); }
+.audition-btn:hover { color: var(--ink); }
 aside { grid-template-rows: auto minmax(0, 1fr) auto; }
-.tabs { border-bottom: var(--border); padding-inline: var(--s4); gap: var(--s6); }
-.tabs button { padding: var(--s3) var(--s1); border-bottom: 3px solid transparent; color: var(--muted); font-weight: 600; }
-.tabs [aria-pressed=true] { color: var(--accent-hover); border-color: var(--accent); }
-.editor { min-height: 0; display: grid; align-content: start; overflow-y: auto; gap: var(--s2); padding: var(--s3) var(--s4); }
-fieldset { margin: 0; padding: 0; min-width: 0; border: none; display: grid; grid-template-columns: minmax(0, 1fr) 105px 105px; gap: var(--s2); }
-.title { grid-column: 1 / -1; }
+.tabs { border-bottom: 1px solid var(--rule); padding: 6px 8px; gap: 4px; background: var(--canvas); }
+.tabs button {
+  flex: 1 1 0;
+  padding: 7px var(--s2);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-weight: 600;
+  font-size: var(--text-sm);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.tabs [aria-pressed=true] {
+  background: var(--paper);
+  color: var(--accent);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.08), 0 0 0 1px rgba(17, 24, 39, 0.05);
+}
+.editor { min-height: 0; display: grid; align-content: start; overflow-y: auto; gap: var(--s2); padding: var(--s3) var(--s4); background: var(--paper); }
+fieldset { margin: 0; padding: 0; min-width: 0; border: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s2) var(--s3); }
+.title, .body { grid-column: 1 / -1; }
+.time-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.time-head label { font-size: var(--text-xs); }
+.time-preview { font: 600 0.72rem/1 var(--mono); color: var(--subtle); }
+.time-controls { display: flex; align-items: center; gap: 4px; }
+.time-controls input { flex: 1 1 0; min-width: 56px; padding-inline: 8px; font-family: var(--mono); font-size: var(--text-xs); }
+.nudge-btn, .capture-btn {
+  flex: none;
+  min-height: var(--control-height);
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--rule-strong);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-family: var(--mono);
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.nudge-btn:hover, .capture-btn:hover { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-border); }
+.capture-btn { font-family: inherit; color: var(--accent); }
 .field { align-content: start; gap: var(--s1); }
 textarea { font: inherit; color: inherit; border: 1px solid var(--control-line); border-radius: var(--radius); padding: var(--s2); resize: vertical; min-width: 0; }
 .compare, .success { padding: var(--s2) var(--s3); border-radius: var(--radius); overflow-wrap: anywhere; }

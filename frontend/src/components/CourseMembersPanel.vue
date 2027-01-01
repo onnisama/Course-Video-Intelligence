@@ -12,6 +12,7 @@ import {
 } from '../api'
 import { roleLabel } from '../courseList'
 import { defaultCourseMemberPendingStore, useCourseMembersManager } from '../courseMemberList'
+import { parseBatchUsernames } from '../learningHelpers'
 
 const props = defineProps<{ courseId?: string }>()
 
@@ -83,6 +84,83 @@ const {
 
 const hasFixedCourse = computed(() => Boolean(props.courseId?.trim()))
 const nonTeacherMembers = computed(() => members.value.filter((member) => member.role !== 'teacher'))
+const memberSearch = ref('')
+const roleFilter = ref<'all' | CourseRole>('all')
+const confirmingRoleChangeId = ref<string | null>(null)
+const grantMode = ref<'single' | 'batch'>('single')
+const batchInput = ref('')
+const batchRole = ref<GrantableCourseRole>('student')
+const batchRunning = ref(false)
+const batchResults = ref<{ username: string; status: 'ok' | 'fail'; message: string }[]>([])
+
+const roleCounts = computed(() => {
+  let teacher = 0
+  let ta = 0
+  let student = 0
+  for (const m of members.value) {
+    if (m.role === 'teacher') teacher += 1
+    else if (m.role === 'ta') ta += 1
+    else student += 1
+  }
+  return { total: members.value.length, teacher, ta, student }
+})
+
+const filteredMembers = computed(() => {
+  const needle = memberSearch.value.trim().toLowerCase()
+  return members.value.filter((member) => {
+    if (roleFilter.value !== 'all' && member.role !== roleFilter.value) return false
+    if (needle && !member.username.toLowerCase().includes(needle)) return false
+    return true
+  })
+})
+
+const hasMemberFilter = computed(() => roleFilter.value !== 'all' || Boolean(memberSearch.value.trim()))
+const batchUsernames = computed(() => parseBatchUsernames(batchInput.value))
+
+function clearMemberFilters(): void {
+  memberSearch.value = ''
+  roleFilter.value = 'all'
+}
+
+async function confirmRoleSwitch(member: typeof members.value[number]): Promise<void> {
+  confirmingRoleChangeId.value = null
+  await changeRole(member, alternateRole(member.role))
+}
+
+async function submitBatchGrant(): Promise<void> {
+  const courseId = activeCourseId.value
+  const list = batchUsernames.value
+  if (!courseId || !list.length || batchRunning.value) return
+  batchRunning.value = true
+  batchResults.value = []
+  let succeeded = 0
+  try {
+    for (const username of list) {
+      try {
+        const identity = await lookupCourseMemberAccount(courseId, username)
+        await grantCourseMember(courseId, identity.id, batchRole.value)
+        succeeded += 1
+        batchResults.value.push({
+          username: identity.username,
+          status: 'ok',
+          message: `已授予${roleLabel(batchRole.value)}`,
+        })
+      } catch (failure) {
+        batchResults.value.push({
+          username,
+          status: 'fail',
+          message: errorMessage(failure, 'grant'),
+        })
+      }
+    }
+    if (succeeded > 0) {
+      await loadCourse(courseId)
+      if (succeeded === list.length) batchInput.value = ''
+    }
+  } finally {
+    batchRunning.value = false
+  }
+}
 
 function alternateRole(role: CourseRole): GrantableCourseRole {
   return role === 'student' ? 'ta' : 'student'
@@ -138,7 +216,13 @@ onBeforeUnmount(() => {
         <h2 id="course-members-title">课程成员</h2>
         <p>按账号授予学生或助教权限，也可以调整已有成员的角色。</p>
       </div>
-      <p v-if="activeCourseId" class="course-ref">
+      <div v-if="hasLoaded && hasFixedCourse" class="role-summary tabular" role="status">
+        <span>共 <strong>{{ roleCounts.total }}</strong> 人</span>
+        <span>教师 {{ roleCounts.teacher }}</span>
+        <span>助教 {{ roleCounts.ta }}</span>
+        <span>学生 {{ roleCounts.student }}</span>
+      </div>
+      <p v-else-if="activeCourseId && !hasFixedCourse" class="course-ref">
         课程 <code>{{ activeCourseId }}</code>
       </p>
     </header>
@@ -174,7 +258,37 @@ onBeforeUnmount(() => {
             当前仅教师可管理本课程，尚未添加助教或学生。
           </p>
 
-          <div class="table-wrap">
+          <div class="member-toolbar" role="search" aria-label="筛选课程成员">
+            <input
+              v-model="memberSearch"
+              class="member-search"
+              type="search"
+              aria-label="按账号名搜索成员"
+              placeholder="搜索成员账号名…"
+            >
+            <div class="role-chips" role="group" aria-label="按角色筛选">
+              <button
+                v-for="item in ([
+                  { id: 'all', label: `全部 ${roleCounts.total}` },
+                  { id: 'teacher', label: `教师 ${roleCounts.teacher}` },
+                  { id: 'ta', label: `助教 ${roleCounts.ta}` },
+                  { id: 'student', label: `学生 ${roleCounts.student}` },
+                ] as const)"
+                :key="item.id"
+                type="button"
+                class="role-chip tabular"
+                :aria-pressed="roleFilter === item.id"
+                @click="roleFilter = item.id"
+              >{{ item.label }}</button>
+            </div>
+          </div>
+
+          <div v-if="filteredMembers.length === 0" class="state state-compact filter-empty" role="status">
+            <span>当前筛选条件下没有匹配的成员。</span>
+            <button v-if="hasMemberFilter" type="button" class="link" @click="clearMemberFilters">清除筛选</button>
+          </div>
+
+          <div v-else class="table-wrap">
             <table>
               <caption class="visually-hidden">课程成员列表</caption>
               <thead>
@@ -186,7 +300,7 @@ onBeforeUnmount(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="member in members" :key="member.userId">
+                <tr v-for="member in filteredMembers" :key="member.userId">
                   <td class="username">{{ member.username }}</td>
                   <td>
                     <span class="badge" :data-role="member.role">{{ roleLabel(member.role) }}</span>
@@ -213,12 +327,31 @@ onBeforeUnmount(() => {
                         取消
                       </button>
                     </template>
+                    <template v-else-if="confirmingRoleChangeId === member.userId">
+                      <span class="confirm-copy">确认{{ alternateRoleLabel(member.role) }}？</span>
+                      <button
+                        class="secondary"
+                        type="button"
+                        :disabled="memberBusyId !== null || isMemberPending(member)"
+                        @click="confirmRoleSwitch(member)"
+                      >
+                        {{ memberBusyId === member.userId ? '处理中…' : '确认' }}
+                      </button>
+                      <button
+                        class="secondary"
+                        type="button"
+                        :disabled="memberBusyId !== null || isMemberPending(member)"
+                        @click="confirmingRoleChangeId = null"
+                      >
+                        取消
+                      </button>
+                    </template>
                     <template v-else>
                       <button
                         class="secondary"
                         type="button"
                         :disabled="memberBusyId !== null || isMemberPending(member)"
-                        @click="changeRole(member, alternateRole(member.role))"
+                        @click="confirmingRoleChangeId = member.userId"
                       >
                         {{ memberBusyId === member.userId || isMemberPending(member) ? '处理中…' : alternateRoleLabel(member.role) }}
                       </button>
@@ -226,7 +359,7 @@ onBeforeUnmount(() => {
                         class="secondary danger"
                         type="button"
                         :disabled="memberBusyId !== null || isMemberPending(member)"
-                        @click="confirmingRevokeId = member.userId"
+                        @click="confirmingRoleChangeId = null; confirmingRevokeId = member.userId"
                       >
                         撤销权限
                       </button>
@@ -256,11 +389,17 @@ onBeforeUnmount(() => {
 
         <section class="grant-panel" aria-labelledby="grant-title">
           <div class="grant-head">
-            <h3 id="grant-title">添加或更新成员</h3>
-            <p>输入完整账号名。可以直接授予，也可以先查询账号确认身份。</p>
+            <div>
+              <h3 id="grant-title">添加或更新成员</h3>
+              <p>{{ grantMode === 'single' ? '输入完整账号名。可以直接授予，也可以先查询账号确认身份。' : '粘贴多个账号名（支持换行、逗号、顿号或空格分隔），系统将逐个核对并授予角色。' }}</p>
+            </div>
+            <div class="mode-switch" role="group" aria-label="添加方式">
+              <button type="button" :aria-pressed="grantMode === 'single'" @click="grantMode = 'single'">单个添加</button>
+              <button type="button" :aria-pressed="grantMode === 'batch'" @click="grantMode = 'batch'">批量粘贴</button>
+            </div>
           </div>
 
-          <form class="grant-form" @submit.prevent="submitGrant()">
+          <form v-if="grantMode === 'single'" class="grant-form" @submit.prevent="submitGrant()">
             <div class="field">
               <label for="member-username">目标账号名</label>
               <input
@@ -305,8 +444,40 @@ onBeforeUnmount(() => {
             </div>
           </form>
 
-          <p v-if="lookupError" class="error" role="alert">{{ lookupError }}</p>
-          <div v-if="lookupResult" class="lookup-result" role="status">
+          <form v-else class="batch-form" @submit.prevent="submitBatchGrant()">
+            <div class="field">
+              <label for="batch-usernames">账号列表（已识别 {{ batchUsernames.length }} 个）</label>
+              <textarea
+                id="batch-usernames"
+                v-model="batchInput"
+                rows="3"
+                placeholder="例如：stu_01, stu_02&#10;stu_03"
+                :disabled="batchRunning"
+              />
+            </div>
+            <div class="batch-controls">
+              <div class="field">
+                <label for="batch-role">统一授予角色</label>
+                <select id="batch-role" v-model="batchRole" :disabled="batchRunning">
+                  <option value="student">学生</option>
+                  <option value="ta">助教</option>
+                </select>
+              </div>
+              <button class="primary" type="submit" :disabled="batchRunning || !batchUsernames.length">
+                {{ batchRunning ? '正在批量授予…' : `批量授予（${batchUsernames.length}）` }}
+              </button>
+            </div>
+          </form>
+
+          <ul v-if="grantMode === 'batch' && batchResults.length" class="batch-results" aria-label="批量授予结果">
+            <li v-for="entry in batchResults" :key="entry.username" :class="entry.status">
+              <strong>{{ entry.username }}</strong>
+              <span>{{ entry.message }}</span>
+            </li>
+          </ul>
+
+          <p v-if="grantMode === 'single' && lookupError" class="error" role="alert">{{ lookupError }}</p>
+          <div v-if="grantMode === 'single' && lookupResult" class="lookup-result" role="status">
             <span>已匹配账号</span>
             <strong>{{ lookupResult.username }}</strong>
             <code>{{ lookupResult.id }}</code>
@@ -436,9 +607,9 @@ code {
 
 .table-wrap {
   margin-block-end: var(--s5);
-  border: var(--border);
   border-radius: var(--radius);
   background: var(--paper);
+  box-shadow: var(--shadow-card);
 }
 
 table {
@@ -499,10 +670,109 @@ tbody tr:last-child td {
   padding-block-start: var(--s1);
 }
 
+.grant-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+}
 .grant-head h3 {
   margin: 0;
   font-size: var(--text-lg);
 }
+.role-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px 12px;
+  border-radius: var(--pill);
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.role-summary strong { color: var(--ink); }
+.member-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin-block-end: var(--s3);
+}
+.member-search {
+  max-width: 260px;
+  min-height: 36px;
+  font-size: var(--text-sm);
+}
+.role-chips, .mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+.role-chip, .mode-switch button {
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.role-chip[aria-pressed="true"], .mode-switch button[aria-pressed="true"] {
+  background: var(--paper);
+  color: var(--accent);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.08);
+}
+.filter-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.batch-form {
+  display: grid;
+  gap: var(--s3);
+  margin-block-start: 1rem;
+}
+.batch-form textarea {
+  font: inherit;
+  font-size: var(--text-sm);
+  color: inherit;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius);
+  resize: vertical;
+}
+.batch-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s3);
+}
+.batch-results {
+  list-style: none;
+  margin: var(--s3) 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: var(--text-xs);
+}
+.batch-results li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+}
+.batch-results li.ok { background: var(--success-soft); color: var(--success); }
+.batch-results li.fail { background: var(--error-soft); color: var(--error); }
 
 .grant-form {
   grid-template-columns: minmax(0, 1.4fr) minmax(9rem, .6fr) auto;

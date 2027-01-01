@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-import type { CourseListItem, CourseVideo } from '../api'
+import { listCourseFeedback, type CourseListItem, type CourseVideo, type FeedbackTargetType } from '../api'
 import { useCourseTabs } from '../courseTabs'
 import CourseVideos from '../CourseVideos.vue'
 import CourseFeedbackPanel from './CourseFeedbackPanel.vue'
 import CourseMembersPanel from './CourseMembersPanel.vue'
 
 const props = defineProps<{ course: CourseListItem; userId: string; roleJustChecked: boolean }>()
-const emit = defineEmits<{ sessionExpired: []; accessDenied: []; review: [video: CourseVideo] }>()
+const emit = defineEmits<{
+  sessionExpired: []
+  accessDenied: []
+  review: [video: CourseVideo, focus?: { targetType: FeedbackTargetType; targetId: string }]
+}>()
 const teacher = computed(() => props.course.role === 'teacher')
 const { tabs, active, feedbackVisited, membersVisited, uploadOpen, select, navigate, toggleUpload } = useCourseTabs(
   props.course.role === 'teacher',
@@ -16,10 +20,54 @@ const { tabs, active, feedbackVisited, membersVisited, uploadOpen, select, navig
 const videos = ref<InstanceType<typeof CourseVideos>>()
 const feedbackPanel = ref<InstanceType<typeof CourseFeedbackPanel>>()
 const uploadButton = ref<HTMLButtonElement>()
+const preloadedPendingTotal = ref<number | null>(null)
+const copiedLink = ref<'idle' | 'copied' | 'failed'>('idle')
+let copyTimer: ReturnType<typeof setTimeout> | undefined
+let pendingBadgeTicket = 0
+const feedbackBadgeCount = computed(() => {
+  if (feedbackPanel.value && !feedbackPanel.value.pendingTotalStale && feedbackPanel.value.pendingTotal != null) {
+    return feedbackPanel.value.pendingTotal
+  }
+  return preloadedPendingTotal.value
+})
 const showingUpload = computed(() => active.value === 'videos' && uploadOpen.value)
 const heading = ref<HTMLHeadingElement>()
 const expandedTitle = ref(false)
 const clippedTitle = ref(false)
+
+async function preloadFeedbackCount(courseId: string) {
+  const ticket = ++pendingBadgeTicket
+  preloadedPendingTotal.value = null
+  try {
+    const result = await listCourseFeedback(courseId, { status: 'pending', page: 1, pageSize: 1 })
+    if (ticket !== pendingBadgeTicket) return
+    preloadedPendingTotal.value = result.pendingTotal
+  } catch {
+    // 预拉角标失败不影响主界面，待用户主动打开反馈页签时展示完整状态
+  }
+}
+
+async function copyStudentLink() {
+  const url = `${window.location.origin}${window.location.pathname}?course=${encodeURIComponent(props.course.id)}`
+  if (copyTimer) clearTimeout(copyTimer)
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(url)
+      copiedLink.value = 'copied'
+    } else {
+      window.prompt('复制以下链接发给学生：', url)
+      copiedLink.value = 'idle'
+      return
+    }
+  } catch {
+    window.prompt('自动复制失败，请手动复制学生链接：', url)
+    copiedLink.value = 'failed'
+  }
+  copyTimer = setTimeout(() => {
+    copiedLink.value = 'idle'
+    copyTimer = undefined
+  }, 2200)
+}
 
 function measureTitle() {
   const el = heading.value
@@ -27,8 +75,18 @@ function measureTitle() {
 }
 
 const observer = new ResizeObserver(measureTitle)
-onMounted(() => { if (heading.value) observer.observe(heading.value) })
-onBeforeUnmount(() => observer.disconnect())
+onMounted(() => {
+  if (heading.value) observer.observe(heading.value)
+  void preloadFeedbackCount(props.course.id)
+})
+onBeforeUnmount(() => {
+  pendingBadgeTicket++
+  if (copyTimer) clearTimeout(copyTimer)
+  observer.disconnect()
+})
+watch(() => props.course.id, (courseId) => {
+  void preloadFeedbackCount(courseId)
+})
 watch(() => props.course.title, async () => {
   expandedTitle.value = false
   await nextTick()
@@ -68,15 +126,25 @@ defineExpose({ canLeave })
         {{ expandedTitle ? '收起' : '查看完整课名' }}
       </button>
     </div>
-    <button v-if="teacher && !videos?.accessDenied" ref="uploadButton" class="primary" type="button"
-            aria-controls="course-upload" :aria-expanded="showingUpload" @click="showUpload">
-      <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"
-           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path v-if="showingUpload" d="m6 15 6-6 6 6"/>
-        <path v-else d="M12 15V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>
-      </svg>
-      {{ showingUpload ? '收起上传' : videos?.uploading ? '正在上传…' : '上传视频' }}
-    </button>
+    <div v-if="teacher" class="head-actions">
+      <button type="button" class="secondary copy-link-btn" :title="'复制学生课程入口链接'" @click="copyStudentLink">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+        </svg>
+        {{ copiedLink === 'copied' ? '已复制学生链接' : '复制学生链接' }}
+      </button>
+      <button v-if="!videos?.accessDenied" ref="uploadButton" class="primary" type="button"
+              aria-controls="course-upload" :aria-expanded="showingUpload" @click="showUpload">
+        <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path v-if="showingUpload" d="m6 15 6-6 6 6"/>
+          <path v-else d="M12 15V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>
+        </svg>
+        {{ showingUpload ? '收起上传' : videos?.uploading ? '正在上传…' : '上传视频' }}
+      </button>
+    </div>
   </header>
 
   <div class="course-nav">
@@ -93,7 +161,7 @@ defineExpose({ canLeave })
         </svg>
         {{ tab.label }}
         <span v-if="tab.id === 'videos' && videos?.count != null" class="count">{{ videos.count }}</span>
-        <span v-else-if="tab.id === 'feedback' && !feedbackPanel?.pendingTotalStale && feedbackPanel?.pendingTotal != null" class="count">{{ feedbackPanel.pendingTotal }}</span>
+        <span v-else-if="tab.id === 'feedback' && feedbackBadgeCount != null" class="count" :class="{ 'count-alert': feedbackBadgeCount > 0 }">{{ feedbackBadgeCount }}</span>
       </button>
     </div>
     <button v-if="active === 'videos'" type="button" class="link refresh-list"
@@ -131,7 +199,7 @@ defineExpose({ canLeave })
   <div v-show="active === 'feedback'" id="course-feedback" role="tabpanel" aria-labelledby="course-tab-feedback">
     <CourseFeedbackPanel v-if="feedbackVisited" ref="feedbackPanel" :course-id="course.id"
                          :videos="videos?.videos ?? []" :role-just-checked="roleJustChecked"
-                         @review="emit('review', $event)" @session-expired="emit('sessionExpired')"
+                         @review="(video, focus) => emit('review', video, focus)" @session-expired="emit('sessionExpired')"
                          @access-denied="emit('accessDenied')" />
   </div>
   <template v-if="teacher">
@@ -149,26 +217,36 @@ defineExpose({ canLeave })
   display: flex; align-items: center; gap: var(--s2);
 }
 .course-head, .course-nav { justify-content: space-between; gap: var(--s4); }
-.course-head { margin-bottom: var(--s4); }
+.course-head { margin-bottom: var(--s4); flex-wrap: wrap; }
+.head-actions { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.copy-link-btn { font-size: var(--text-sm); }
 .course-title { min-width: 0; }
 .abbreviated { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.course-nav { border-bottom: var(--border); margin-bottom: var(--s5); }
+.course-nav { border-bottom: 1px solid var(--rule); margin-bottom: var(--s5); }
 .course-nav h2 { font-size: var(--text-base); padding-block: var(--s3); }
-.tabs { gap: var(--s8); }
-.course-tab, .refresh-list { color: var(--muted); white-space: nowrap; min-height: var(--control-height); }
-.course-tab { min-height: var(--s12); position: relative; font-size: var(--text-base); }
-.course-tab[aria-selected="true"], .course-tab:hover, .refresh-list:hover {
-  color: var(--accent); text-decoration: none;
+.tabs { gap: var(--s6); }
+.course-tab, .refresh-list {
+  color: var(--muted);
+  white-space: nowrap;
+  min-height: var(--control-height);
+  transition: color var(--dur-fast) var(--ease-out);
 }
+.course-tab { min-height: 46px; position: relative; font-size: var(--text-sm); font-weight: 600; }
+.course-tab[aria-selected="true"], .course-tab:hover, .refresh-list:hover {
+  color: var(--ink); text-decoration: none;
+}
+.course-tab[aria-selected="true"] { color: var(--accent); }
 .course-tab[aria-selected="true"]::after {
-  content: ''; position: absolute; inset: auto 0 -1px; height: 3px; background: currentColor;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  content: ''; position: absolute; inset: auto 0 -1px; height: 2px; background: var(--accent);
+  border-radius: 2px 2px 0 0;
 }
 .count {
-  display: inline-block; padding: 0 var(--s2); color: inherit; background: var(--surface);
-  border-radius: var(--pill); font-size: var(--text-xs); font-weight: 600;
+  display: inline-block; padding: 1px 7px; color: var(--muted); background: var(--surface);
+  border-radius: var(--pill); font-size: 0.72rem; font-weight: 600; font-variant-numeric: tabular-nums;
 }
-[aria-selected="true"] .count { background: var(--accent-soft); }
+[aria-selected="true"] .count { background: var(--accent-soft); color: var(--accent); }
+.count-alert { background: var(--amber-soft); color: var(--warning); }
+[aria-selected="true"] .count-alert { background: var(--amber-soft); color: var(--warning); }
 .upload-notice { flex-wrap: wrap; margin-bottom: var(--s4); overflow-wrap: anywhere; font-size: var(--text-sm); }
 @media (max-width: 640px) {
   .course-head { gap: var(--s2); margin-bottom: var(--s2); }

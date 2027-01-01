@@ -63,9 +63,11 @@ async function submit() {
     </label>
     <p v-if="!full" class="hint">只保存语音识别授权，暂不生成字幕和章节。</p>
     <p v-if="platformNotice && !message" class="hint">{{ platformNotice }}</p>
-    <p class="intro">原视频保留在课程中，仅发送以下内容。</p>
+    <p class="intro">原视频始终保留在本地课程存储中，仅向以下获准平台发送最小必要数据。</p>
     <ul class="recipients">
       <li>
+        <div class="flow-tag">仅音频流</div>
+        <span class="flow-arrow" aria-hidden="true">→</span>
         <span class="icon" aria-hidden="true">
           <svg viewBox="0 0 24 24">
             <path d="M3 10v4m4-9v14m5-17v20M17 6v12m4-8v4"/>
@@ -73,10 +75,12 @@ async function submit() {
         </span>
         <div>
           <strong>阿里云百炼</strong>
-          <p>接收视频中的音频，用于语音识别（Fun-ASR）。</p>
+          <p>用于语音识别（Fun-ASR），输出带时间戳字幕草稿。</p>
         </div>
       </li>
       <li v-if="full">
+        <div class="flow-tag">编号字幕</div>
+        <span class="flow-arrow" aria-hidden="true">→</span>
         <span class="icon" aria-hidden="true">
           <svg viewBox="0 0 24 24">
             <rect x="3" y="4" width="18" height="16" rx="3"/>
@@ -85,7 +89,7 @@ async function submit() {
         </span>
         <div>
           <strong>同济大学 AI 平台</strong>
-          <p>接收带序号的字幕文本，由 DeepSeek 校正字幕、划分章节和生成摘要。</p>
+          <p>由 DeepSeek 校正字幕、划分章节并生成章节摘要。</p>
         </div>
       </li>
     </ul>
@@ -114,20 +118,32 @@ async function submit() {
 .recipients {
   padding: 0 var(--s4);
   background: var(--canvas);
-  border: var(--border);
+  box-shadow: inset 0 0 0 1px var(--rule);
   border-radius: var(--radius);
   list-style: none;
 }
-li { display: flex; gap: var(--s3); padding: var(--s4) 0; }
-li + li { border-top: var(--border); }
-li p { color: var(--muted); margin-top: var(--s1); }
+li { display: flex; align-items: center; gap: var(--s2); padding: var(--s4) 0; }
+li + li { border-top: 1px solid var(--rule); }
+li p { color: var(--muted); margin-top: 2px; font-size: var(--text-xs); line-height: 1.5; }
+.flow-tag {
+  flex: none;
+  padding: 3px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--rule-strong);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.flow-arrow { flex: none; color: var(--subtle); font-weight: 600; }
 .icon {
   flex: none;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius);
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
   color: var(--accent);
   background: var(--accent-soft);
 }
