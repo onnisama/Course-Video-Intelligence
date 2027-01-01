@@ -12,6 +12,7 @@ import { getChapterPosition, listPublishedChapters, type PublishedChapter } from
 import { listPublishedSubtitles, type PublishedSubtitleSegment } from './studentSubtitleApi'
 import {
   buildWebVtt,
+  findActiveCaptionText,
   loadCcEnabled,
   loadLastSelectedVideoId,
   loadPlaybackRate,
@@ -142,15 +143,7 @@ const nextVideo = computed<PublishedCourseVideo | null>(() => {
   return videos.value[selectedIndex.value + 1] ?? null
 })
 
-const activeCaptionText = computed(() => {
-  const time = currentTime.value
-  if (time === null || !stageSubtitles.value.length) return ''
-  const items = stageSubtitles.value
-  for (let i = items.length - 1; i >= 0; i -= 1) {
-    if (items[i].start_seconds <= time && time < items[i].end_seconds) return items[i].text
-  }
-  return ''
-})
+const activeCaptionText = computed(() => findActiveCaptionText(stageSubtitles.value, currentTime.value))
 
 function revokeCaptionTrack(): void {
   if (captionTrackUrl.value) {

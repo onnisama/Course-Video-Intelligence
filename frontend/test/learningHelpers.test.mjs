@@ -6,6 +6,7 @@ import {
   analyzeBatchMemberGrants,
   buildWebVtt,
   filterReviewRows,
+  findActiveCaptionText,
   formatPlaybackRate,
   formatVttTimestamp,
   getPublishBlockReason,
@@ -98,6 +99,26 @@ test('filterReviewRows 支持仅看未确认与多字段大小写不敏感检索
   assert.deepEqual(filterReviewRows(rows, { onlyPending: false, query: '傅里叶' }).map(r => r.id), ['1', '3'])
   assert.deepEqual(filterReviewRows(rows, { onlyPending: true, query: 'fourier' }).map(r => r.id), ['2'])
   assert.deepEqual(filterReviewRows(rows, { onlyPending: true, query: '不存在' }), [])
+})
+
+test('findActiveCaptionText 按左闭右开匹配，重叠优先最近起点并反映修订结果', () => {
+  const segments = [
+    { start_seconds: 0, end_seconds: 5, text: '第一句' },
+    { start_seconds: 3, end_seconds: 7, text: '重叠新句' },
+    { start_seconds: 8, end_seconds: 12, text: '第三句' },
+  ]
+  assert.equal(findActiveCaptionText(segments, null), '')
+  assert.equal(findActiveCaptionText(segments, NaN), '')
+  assert.equal(findActiveCaptionText(segments, 0), '第一句')
+  assert.equal(findActiveCaptionText(segments, 2.99), '第一句')
+  assert.equal(findActiveCaptionText(segments, 3), '重叠新句')
+  assert.equal(findActiveCaptionText(segments, 7), '')
+  assert.equal(findActiveCaptionText(segments, 8), '第三句')
+  assert.equal(findActiveCaptionText(segments, 12), '')
+  assert.equal(findActiveCaptionText([], 1), '')
+
+  const revised = segments.map((s, idx) => (idx === 2 ? { ...s, text: '修订后第三句' } : s))
+  assert.equal(findActiveCaptionText(revised, 9), '修订后第三句')
 })
 
 test('formatVttTimestamp 与 buildWebVtt 正确生成合法 WebVTT 并过滤无效片段', () => {

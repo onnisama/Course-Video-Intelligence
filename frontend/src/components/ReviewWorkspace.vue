@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { CourseVideo } from '../api'
-import { getPublishBlockReason } from '../learningHelpers'
+import {
+  buildWebVtt,
+  findActiveCaptionText,
+  getPublishBlockReason,
+  loadCcEnabled,
+  saveCcEnabled,
+} from '../learningHelpers'
 import { canSeek, shortcutAllowed, timecode } from '../review'
 import { entryId, type Entry, type Kind } from '../reviewApi'
 import { computeReviewProgress, nudgeTimestamp } from '../timelineVisuals'
@@ -34,6 +40,40 @@ const focusHandled = ref(false)
 const time = ref(0)
 const waitingFor = ref<string>()
 const mediaError = ref('')
+function safeStorage(): Storage | null {
+  try {
+    return globalThis.localStorage ?? null
+  } catch {
+    return null
+  }
+}
+const ccEnabled = ref(loadCcEnabled(safeStorage()))
+const captionTrackUrl = ref('')
+const activeCaptionText = computed(() => findActiveCaptionText(book.value?.subtitles ?? [], time.value))
+
+function revokeCaptionTrack() {
+  if (captionTrackUrl.value) {
+    URL.revokeObjectURL(captionTrackUrl.value)
+    captionTrackUrl.value = ''
+  }
+}
+
+function toggleCc() {
+  ccEnabled.value = !ccEnabled.value
+  saveCcEnabled(safeStorage(), ccEnabled.value)
+}
+
+watch(
+  () => book.value?.subtitles,
+  (items) => {
+    revokeCaptionTrack()
+    if (items?.length && typeof URL.createObjectURL === 'function') {
+      const vtt = buildWebVtt(items)
+      captionTrackUrl.value = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }))
+    }
+  },
+  { immediate: true, deep: true },
+)
 const subtitle = computed(() => kind.value === 'subtitle_segment')
 const label = computed(() => subtitle.value ? '字幕' : '章节')
 const ready = computed(() => Boolean(book.value && book.value.subtitles.length && book.value.chapters.length))
@@ -222,6 +262,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   stopAudition()
+  revokeCaptionTrack()
   dispose()
   window.removeEventListener('beforeunload', beforeUnload)
   const el = player.value
@@ -291,15 +332,40 @@ onBeforeUnmount(() => {
     <template v-else-if="book">
       <div class="stage">
         <section class="source" :class="{ composing: !!draft }" aria-label="原视频与校对">
-          <video ref="player" controls playsinline preload="metadata" :src="preview" :aria-label="video.title"
-            @loadedmetadata="waitingFor && seek(waitingFor)" @timeupdate="updateTime" @seeked="updateTime"
-            @seeking="updateTime" @error="failedMedia" @canplay="mediaError = ''" />
+          <div class="player-frame">
+            <video ref="player" controls playsinline preload="metadata" :src="preview" :aria-label="video.title"
+              @loadedmetadata="waitingFor && seek(waitingFor)" @timeupdate="updateTime" @seeked="updateTime"
+              @seeking="updateTime" @error="failedMedia" @canplay="mediaError = ''">
+              <track
+                v-if="captionTrackUrl"
+                :key="captionTrackUrl"
+                kind="subtitles"
+                srclang="zh"
+                label="审核字幕"
+                :src="captionTrackUrl"
+              >
+            </video>
+            <div v-if="ccEnabled && activeCaptionText" class="review-cc-overlay" aria-hidden="true">
+              <span>{{ activeCaptionText }}</span>
+            </div>
+          </div>
           <div class="transport">
             <output>{{ timecode(time) }} <span>/ {{ timecode(book.video.duration_seconds) }}</span></output>
             <span v-if="mediaError" class="media-error" role="alert">{{ mediaError }}
               <button class="link" type="button" @click="player?.load()">重载预览</button>
             </span>
-            <span v-else class="hint"><kbd>空格</kbd> 播放 / 暂停</span>
+            <div v-else class="transport-right">
+              <button
+                v-if="book.subtitles.length"
+                type="button"
+                class="cc-chip"
+                :class="{ active: ccEnabled }"
+                :aria-pressed="ccEnabled"
+                title="开启或关闭画面字幕（CC）"
+                @click="toggleCc"
+              >CC</button>
+              <span class="hint"><kbd>空格</kbd> 播放 / 暂停</span>
+            </div>
           </div>
           <form v-if="original && draft" ref="editor" class="editor" tabindex="0" aria-label="校对编辑器"
                 @submit.prevent="save" @keydown="handleEditorKeydown">
@@ -467,7 +533,60 @@ h1 { flex: 1; min-width: 0; font-size: var(--text-xl); outline: none; overflow-w
 }
 .source { grid-template-rows: minmax(0, 1fr) auto auto; }
 .composing { grid-template-rows: minmax(145px, 1fr) auto minmax(0, auto); }
+.player-frame {
+  position: relative;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--stage-bg);
+  overflow: hidden;
+}
 video { display: block; width: 100%; height: 100%; min-height: 0; background: var(--stage-bg); }
+.review-cc-overlay {
+  position: absolute;
+  bottom: 50px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(88%, 680px);
+  z-index: 4;
+  pointer-events: none;
+  text-align: center;
+}
+.review-cc-overlay span {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 6px;
+  background: rgba(11, 15, 25, 0.8);
+  color: #f9fafb;
+  font-size: clamp(0.84rem, 1.25vw, 0.98rem);
+  line-height: 1.45;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+.composing .review-cc-overlay { bottom: 42px; }
+.composing .review-cc-overlay span { font-size: 0.82rem; padding: 3px 10px; }
+.transport-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.cc-chip {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.78);
+  font: 600 0.7rem/1.3 var(--mono);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.cc-chip:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+.cc-chip.active {
+  background: rgba(59, 130, 246, 0.34);
+  border-color: #60a5fa;
+  color: #fff;
+}
 .transport, .summary, .confirm { padding: var(--s3) var(--s4); justify-content: space-between; }
 .transport { background: var(--stage-bg); color: rgba(255, 255, 255, 0.85); border-top: 1px solid rgba(255, 255, 255, 0.08); }
 output, kbd { font: 600 var(--text-sm) var(--mono); }

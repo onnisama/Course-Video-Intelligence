@@ -159,6 +159,25 @@ export function buildWebVtt(segments: readonly VttSegmentInput[]): string {
   return blocks.length ? `WEBVTT\n\n${blocks.join('\n\n')}\n` : 'WEBVTT\n'
 }
 
+export function findActiveCaptionText(
+  segments: readonly VttSegmentInput[],
+  currentTime: number | null,
+): string {
+  if (currentTime === null || !Number.isFinite(currentTime) || !segments.length) return ''
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    const seg = segments[i]
+    if (
+      Number.isFinite(seg.start_seconds) &&
+      Number.isFinite(seg.end_seconds) &&
+      seg.start_seconds <= currentTime &&
+      currentTime < seg.end_seconds
+    ) {
+      return seg.text
+    }
+  }
+  return ''
+}
+
 export function savePlaybackTime(
   storage: StorageLike | null | undefined,
   userId: string,
