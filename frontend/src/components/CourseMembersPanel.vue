@@ -12,7 +12,7 @@ import {
 } from '../api'
 import { roleLabel } from '../courseList'
 import { defaultCourseMemberPendingStore, useCourseMembersManager } from '../courseMemberList'
-import { parseBatchUsernames } from '../learningHelpers'
+import { analyzeBatchMemberGrants, parseBatchUsernames, type BatchMemberRoleChange } from '../learningHelpers'
 
 const props = defineProps<{ courseId?: string }>()
 
@@ -92,6 +92,8 @@ const batchInput = ref('')
 const batchRole = ref<GrantableCourseRole>('student')
 const batchRunning = ref(false)
 const batchResults = ref<{ username: string; status: 'ok' | 'fail'; message: string }[]>([])
+const batchConfirmChanges = ref<BatchMemberRoleChange[]>([])
+const batchProtectedTeachers = ref<string[]>([])
 
 const roleCounts = computed(() => {
   let teacher = 0
@@ -127,15 +129,44 @@ async function confirmRoleSwitch(member: typeof members.value[number]): Promise<
   await changeRole(member, alternateRole(member.role))
 }
 
-async function submitBatchGrant(): Promise<void> {
+function clearBatchConfirm(): void {
+  batchConfirmChanges.value = []
+  batchProtectedTeachers.value = []
+}
+
+watch([batchInput, batchRole], () => {
+  clearBatchConfirm()
+})
+
+async function submitBatchGrant(confirmed = false): Promise<void> {
   const courseId = activeCourseId.value
   const list = batchUsernames.value
   if (!courseId || !list.length || batchRunning.value) return
+  if (!confirmed) {
+    const analysis = analyzeBatchMemberGrants(list, members.value, batchRole.value)
+    if (analysis.roleChanges.length > 0 || analysis.protectedTeachers.length > 0) {
+      batchConfirmChanges.value = analysis.roleChanges
+      batchProtectedTeachers.value = analysis.protectedTeachers
+      return
+    }
+  }
+  clearBatchConfirm()
   batchRunning.value = true
   batchResults.value = []
   let succeeded = 0
   try {
     for (const username of list) {
+      const existingTeacher = members.value.find(
+        member => member.role === 'teacher' && member.username.toLowerCase() === username.toLowerCase(),
+      )
+      if (existingTeacher) {
+        batchResults.value.push({
+          username: existingTeacher.username,
+          status: 'fail',
+          message: '教师角色受保护，已跳过',
+        })
+        continue
+      }
       try {
         const identity = await lookupCourseMemberAccount(courseId, username)
         await grantCourseMember(courseId, identity.id, batchRole.value)
@@ -469,6 +500,26 @@ onBeforeUnmount(() => {
             </div>
           </form>
 
+          <div v-if="grantMode === 'batch' && (batchConfirmChanges.length || batchProtectedTeachers.length)" class="batch-confirm" role="alert">
+            <p v-if="batchConfirmChanges.length">
+              以下 {{ batchConfirmChanges.length }} 位已有成员将变更角色，确认继续吗？
+            </p>
+            <ul v-if="batchConfirmChanges.length">
+              <li v-for="change in batchConfirmChanges" :key="change.username">
+                <strong>{{ change.username }}</strong>：{{ roleLabel(change.fromRole) }} → {{ roleLabel(change.toRole) }}
+              </li>
+            </ul>
+            <p v-if="batchProtectedTeachers.length" class="hint">
+              受保护教师账号将被跳过：{{ batchProtectedTeachers.join('、') }}
+            </p>
+            <div class="batch-confirm-actions">
+              <button class="primary" type="button" :disabled="batchRunning" @click="submitBatchGrant(true)">
+                {{ batchConfirmChanges.length ? '确认批量授予并变更角色' : '跳过教师并继续授予' }}
+              </button>
+              <button class="secondary" type="button" :disabled="batchRunning" @click="clearBatchConfirm">取消</button>
+            </div>
+          </div>
+
           <ul v-if="grantMode === 'batch' && batchResults.length" class="batch-results" aria-label="批量授予结果">
             <li v-for="entry in batchResults" :key="entry.username" :class="entry.status">
               <strong>{{ entry.username }}</strong>
@@ -773,6 +824,28 @@ tbody tr:last-child td {
 }
 .batch-results li.ok { background: var(--success-soft); color: var(--success); }
 .batch-results li.fail { background: var(--error-soft); color: var(--error); }
+.batch-confirm {
+  margin-top: var(--s3);
+  padding: var(--s3) var(--s4);
+  border-radius: var(--radius);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--text-xs);
+  display: grid;
+  gap: var(--s2);
+}
+.batch-confirm ul {
+  margin: 0;
+  padding-left: 1.25rem;
+  color: var(--ink);
+  display: grid;
+  gap: 2px;
+}
+.batch-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
 
 .grant-form {
   grid-template-columns: minmax(0, 1.4fr) minmax(9rem, .6fr) auto;

@@ -12,6 +12,7 @@ const emit = defineEmits<{
   sessionExpired: []
   accessDenied: []
   review: [video: CourseVideo, focus?: { targetType: FeedbackTargetType; targetId: string }]
+  videosLoaded: [items: CourseVideo[]]
 }>()
 const teacher = computed(() => props.course.role === 'teacher')
 const { tabs, active, feedbackVisited, membersVisited, uploadOpen, select, navigate, toggleUpload } = useCourseTabs(
@@ -114,7 +115,7 @@ function canLeave() {
   return !videos.value?.uploading || window.confirm('视频正在上传，离开课程可能中断上传。确定离开吗？')
 }
 
-defineExpose({ canLeave })
+defineExpose({ canLeave, getVideos: () => videos.value?.videos ?? [] })
 </script>
 
 <template>
@@ -194,6 +195,7 @@ defineExpose({ canLeave })
     <CourseVideos ref="videos" v-model:upload-open="uploadOpen" :user-id="userId" :course-id="course.id"
                   :can-upload="teacher" :role-just-checked="roleJustChecked"
                   @close-upload="closeUpload" @review="emit('review', $event)"
+                  @videos-loaded="emit('videosLoaded', $event)"
                   @session-expired="emit('sessionExpired')" @access-denied="emit('accessDenied')" />
   </div>
   <div v-show="active === 'feedback'" id="course-feedback" role="tabpanel" aria-labelledby="course-tab-feedback">

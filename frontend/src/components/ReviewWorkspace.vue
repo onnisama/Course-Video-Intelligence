@@ -560,6 +560,7 @@ textarea { font: inherit; color: inherit; border: 1px solid var(--control-line);
   .summary { gap: var(--s1) var(--s2); font-size: var(--text-xs); }
   .summary .hint { margin-left: auto; font-size: inherit; }
   .editor { padding: var(--s2) var(--s3); }
+  fieldset { grid-template-columns: minmax(0, 1fr); }
   .confirm { padding-inline: var(--s2); }
   aside { height: 490px; border-radius: var(--radius); margin-inline: var(--s2); }
   .success, .review > .error { margin-inline: var(--s2); }

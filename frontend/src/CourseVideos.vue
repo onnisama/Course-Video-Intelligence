@@ -13,11 +13,17 @@ import {
   formatTransferSpeed,
   type UploadTelemetry,
 } from './uploadProgress'
-import { suggestVideoTitle } from './learningHelpers'
+import { isSupportedMp4File, suggestVideoTitle } from './learningHelpers'
 import CourseVideoRow from './components/CourseVideoRow.vue'
 
 const props = defineProps<{ userId: string; courseId: string; canUpload: boolean; roleJustChecked?: boolean }>()
-const emit = defineEmits<{ sessionExpired: []; accessDenied: []; review: [video: CourseVideo]; closeUpload: [] }>()
+const emit = defineEmits<{
+  sessionExpired: []
+  accessDenied: []
+  review: [video: CourseVideo]
+  closeUpload: []
+  videosLoaded: [items: CourseVideo[]]
+}>()
 const uploadOpen = defineModel<boolean>('uploadOpen', { required: true })
 
 const enqueue = createGenerationQueue()
@@ -79,6 +85,7 @@ async function refreshVideos(): Promise<void> {
     if (requests.signal.aborted || revision !== listRequest) return
     videos.value = result
     accessDenied.value = false
+    emit('videosLoaded', result)
   } catch (failure) {
     if (requests.signal.aborted || revision !== listRequest) return
     videos.value = []
@@ -105,9 +112,15 @@ function applySelectedFile(file: File | null): void {
     selectedFile.value = null
     return
   }
-  const lower = file.name.toLowerCase()
-  if (!lower.endsWith('.mp4') && file.type && file.type !== 'video/mp4') {
-    uploadError.value = '暂仅支持 MP4（H.264 视频、AAC 音频）文件，请重新选择。'
+  if (!isSupportedMp4File(file)) {
+    selectedFile.value = null
+    if (fileInput.value) fileInput.value.value = ''
+    if (title.value === autoFilledTitle.value) {
+      title.value = ''
+      autoFilledTitle.value = ''
+    }
+    telemetry.value = tracker.reset(0)
+    uploadError.value = '暂仅支持 MP4（H.264 视频、AAC 音频）文件，已清除原文件选择，请重新选择合法 MP4。'
     return
   }
   selectedFile.value = file

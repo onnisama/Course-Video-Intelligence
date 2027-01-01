@@ -163,7 +163,6 @@ watch([coursesLoaded, courses, user], ([loaded, list, currentUserVal]) => {
   if (!pendingManageCourseId.value || selectedCourseId.value !== null) return
   const targetId = pendingManageCourseId.value
   pendingManageCourseId.value = null
-  pendingReviewVideoId.value = null
   const found = list.find(item => item.id === targetId && (item.role === 'teacher' || item.role === 'ta'))
   if (found) {
     syncingHistory = true
@@ -173,9 +172,27 @@ watch([coursesLoaded, courses, user], ([loaded, list, currentUserVal]) => {
       syncingHistory = false
     }
   } else {
+    pendingReviewVideoId.value = null
     updateUrl('', 'replace')
   }
 })
+
+function handleCourseVideosLoaded(list: CourseVideo[]): void {
+  const targetVideoId = pendingReviewVideoId.value
+  if (!targetVideoId || !selectedCourse.value) return
+  pendingReviewVideoId.value = null
+  const found = list.find(video => video.id === targetVideoId && video.status !== 'draft')
+  syncingHistory = true
+  try {
+    if (found) {
+      openReview(found)
+    } else {
+      updateUrl(`manage=${encodeURIComponent(selectedCourse.value.id)}`, 'replace')
+    }
+  } finally {
+    syncingHistory = false
+  }
+}
 
 function resetCourseSession(): void {
   studentVerified.value = false
@@ -384,6 +401,16 @@ function onPopState(): void {
     }
     if (!loc.reviewVideoId && reviewVideo.value) {
       closeReview()
+      return
+    }
+    if (loc.reviewVideoId && reviewVideo.value?.id !== loc.reviewVideoId) {
+      const cached = courseWorkspace.value?.getVideos() ?? []
+      const match = cached.find(video => video.id === loc.reviewVideoId && video.status !== 'draft')
+      if (match) {
+        openReview(match)
+      } else {
+        pendingReviewVideoId.value = loc.reviewVideoId
+      }
     }
   } finally {
     syncingHistory = false
@@ -529,7 +556,7 @@ onBeforeUnmount(() => {
   }">
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <StudentCourses v-if="studentCourseId !== null"
-                    :key="user.id" :course-id="studentCourseId" :is-current-session="isCurrentSession"
+                    :key="user.id" :user-id="user.id" :course-id="studentCourseId" :is-current-session="isCurrentSession"
                     @verified="studentVerified = $event"
                     @session-expired="handleSessionExpired" />
     <p v-else-if="checkingAccess && reviewVideo" role="status" class="state">正在核对课程权限…</p>
@@ -542,7 +569,8 @@ onBeforeUnmount(() => {
       <CourseWorkspace v-if="selectedCourse" ref="courseWorkspace"
                        :key="[user.id, selectedCourse.id, selectedCourse.role].join(':')"
                        :course="selectedCourse" :user-id="user.id" :role-just-checked="reviewNotice === 'denied'"
-                       @review="openReview" @session-expired="handleSessionExpired"
+                       @review="openReview" @videos-loaded="handleCourseVideosLoaded"
+                       @session-expired="handleSessionExpired"
                        @access-denied="handleCourseAccessDenied">
         <template #notice>
           <div v-if="courseListError" class="error course-retry" role="alert">
