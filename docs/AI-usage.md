@@ -927,6 +927,26 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **修改或拒绝说明：** ① 保持 `uploadCourseVideo` 在无 `onProgress` 或无 `XMLHttpRequest` 环境时回退 `fetch`，保持 `studentPlayer.ts` 的 `seekToPosition` / `useStudentCoursePlayer` 与 `courseTabs.ts` 原契约不变，避免破坏既有单测；② 首轮浏览器走查发现并修复 5 处瑕疵（移除上传舱重复「收起」按钮、审核顶部改为「总进度」并补分项 tooltip、学生端跳转 HUD 改底部居中避免遮挡左上角、390px 窄屏 `.stage-bar` 改单行紧凑布局、登录样片检索示例去除拟态按钮外观）；③ 未修改后端 `/auth/me` 返回字段，改为纯前端按已加载课程角色降权「新建课程」视觉层级。
 - **PR 评审修订：** 针对 PR Requested Changes 逐项完成修复：① 断点续播存储键升级至 `v2` 并按 `userId` 严格隔离，拆分 `initialPausedSelect` 与 `fromPosition` 以修复默认预选不恢复上次进度且跨账号串用的问题；② `useSubtitleSearch.locate` 改为返回结构化结果并新增 `cancelLocate()`，仅在定位成功时展示跳转 HUD，失败（404/409/422）在舞台下方 `stageNotice` 明确提示且视频下架时立即清理旧字幕/章节/HUD，手动切换视频等操作通过 `navigationEpoch` 取消在途定位防止覆盖新选择；③ `SubtitlePanel` 在 `state === 'ready'` 时 emit `subtitles-change` 并为 `<track>` 绑定 `:key="captionTrackUrl"`，点击「刷新」同步更新画面 CC 与 WebVTT 轨道；④ `CourseVideos` 新增 `isSupportedMp4File` 严格校验，选择/拖入无效文件时立即清空旧文件、`input.value`、自动标题与遥测并禁用「开始上传」；⑤ 按用户确认删除 `docs/testing/issue-*` 下 46 个历史验收材料，并同步清除 `README.md`、`docs/design/course-permissions.md` 与 `docs/AI-usage.md` 中的全部相关引用；⑥ 同步落实全部 3 项非阻塞建议（依据 URL `review` 参数在刷新/前进后退恢复审核工作区、390px 窄屏时间编辑栏改为单列防止「取当前」按钮裁切、批量授予已有成员增加角色变更二次确认与教师保护跳过）；⑦ 根据实测反馈，在教师/助教审核工作台新增画面底部字幕浮层、WebVTT `<track>` 与默认开启的 CC 开关，校对保存或刷新审核稿后即时同步更新，并抽离共享纯函数 `findActiveCaptionText`。补充 `learningHelpers.test.mjs` 与 `subtitleSearch.test.mjs` 回归单测。二轮复审修订（针对 `60a6b6d` 复测发现的 3 个边界场景与 2 项非阻塞建议）：⑧ 在 `useChapterNavigation`、`useSubtitlePanel` 与 `useSubtitleSearch` 中新增同步 `onLocateStart` 回调并将 `loadRequest`/`locateRequest` 拆离，在 `StudentCourses.vue` 通过 `cancelPendingNavigation(except)` 与 `navigationEpoch` 统一协调时间轴、搜索结果、章节目录与字幕列表四路定位，防止旧定位请求覆盖新选择且避免 `cancelLocate()` 误杀列表加载；⑨ 为 `loadStageSubtitles` / `loadStageChapters` 引入请求版本号并在 `handlePanelSubtitlesChange` / `handlePanelChaptersChange` 中中止旧请求、递增版本，避免首次加载迟到或失败覆盖刷新后的新字幕与章节，同时在 `ChapterPanel` 仅 `state === 'ready'` 时向外 emit；⑩ 在 `applyPlaylist` 确认当前视频失效停发时统一展示播放器下方 `stageNotice`（「该视频已暂时停止发布，已刷新课程视频列表」），主动取消定位不触发误提示；⑪ `computeReviewProgress` 在尚有未确认项时封顶 99%，全部确认后显示 100%；⑫ 将学生端 `.jump-hud` 调整至播放器顶部居中，避免遮挡画面底部字幕。补充 `chapterNavigation.test.mjs`、`studentSubtitlePanel.test.mjs`、`subtitleSearch.test.mjs` 与 `timelineVisuals.test.mjs` 回归单测。
 
+##### AI-A-047｜播放器画面内嵌字幕全屏/画中画同步与无标点展示格式化（#139）
+
+- **日期：** 2027-01-01
+- **项目阶段：** v0.3 前端播放器体验优化
+- **AI 工具及模型：** Antigravity
+- **使用目的：** 围绕 Issue `#139` 升级学生端播放页与教师/助教审核页的画面内嵌软字幕：在全屏/画中画模式下自动同步原生 WebVTT `<track>`（防双层字幕），并在画面字幕展示层去除常规行文标点、句间改用单个空格，保持右侧字幕列表、搜索与审核编辑框原文不变，不新增多余工具栏按钮。
+- **输入内容摘要：** `dev@137774d` 的 `frontend/src/learningHelpers.ts`、`StudentCourses.vue`、`ReviewWorkspace.vue`、`frontend/test/learningHelpers.test.mjs` 及 Issue `#139` 验收范围；本地真机验证仅使用 Docker PostgreSQL 17、FFmpeg 生成的 10 秒纯色合成 MP4 及一次性合成账号/课程（验收后已全部清理），不含真实密钥、用户隐私或未授权课程素材。
+- **AI 产出：**
+  - `frontend/src/learningHelpers.ts`：新增 `formatCaptionDisplayText` 纯函数（删除包裹性引号/书名号，中英文分隔与句末标点改单个空格，保留小数/版本号/千分位/时间/比例/代码与数学表达式如 `3.14`、`1:58`、`1,000`、`C++`、`std::vector`、`O(n)`、`f'(x) = 2x`、`don't`），并统一接入 `findActiveCaptionText` 与 `buildWebVtt`；新增 `resolveNativeTrackMode`、`isVideoInFullscreen`、`isVideoInPictureInPicture` 与 `syncVideoCaptionTracks`。
+  - `frontend/src/StudentCourses.vue` 与 `frontend/src/components/ReviewWorkspace.vue`：监听 `fullscreenchange` / `webkitfullscreenchange` / `enterpictureinpicture` / `leavepictureinpicture` / `webkitbeginfullscreen` / `webkitendfullscreen` 及 `<track @load>`，在普通模式隐藏原生字幕轨仅显示自定义浮层，全屏/画中画且 `CC` 开启时自动切为 `showing` 并隐藏 DOM 浮层防止双层重叠；为字幕浮层增加 `white-space: pre-line` 支持多行换行。
+  - `frontend/test/learningHelpers.test.mjs`：新增 3 条单元测试覆盖无标点格式化、浮层/WebVTT 联动及全屏/画中画轨道同步（跳过非字幕轨且避免无谓写入）。
+- **AI 参与比例估计：** 90%。
+- **人工审核：** 人工确认播放器画面内嵌字幕全屏/画中画同步与无标点展示格式化完成。
+- **验证方式与结果：**
+  - 运行 `cd frontend && pnpm run typecheck && pnpm run test && pnpm run build`：`vue-tsc --noEmit` 0 错误、`node --test` **326 passed, 0 failed**（323 条基线 + 3 条新增）、`vite build` 成功（1.49s）。
+  - 在本地 Docker PG 17 + 临时 FastAPI（8000）+ Vite（5173）+ 浏览器子代理完成 UI/DOM 真机验证：学生端三段画面字幕正确去标点与句间单空格并保留 `3.14`、`1:58`、`O(n)`、`C++`、`std::vector`、`f'(x) = 2x`，右侧字幕列表保留原始标点，`CC` 开关正常显隐且无双层字幕；教师审核页画面去标点、列表与编辑框保留原文，保存修改后画面字幕即时同步且 `<track>` Blob URL 重建，全程 0 `console.error` / 0 `pageerror`。
+  - 未在真机执行的项：因内置浏览器沙箱禁止 `page.evaluate` 且本机未安装 Playwright，`fetch(blob:...)` 直读 WebVTT 原文、`video.textTracks[0].mode` 属性直读及 `Object.defineProperty` 模拟全屏/画中画事件由单元测试覆盖，未在真机浏览器中直接断言。
+- **处理结论：** 采纳。
+- **修改或拒绝说明：** 严格遵守不新增字号按钮、不修改后端文本/契约的约束；用回调函数处理冒号、单引号、逗号、句点边界，确保 `::`、`f'(x)`、`3.14`、`1,000` 等不被误删；真机验证后已停止临时服务并清理合成数据。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿
