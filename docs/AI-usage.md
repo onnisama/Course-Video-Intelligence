@@ -879,7 +879,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **AI 工具及模型：** DeepSeek Harness
 - **使用目的：** 完成 `#27` 在 v0.3 的全系统权限闭环验收，覆盖 `V3-07` 的跨课程隔离、未发布内容隔离、越权写入、重审隔离与重新发布恢复、学生/助教撤权，并形成可复跑证据。
 - **输入内容摘要：** `#27` 正文、测试计划 `V3-07`、`dev@942961c` 的课程/成员/审核/检索/上下文/播放/字幕/章节/定位/反馈路由与测试夹具、`docs/design/course-permissions.md`；仅使用合成账号、合成内容与临时隔离 PostgreSQL 17.12，不含密钥、真实课程媒体或未授权数据。
-- **AI 产出：** 新增 `backend/tests/test_permission_closure.py`（7 个跨模块场景，按 SQLite/PostgreSQL 参数化）与 `docs/testing/issue-27/README.md` 验收记录；在 `docs/design/course-permissions.md` 补充 v0.3 权限边界与 `#27` 闭环说明。未修改生产代码、接口契约或迁移。
+- **AI 产出：** 新增 `backend/tests/test_permission_closure.py`（7 个跨模块场景，按 SQLite/PostgreSQL 参数化）；在 `docs/design/course-permissions.md` 补充 v0.3 权限边界与 `#27` 闭环说明。未修改生产代码、接口契约或迁移。
 - **AI 参与比例估计：** 90%
 - **人工审核：** 人工确认测试全系统权限闭环回归完成。
 - **验证方式与结果：** 新增用例 SQLite `7 passed, 7 skipped`；临时隔离 PostgreSQL 17.12 上 `14 passed`；后端全量非 PostgreSQL `821 passed, 97 deselected, 6 subtests passed`；前端 `pnpm test` `247 passed`、`pnpm run typecheck` 与 `pnpm run build` 通过；`python ../docs/design/check_openapi.py` 输出 `openapi.yaml: OK`。
@@ -925,7 +925,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
   - 第二轮三角色痛点改造完成后运行 `cd frontend && pnpm run typecheck && pnpm run test && pnpm run build`：`vue-tsc --noEmit` 0 错误、`node --test` **316 passed, 0 failed**（298 条基线 + 18 条新增）、`vite build` 成功（649ms）。第二轮新增交互的浏览器真机复测待执行。
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** ① 保持 `uploadCourseVideo` 在无 `onProgress` 或无 `XMLHttpRequest` 环境时回退 `fetch`，保持 `studentPlayer.ts` 的 `seekToPosition` / `useStudentCoursePlayer` 与 `courseTabs.ts` 原契约不变，避免破坏既有单测；② 首轮浏览器走查发现并修复 5 处瑕疵（移除上传舱重复「收起」按钮、审核顶部改为「总进度」并补分项 tooltip、学生端跳转 HUD 改底部居中避免遮挡左上角、390px 窄屏 `.stage-bar` 改单行紧凑布局、登录样片检索示例去除拟态按钮外观）；③ 未修改后端 `/auth/me` 返回字段，改为纯前端按已加载课程角色降权「新建课程」视觉层级。
-- **PR 评审修订：** 针对 PR Requested Changes 逐项完成修复：① 断点续播存储键升级至 `v2` 并按 `userId` 严格隔离，拆分 `initialPausedSelect` 与 `fromPosition` 以修复默认预选不恢复上次进度且跨账号串用的问题；② `useSubtitleSearch.locate` 改为返回结构化结果并新增 `cancelLocate()`，仅在定位成功时展示跳转 HUD，失败（404/409/422）在舞台下方 `stageNotice` 明确提示且视频下架时立即清理旧字幕/章节/HUD，手动切换视频等操作通过 `navigationEpoch` 取消在途定位防止覆盖新选择；③ `SubtitlePanel` 在 `state === 'ready'` 时 emit `subtitles-change` 并为 `<track>` 绑定 `:key="captionTrackUrl"`，点击「刷新」同步更新画面 CC 与 WebVTT 轨道；④ `CourseVideos` 新增 `isSupportedMp4File` 严格校验，选择/拖入无效文件时立即清空旧文件、`input.value`、自动标题与遥测并禁用「开始上传」；⑤ 恢复 `b653575` 删除的 `docs/testing/` 下 46 个历史验收材料以修复文档引用；⑥ 同步落实全部 3 项非阻塞建议（依据 URL `review` 参数在刷新/前进后退恢复审核工作区、390px 窄屏时间编辑栏改为单列防止「取当前」按钮裁切、批量授予已有成员增加角色变更二次确认与教师保护跳过）。补充 `learningHelpers.test.mjs` 与 `subtitleSearch.test.mjs` 回归单测。
+- **PR 评审修订：** 针对 PR Requested Changes 逐项完成修复：① 断点续播存储键升级至 `v2` 并按 `userId` 严格隔离，拆分 `initialPausedSelect` 与 `fromPosition` 以修复默认预选不恢复上次进度且跨账号串用的问题；② `useSubtitleSearch.locate` 改为返回结构化结果并新增 `cancelLocate()`，仅在定位成功时展示跳转 HUD，失败（404/409/422）在舞台下方 `stageNotice` 明确提示且视频下架时立即清理旧字幕/章节/HUD，手动切换视频等操作通过 `navigationEpoch` 取消在途定位防止覆盖新选择；③ `SubtitlePanel` 在 `state === 'ready'` 时 emit `subtitles-change` 并为 `<track>` 绑定 `:key="captionTrackUrl"`，点击「刷新」同步更新画面 CC 与 WebVTT 轨道；④ `CourseVideos` 新增 `isSupportedMp4File` 严格校验，选择/拖入无效文件时立即清空旧文件、`input.value`、自动标题与遥测并禁用「开始上传」；⑤ 按用户确认删除 `docs/testing/issue-*` 下 46 个历史验收材料，并同步清除 `README.md`、`docs/design/course-permissions.md` 与 `docs/AI-usage.md` 中的全部相关引用；⑥ 同步落实全部 3 项非阻塞建议（依据 URL `review` 参数在刷新/前进后退恢复审核工作区、390px 窄屏时间编辑栏改为单列防止「取当前」按钮裁切、批量授予已有成员增加角色变更二次确认与教师保护跳过）；⑦ 根据实测反馈，在教师/助教审核工作台新增画面底部字幕浮层、WebVTT `<track>` 与默认开启的 CC 开关，校对保存或刷新审核稿后即时同步更新，并抽离共享纯函数 `findActiveCaptionText`。补充 `learningHelpers.test.mjs` 与 `subtitleSearch.test.mjs` 回归单测。
 
 #### 成员 B：
 
@@ -1207,7 +1207,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **AI 工具及模型：** Codex（GPT-6）
 - **使用目的：** 实现 #86 的 B1、B2 及 #77 的时间轴联动、草稿保护与审核交互。
 - **输入内容摘要：** #77 验收条件、#86 的接口样例、已评审的接口约定、共享顶栏与样式、合成视频及字幕。
-- **AI 产出：** 编写教师生成组件、审核适配层、时间轴、编辑与确认交互、单元测试和浏览器走查脚本，整理[截图和录屏](./testing/issue-77/README.md)。
+- **AI 产出：** 编写教师生成组件、审核适配层、时间轴、编辑与确认交互、单元测试和浏览器走查脚本，整理截图和录屏。
 - **AI 参与比例估计：** 约 95%，按本次前端实现、测试及自测记录估计。
 - **人工审核：** C 提供组件协作需求与样例，A、D 确定接口约定。D 在 #96 评审生成操作、冲突恢复和布局。
 - **验证方式与结果：** 124 项前端测试、类型检查、构建通过。Chromium 走查 4 种宽度，验证 600 行滚动、定位、保存、重新打开、冲突、撤权和生成重试。部分依赖使用隔离测试响应。
@@ -1222,7 +1222,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **AI 工具及模型：** Codex（GPT-6）
 - **使用目的：** 按 [#96 的评审意见](https://github.com/onnisama/Course-Video-Intelligence/pull/96#pullrequestreview-6494014676) 修复审核稿冲突、草稿丢失、授权状态不同步和键盘、布局问题。
 - **输入内容摘要：** B 的修改要求、D 的评审与复测场景、#77 验收条件、#86 接口协作约定、合入 #95 后的 dev、现有实现和合成测试数据。
-- **AI 产出：** 同步 dev，分离冲突和重读状态，按条目 ID 恢复编辑与定位，统一授权状态，区分请求来源错误和撤权，完善校对标识、审核记录、响应式布局、时间归一化和字幕接口错误模型。补充单元测试、浏览器脚本及[复测记录](./testing/issue-77/README.md)。
+- **AI 产出：** 同步 dev，分离冲突和重读状态，按条目 ID 恢复编辑与定位，统一授权状态，区分请求来源错误和撤权，完善校对标识、审核记录、响应式布局、时间归一化和字幕接口错误模型。补充单元测试、浏览器脚本及复测记录。
 - **AI 参与比例估计：** 约 95%，按本次修改的实现、测试和自测文档估计。
 - **人工审核：** D 在 [#96](https://github.com/onnisama/Course-Video-Intelligence/pull/96#issuecomment-8030566098) 复查 7 项修改，又提出时间校验顺序和日志字段两点建议。
 - **验证方式与结果：** 前端 132 项、后端 477 项及 6 个子测试通过，含 PostgreSQL 并发和真实媒体工具。类型检查、构建、OpenAPI 与浏览器走查通过。核对详设分支 AI-B-015 至 017 与本分支 AI-B-018 至 020 无重号。
@@ -1237,7 +1237,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **AI 工具及模型：** Codex（GPT-6）
 - **使用目的：** 按 [#96 第二轮复核](https://github.com/onnisama/Course-Video-Intelligence/pull/96#issuecomment-8030566098) 对齐字幕时间校验顺序和修订记录字段。
 - **输入内容摘要：** B 的修改要求、D 的两项复核意见、字幕校对详设 §3.3、数据库总体设计 §3.5、现有服务与合成测试数据。
-- **AI 产出：** 调整时间校验位置，按实际变化的字段写入修订前后值，补充接口与并发测试，更新接口说明和[复测记录](./testing/issue-77/README.md)。
+- **AI 产出：** 调整时间校验位置，按实际变化的字段写入修订前后值，补充接口与并发测试，更新接口说明和复测记录。
 - **AI 参与比例估计：** 约 95%，按本次实现、测试与文档修改估计。
 - **人工审核：** D 提出两处与设计约定的差异，B 确认修改。提交 `c7fd65e` 后，D 在 [#96](https://github.com/onnisama/Course-Video-Intelligence/pull/96) 批准。
 - **验证方式与结果：** 在旧实现上复现 7 个失败场景。修订后字幕校对 32 项通过，全套后端 484 项及 6 个子测试通过，含 PostgreSQL 并发写入。前端 132 项、类型检查、构建、OpenAPI 与浏览器走查通过。
@@ -1252,7 +1252,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **AI 工具及模型：** Codex（GPT-6）
 - **使用目的：** 处理 [#96 批准后的补充意见](https://github.com/onnisama/Course-Video-Intelligence/pull/96#issuecomment-8033906585)，避免字幕中的孤立 UTF-16 代理项在写入数据库时引发编码异常。
 - **输入内容摘要：** B 转达的协作要求、D 的复核说明、字幕保存服务、错误响应约定和合成测试数据。
-- **AI 产出：** 在字幕输入校验中检查 UTF-8 编码，增加孤立高代理项、孤立低代理项及合法代理对的接口回归测试，更新[复测记录](./testing/issue-77/README.md)。
+- **AI 产出：** 在字幕输入校验中检查 UTF-8 编码，增加孤立高代理项、孤立低代理项及合法代理对的接口回归测试，更新复测记录。
 - **AI 参与比例估计：** 约 95%，按本次代码、测试和文档修改估计。
 - **人工审核：** D 在 [#96](https://github.com/onnisama/Course-Video-Intelligence/pull/96#issuecomment-8033906585) 批准前一版后补充编码校验建议，明确不影响批准。B 采纳建议，补丁通过自动化回归。
 - **验证方式与结果：** 旧实现复现两处编码异常。修复后字幕校对 35 项、全套后端 487 项及 6 个子测试、前端 132 项通过。OpenAPI、类型检查、构建与浏览器走查通过。
@@ -1357,7 +1357,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **AI 工具及模型：** Codex（GPT-6）
 - **使用目的：** 在学生播放页实现课内字幕检索，按 A 的检索与上下文设计、C 的定位设计衔接三个只读接口。
 - **输入内容摘要：** #28–#31 验收条件、接口设计说明 §5、测试计划 V3-01 至 V3-04 与 V3-07、现有播放页、会话恢复和请求客户端。测试使用合成字幕和无声视频。
-- **AI 产出：** 搜索面板、请求与响应校验、关键词高亮、分页、前后各一条上下文、按最新位置跳转、权限变化处理、单元测试、浏览器脚本和[初版验收记录](https://github.com/onnisama/Course-Video-Intelligence/blob/8012bff4bd9bf9ab86894bd8dca7c5a82dcf50cd/docs/testing/issue-28/README.md)。
+- **AI 产出：** 搜索面板、请求与响应校验、关键词高亮、分页、前后各一条上下文、按最新位置跳转、权限变化处理、单元测试、浏览器脚本和初版验收记录。
 - **AI 参与比例估计：** 约 85%（B 于 2026-12-28 按本次代码、测试和文档产出确认）。团队提供需求与设计，B 确定工作范围及协作边界，Codex 完成实现、测试和记录整理。
 - **人工审核：** B 确定 #28–#30 的范围。A 在 [#115](https://github.com/onnisama/Course-Video-Intelligence/pull/115#issuecomment-8152455284) 确认检索、分页和上下文约定，C 在 [#115](https://github.com/onnisama/Course-Video-Intelligence/pull/115#issuecomment-8153309706) 确认定位字段和错误码，并在评审中提出两项修改和一条建议。
 - **验证方式与结果：** 前端 218 项通过，其中新增 25 项。类型检查、生产构建及现有 OpenAPI 校验通过。Chrome 在 1366×768 和 390×844 下以模拟接口复核分页、时间重排、上下文、越界保护、404 与 403 清理。原 #13 真实播放回归在隔离 PostgreSQL 上 4 项通过。
@@ -1372,7 +1372,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **AI 工具及模型：** Codex（GPT-6）
 - **使用目的：** 解决旧上下文请求打断其他视频定位、合集刷新失败误报为空、下架后提示消失三个问题。
 - **输入内容摘要：** [C 的复现步骤](https://github.com/onnisama/Course-Video-Intelligence/pull/115#pullrequestreview-6525183164)、A 和 C 确认的接口、`dev@ea1fbcc` 和 `5dbb36d`、合成视频和字幕、B 的分支记录。
-- **AI 产出：** 分别处理失效结果清理和定位取消，调整播放页状态，补充 5 个单元测试、浏览器回归和[联调记录](https://github.com/onnisama/Course-Video-Intelligence/blob/fc7a24c65e258d9baf8d3bdb0edc8223eb887adf/docs/testing/issue-28/README.md)。按原编号整合 #103 和 #115 中 B 的记录，依据评审和测试结果更正过时的审核说明。
+- **AI 产出：** 分别处理失效结果清理和定位取消，调整播放页状态，补充 5 个单元测试、浏览器回归和联调记录。按原编号整合 #103 和 #115 中 B 的记录，依据评审和测试结果更正过时的审核说明。
 - **AI 参与比例估计：** 约 85%（B 于 2026-12-29 确认），按本次修复、测试和记录整理估计。C 发现问题并给出修改建议，Codex 实现修改和回归用例。
 - **人工审核：** C 复测初版并提出两项修改和一条建议。A 核对了检索与上下文接口，B 转达组长对记录顺序和审核说明的意见。
 - **验证方式与结果：** 原版三项均可复现。同步 #124、#125 后，前端 247 项、后端 890 项及 6 个子测试、4 项播放回归通过。类型检查、构建和 OpenAPI 校验通过。FastAPI、隔离 PostgreSQL 和 Chrome 在两种视口合计通过 8 项联调，修订起点后实测定位到 8.125 秒。核对 B 的 30 条记录和报告的 91 条来源链接，按原取数版本复算的 8 个阶段均值与报告一致。
@@ -1721,7 +1721,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **AI 工具及模型：** Codex GPT-6.3 Astra
 - **使用目的：** 验证 [#13](https://github.com/onnisama/Course-Video-Intelligence/issues/13) 中生成服务故障期间已发布视频仍可正常播放的可用性要求，检查生成任务与学生播放功能的相互影响，补充自动化回归测试和浏览器验收证据。
 - **输入内容摘要：** SRS §5.3 可用性要求（`NFR-VID-01`）、#13 用户故事及验收标准、v0.2 测试计划中的 C-07、X-06 和 ADV-02、`dev` 分支（`bfc3cbd`）的生成任务、受控播放、权限校验及审核发布实现，以及已有测试代码和合成样片生成方法。
-- **AI 产出：** 检查生成任务与视频播放的调用关系，编写生成故障隔离自动化测试及 Playwright 浏览器验收脚本。构造同一课程下的已发布视频和草稿视频，模拟 ASR 断流、限流、超时及 LLM 服务不可用四类故障，验证故障期间及失败后的学生播放、分段请求、草稿访问限制和教师发布能力。整理浏览器截图、播放时间记录及[验收报告](testing/issue-13/README.md)。
+- **AI 产出：** 检查生成任务与视频播放的调用关系，编写生成故障隔离自动化测试及 Playwright 浏览器验收脚本。构造同一课程下的已发布视频和草稿视频，模拟 ASR 断流、限流、超时及 LLM 服务不可用四类故障，验证故障期间及失败后的学生播放、分段请求、草稿访问限制和教师发布能力。整理浏览器截图、播放时间记录及验收报告。
 - **AI 参与比例估计：** 90%
 - **人工审核：** 我确认了 #13 的开发及验收范围，要求从最新的 `dev` 建立独立工作树，先检查现有实现，再补充自动化测试和浏览器验收，并保持 #86 开发分支独立。重点审核生成故障是否影响已发布视频播放、草稿访问权限及测试结果是否符合课程验收要求。
 - **验证方式与结果：**
@@ -2081,7 +2081,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **AI 工具及模型：** Antigravity（Gemini Neon / Gemini Flash）、DeepSeek-V4.1-flash（独立只读代码审阅）
 - **使用目的：** 实现 Issue `#76`（对齐 `#73`、`#74` 的 Design Tokens 与顶栏复用规范），将学生播放页重构为视频主画面与可扩展右侧课程合集容器，补充前端单元测试与隔离环境 Chromium 多视口自动化走查，并根据人工验收、独立审阅与 PR `#92` 评审意见完成修订与提交。
 - **输入内容摘要：** Issue `#76` / `#73` / `#74` 规格与 PR `#82` / `#90` / `#92` 评审反馈、`origin/dev` 前端源码（`App.vue`、`AppHeader.vue`、`StudentCourses.vue`、`theme.css`、`api.ts`、`courseList.ts`）、`backend/app/video_routes.py` 及 `docs/engineering-guidelines.md`（不含密钥、真实用户数据或未授权课程媒体）。
-- **AI 产出：** 新增 `frontend/src/studentPlayer.ts`（时长格式化、1% 钳制 `[1s, 5s]` 动态快进/快退计算、键盘导航、视口/面板最小滚动偏移计算、播放状态机与防竞态逻辑）、`frontend/src/components/PlayerSidePanel.vue`（预留 `header-extra`/`toolbar`/主体插槽的可扩展侧栏）、`frontend/src/components/VideoPlaylist.vue`（独立滚动课程合集、键盘焦点视口联动与实时播放状态同步）及 `frontend/test/studentPlayer.test.mjs`（16 项单元测试）；重构 `StudentCourses.vue` 并调整 `App.vue` 会话检查态/桌面弹性满高布局与 `AppHeader.vue` 全宽及窄屏单行防换行布局；在本地临时 scratch 目录编写合成 H.264/AAC MP4 模拟服务与 Playwright 走查脚本，产出并刷新 `docs/testing/issue-76/` 下 8 张前后对照与关键状态截图，起草 PR `#92` 正文与复审回复。
+- **AI 产出：** 新增 `frontend/src/studentPlayer.ts`（时长格式化、1% 钳制 `[1s, 5s]` 动态快进/快退计算、键盘导航、视口/面板最小滚动偏移计算、播放状态机与防竞态逻辑）、`frontend/src/components/PlayerSidePanel.vue`（预留 `header-extra`/`toolbar`/主体插槽的可扩展侧栏）、`frontend/src/components/VideoPlaylist.vue`（独立滚动课程合集、键盘焦点视口联动与实时播放状态同步）及 `frontend/test/studentPlayer.test.mjs`（16 项单元测试）；重构 `StudentCourses.vue` 并调整 `App.vue` 会话检查态/桌面弹性满高布局与 `AppHeader.vue` 全宽及窄屏单行防换行布局；在本地临时 scratch 目录编写合成 H.264/AAC MP4 模拟服务与 Playwright 走查脚本，产出 8 张前后对照与关键状态截图，起草 PR `#92` 正文与复审回复。
 - **AI 参与比例估计：** 80%
 - **人工审核：** 成员 D 亲自在本地浏览器完成多轮手工验收与交互核对（提出宽屏满屏铺开、文案改「课程合集」、动态快进步长、消除切页波浪图闪现与窄屏视频满宽置顶等修改要求），引入独立只读审阅复核代码与证据，并审核 PR `#92` 评审修订与复验结果后授权提交、推送与回复 PR。编号顺延至 `AI-D-014`，避免与 `docs/detailed-design` 的 `AI-D-012` 及 PR `#91` 的 `AI-D-013` 冲突。
 - **验证方式与结果：** 首轮运行 `pnpm --dir frontend test`（`96/96`）、`typecheck`、`build` 与 `git diff --check` 通过；同步 `origin/dev` 并完成 PR `#92` 评审修订后，`pnpm --dir frontend test`（`116/116`）、`pnpm --dir frontend typecheck`、`pnpm --dir frontend build` 与 `git diff --check origin/dev...HEAD` 全部通过；在本地隔离构建产物 + `ffmpeg` 合成 H.264/AAC MP4（Range 206 流）环境下通过 Playwright Chromium 走查并目视核对截图，覆盖 `961×560` / `961×520` 下 200 字课程名（6 行）与 200 字视频标题无裁切且底部控件完整可见、`768×768` / `390×844` 上 30 条合集 `Home`/`End`/方向键焦点在面板与视口内同步可见且 `1366×768` 零整页跳动、选片播放/暂停/继续/自然播完/回拖/重播/403 失败、自动播放拦截回退及延迟媒体响应等待首帧期间保持「加载中」的状态同步、`1366×768`/`1920×1080`/`2560×1440`/`390×844`（含 128 字长用户名）无横向溢出、会话检查无波浪图闪现、动态快进/快退与顶栏不误拦截、切源止音、0 视频空状态、片单 503 重试及 403/播放途中权限撤销恢复。

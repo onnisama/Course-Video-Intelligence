@@ -96,4 +96,4 @@ role = require_course_permission(engine, identity, course_id, CourseAction.VIDEO
 - 课程列表与详情的接口回归覆盖非成员读取和未登录访问。教师通过 #24 的成员管理接口撤销学生或助教权限后，原会话读取本课详情返回 `403`，列表仅保留其他获授权课程，其他课程详情仍可读取。
 - 视频列表和播放接口接入后，逐项验证未登录、跨课程、未发布内容和撤销后直接请求播放链接的访问限制。 [#9 上传](https://github.com/onnisama/Course-Video-Intelligence/issues/9) · [#10 已上传视频](https://github.com/onnisama/Course-Video-Intelligence/issues/10) · [#25 学生课程入口](https://github.com/onnisama/Course-Video-Intelligence/issues/25)
 - 审核和检索接口接入后，验证跨课程写入被拒绝且数据无变化。检索结果与命中数只统计本课已发布且调用者有权读取的内容。 [#18 审核发布](https://github.com/onnisama/Course-Video-Intelligence/issues/18) · [#28 课内字幕检索](https://github.com/onnisama/Course-Video-Intelligence/issues/28)
-- v0.3 闭环：新增[跨模块权限闭环回归](../../backend/tests/test_permission_closure.py)与[验收记录](../testing/issue-27/README.md)，覆盖 `V3-07` 的跨课程隔离、未发布内容隔离、越权写入不落库、重审隔离/重新发布恢复以及学生/助教撤权；自动化在 SQLite 与隔离 PostgreSQL 17.12 均通过。
+- v0.3 闭环：新增[跨模块权限闭环回归](../../backend/tests/test_permission_closure.py)，覆盖 `V3-07` 的跨课程隔离、未发布内容隔离、越权写入不落库、重审隔离/重新发布恢复以及学生/助教撤权；自动化在 SQLite 与隔离 PostgreSQL 17.12 均通过。
