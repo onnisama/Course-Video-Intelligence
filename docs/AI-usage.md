@@ -925,6 +925,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
   - 第二轮三角色痛点改造完成后运行 `cd frontend && pnpm run typecheck && pnpm run test && pnpm run build`：`vue-tsc --noEmit` 0 错误、`node --test` **316 passed, 0 failed**（298 条基线 + 18 条新增）、`vite build` 成功（649ms）。第二轮新增交互的浏览器真机复测待执行。
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** ① 保持 `uploadCourseVideo` 在无 `onProgress` 或无 `XMLHttpRequest` 环境时回退 `fetch`，保持 `studentPlayer.ts` 的 `seekToPosition` / `useStudentCoursePlayer` 与 `courseTabs.ts` 原契约不变，避免破坏既有单测；② 首轮浏览器走查发现并修复 5 处瑕疵（移除上传舱重复「收起」按钮、审核顶部改为「总进度」并补分项 tooltip、学生端跳转 HUD 改底部居中避免遮挡左上角、390px 窄屏 `.stage-bar` 改单行紧凑布局、登录样片检索示例去除拟态按钮外观）；③ 未修改后端 `/auth/me` 返回字段，改为纯前端按已加载课程角色降权「新建课程」视觉层级。
+- **PR 评审修订：** 针对 PR Requested Changes 逐项完成修复：① 断点续播存储键升级至 `v2` 并按 `userId` 严格隔离，拆分 `initialPausedSelect` 与 `fromPosition` 以修复默认预选不恢复上次进度且跨账号串用的问题；② `useSubtitleSearch.locate` 改为返回结构化结果并新增 `cancelLocate()`，仅在定位成功时展示跳转 HUD，失败（404/409/422）在舞台下方 `stageNotice` 明确提示且视频下架时立即清理旧字幕/章节/HUD，手动切换视频等操作通过 `navigationEpoch` 取消在途定位防止覆盖新选择；③ `SubtitlePanel` 在 `state === 'ready'` 时 emit `subtitles-change` 并为 `<track>` 绑定 `:key="captionTrackUrl"`，点击「刷新」同步更新画面 CC 与 WebVTT 轨道；④ `CourseVideos` 新增 `isSupportedMp4File` 严格校验，选择/拖入无效文件时立即清空旧文件、`input.value`、自动标题与遥测并禁用「开始上传」；⑤ 恢复 `b653575` 删除的 `docs/testing/` 下 46 个历史验收材料以修复文档引用；⑥ 同步落实全部 3 项非阻塞建议（依据 URL `review` 参数在刷新/前进后退恢复审核工作区、390px 窄屏时间编辑栏改为单列防止「取当前」按钮裁切、批量授予已有成员增加角色变更二次确认与教师保护跳过）。补充 `learningHelpers.test.mjs` 与 `subtitleSearch.test.mjs` 回归单测。
 
 #### 成员 B：
 
