@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
+import type { PublishedChapter } from '../chapterApi'
 import PlayerSidePanel from './PlayerSidePanel.vue'
 import { formatChapterTime, useChapterNavigation, type ChapterPanelProps } from '../useChapterNavigation'
 
 const props = defineProps<ChapterPanelProps>()
-const emit = defineEmits<{ denied: [status: 401 | 403]; unavailable: [videoId: string] }>()
+const emit = defineEmits<{
+  denied: [status: 401 | 403]
+  unavailable: [videoId: string]
+  'chapters-change': [items: PublishedChapter[]]
+}>()
 const { chapters, state, activeId, locating, notice, positionError, load, locate } =
   useChapterNavigation(props, status => emit('denied', status), id => emit('unavailable', id))
 const meta = computed(() => state.value === 'ready' ? `共 ${chapters.value.length} 章` : undefined)
@@ -16,14 +21,17 @@ const rows = computed(() => chapters.value.map(chapter => {
   return { chapter, preview, showSource: !allGenerated.value && chapter.ai_generated }
 }))
 const expanded = ref(new Set<string>())
-watch(chapters, () => expanded.value.clear())
+watch(chapters, items => {
+  expanded.value.clear()
+  emit('chapters-change', items)
+})
 
 function toggleSummary(id: string) {
   if (expanded.value.has(id)) expanded.value.delete(id)
   else expanded.value.add(id)
 }
 
-defineExpose({ reload: load })
+defineExpose({ reload: load, locate })
 </script>
 
 <template>
@@ -31,17 +39,25 @@ defineExpose({ reload: load })
     <template v-if="meta" #toolbar>
       <div class="chapter-meta">
         <span v-if="allGenerated" class="source">
-          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
             <circle cx="8" cy="8" r="6.5" />
-            <path d="m4.8 8 2.1 2.1 4.3-4.4" />
+            <path d="m4.8 8 2.1 2.1 4.3-4.4" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
           AI 生成，已人工确认
         </span>
-        <span>{{ meta }}</span>
+        <span class="tabular">{{ meta }}</span>
       </div>
     </template>
 
-    <p v-if="state === 'loading'" class="state message" role="status">正在加载章节目录…</p>
+    <div v-if="state === 'loading'" class="sk-list" role="status" aria-label="正在加载章节目录">
+      <div v-for="n in 4" :key="n" class="sk-chapter" aria-hidden="true">
+        <div class="skeleton sk-dot"></div>
+        <div class="sk-lines">
+          <div class="skeleton sk-title"></div>
+          <div class="skeleton sk-desc"></div>
+        </div>
+      </div>
+    </div>
     <div v-else-if="state !== 'ready'" class="message" role="alert">
       <p>{{ notice }}</p>
       <button v-if="state === 'failed'" type="button" class="secondary" @click="load()">重新加载</button>
@@ -62,7 +78,7 @@ defineExpose({ reload: load })
           >
             <span class="marker" aria-hidden="true"></span>
             <span class="title">{{ chapter.title }}</span>
-            <span class="timestamp">{{ chapter.chapter_id === locating ? '定位中…' : formatChapterTime(chapter.start_seconds) }}</span>
+            <span class="timestamp tabular">{{ chapter.chapter_id === locating ? '定位中…' : formatChapterTime(chapter.start_seconds) }}</span>
             <span :id="`chapter-summary-${chapter.chapter_id}`" class="summary">
               {{ preview && !expanded.has(chapter.chapter_id) ? preview : chapter.summary }}
             </span>
@@ -95,7 +111,22 @@ defineExpose({ reload: load })
 }
 .chapter-meta, .source { font-size: var(--text-xs); color: var(--muted); }
 .chapter-meta > :last-child { margin-left: auto; }
-.source svg { color: var(--success); }
+.source svg { color: var(--success); flex: none; }
+.sk-list {
+  display: grid;
+  gap: 14px;
+  padding: var(--s4);
+}
+.sk-chapter {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+.sk-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; }
+.sk-lines { display: grid; gap: 6px; }
+.sk-title { height: 14px; width: 65%; }
+.sk-desc { height: 11px; width: 92%; }
 .message {
   display: grid;
   justify-items: center;
@@ -104,18 +135,19 @@ defineExpose({ reload: load })
   text-align: center;
   font-size: var(--text-sm);
 }
-.chapters { list-style: none; margin: 0; padding: var(--s2); }
+.chapters { list-style: none; margin: 0; padding: var(--s2); display: grid; gap: 2px; }
 .chapters li {
   position: relative;
   border-radius: var(--radius);
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 .chapters li:not(:last-child)::after {
   content: '';
   position: absolute;
   left: 19px;
-  top: 33px;
-  bottom: -13px;
-  border-left: 1px solid var(--control-line);
+  top: 31px;
+  bottom: -14px;
+  border-left: 1px solid var(--rule-strong);
   pointer-events: none;
 }
 .jump {
@@ -131,20 +163,24 @@ defineExpose({ reload: load })
   font-weight: 600;
 }
 .marker {
+  position: relative;
+  z-index: 1;
   justify-self: center;
-  margin-top: 6px;
+  margin-top: 5px;
   width: 10px;
   height: 10px;
   border-radius: 50%;
   border: 2px solid var(--control-line);
   background: var(--paper);
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
-.title { overflow-wrap: anywhere; text-wrap: balance; }
+.title { overflow-wrap: anywhere; text-wrap: balance; color: var(--ink); }
 .timestamp {
-  padding: 0 var(--s1);
-  margin-right: calc(-1 * var(--s1));
-  font: 600 var(--text-xs)/1.7 var(--mono);
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  font: 600 var(--text-xs)/1.5 var(--mono);
   color: var(--accent);
+  background: var(--accent-soft);
 }
 .summary {
   grid-column: 2 / -1;
@@ -152,22 +188,27 @@ defineExpose({ reload: load })
   color: var(--muted);
   font-size: var(--text-xs);
   font-weight: 400;
-  line-height: 1.65;
+  line-height: 1.62;
 }
 .actions { flex-wrap: wrap; padding: 0 var(--s3) var(--s3) 35px; }
 .error { margin: 0 var(--s3) var(--s2) 35px; }
-.actions .link { font-size: var(--text-xs); }
+.actions .link, .actions :deep(.link) { font-size: var(--text-xs); }
 .chapters li:hover { background: var(--canvas); }
-.chapters li.active { background: var(--accent-soft); }
-.jump:hover, .active .jump { color: var(--accent); }
+.chapters li.active {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+.active .title { color: var(--accent-hover); }
 .active .marker {
   background: var(--accent);
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--paper);
 }
 .active .timestamp {
-  border-radius: var(--radius-sm);
   background: var(--accent);
   color: var(--paper);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chapters li, .marker { transition: none; }
 }
 </style>
