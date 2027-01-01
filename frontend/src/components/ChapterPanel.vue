@@ -22,6 +22,8 @@ function toggleSummary(id: string) {
   if (expanded.value.has(id)) expanded.value.delete(id)
   else expanded.value.add(id)
 }
+
+defineExpose({ reload: load })
 </script>
 
 <template>

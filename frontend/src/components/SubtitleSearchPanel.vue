@@ -71,8 +71,20 @@ onBeforeUnmount(reset)
         <ol v-if="context?.id === hit.segment_id && context.items" class="context-list" aria-label="字幕上下文">
           <li v-for="line in context.items" :key="line.segment_id" :class="{ matched: line.segment_id === hit.segment_id }">
             <div class="stamp">
-              {{ formatHitTime(line.start_seconds) }}
-              <strong v-if="line.segment_id === hit.segment_id">命中字幕</strong>
+              <span class="stamp-info">
+                {{ formatHitTime(line.start_seconds) }}
+                <strong v-if="line.segment_id === hit.segment_id">命中字幕</strong>
+              </span>
+              <slot
+                name="feedback"
+                :segment="{
+                  segment_id: line.segment_id,
+                  video_id: hit.video_id,
+                  video_title: hit.video_title,
+                  text: line.text,
+                  start_seconds: line.start_seconds,
+                }"
+              />
             </div>
             <p>{{ line.text }}</p>
           </li>
@@ -89,6 +101,17 @@ onBeforeUnmount(reset)
           <span v-if="context?.id === hit.segment_id && !context.items" role="status">
             {{ context.error || '加载中…' }}
           </span>
+          <slot
+            v-if="!(context?.id === hit.segment_id && context.items)"
+            name="feedback"
+            :segment="{
+              segment_id: hit.segment_id,
+              video_id: hit.video_id,
+              video_title: hit.video_title,
+              text: hit.text,
+              start_seconds: hit.start_seconds,
+            }"
+          />
         </div>
       </li>
     </ol>
@@ -149,7 +172,14 @@ nav button, .context-action button { min-height: 32px; }
 mark { background: var(--warning-soft); color: var(--warning); font-weight: 700; }
 .context-list li { padding: var(--s2) var(--s3); color: var(--muted); }
 .context-list .matched { border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--ink); }
-.stamp { margin-bottom: var(--s1); }
+.stamp {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-bottom: var(--s1);
+}
 .stamp strong { margin-left: var(--s2); color: var(--accent); }
-.context-action { margin-top: var(--s1); justify-content: space-between; }
+.stamp :deep(.link), .context-action :deep(.link) { font-size: var(--text-xs); }
+.context-action { margin-top: var(--s1); justify-content: space-between; flex-wrap: wrap; }
 </style>

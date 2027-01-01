@@ -886,6 +886,27 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **处理结论：** 采纳。
 - **修改或拒绝说明：** 现有实现已满足 `#27` 权限要求，本次以跨模块回归固定行为并补充验收证据；正式交叉签收仍按测试计划由 A/D/B/C 对应成员完成，B 的反馈入口与 C 的 PR #127 合并后需补前端人工签收。
 
+##### AI-A-045｜学生端视频字幕展示、AI 标注与错误反馈入口实现及端到端测试（#19、V3-05、V3-06）
+
+- **日期：** 2027-01-01
+- **项目阶段：** v0.3 编码实现与端到端测试
+- **AI 工具及模型：** Antigravity
+- **使用目的：** 补齐 `FR-REV-05`、`V3-05`、`V3-06` 在学生播放页的缺失入口，接入当前视频已发布字幕展示、字幕/章节「AI 生成，已人工确认」标注及错误反馈提交交互，并按仓库分层测试门禁完成隔离环境全链路验收。
+- **输入内容摘要：** 仓库 `origin/dev@7e309d9` 的 SRS `FR-REV-05`、测试计划、`engineering-guidelines.md`、`feedback_routes.py`、`error_feedback.py`、`published_content.py`、`StudentCourses.vue`、`ChapterPanel.vue`、`SubtitleSearchPanel.vue`、`api.ts`、`theme.css` 及前端单测；验收仅使用新建隔离 PostgreSQL 17.12 容器、合成 12s MP4 与合成账号，不含真实密钥、共享环境数据或未授权课程素材。
+- **AI 产出：** 新增 `frontend/src/studentSubtitleApi.ts`、`useSubtitlePanel.ts`、`useStudentFeedback.ts`、`components/SubtitlePanel.vue`、`components/StudentFeedbackDialog.vue` 及单测 `frontend/test/studentSubtitlePanel.test.mjs`、`studentFeedback.test.mjs`；修改 `frontend/src/StudentCourses.vue`（4 栏导航、反馈状态机与提示条）、`components/ChapterPanel.vue`（暴露 `reload`）、`components/SubtitleSearchPanel.vue`（增加可选 `#feedback` 插槽）。
+- **AI 参与比例估计：** 90%
+- **人工审核：** 人工审查测试学生端视频字幕展示、AI 标注与错误反馈入口正确实现。
+- **验证方式与结果：**
+  - 迁移与契约：新建隔离容器 `postgres:17.12-bookworm` 双库（`cvi_test`、`cvi_e2e`）`alembic upgrade head` 与 `current --check-heads` 均为 `0011 (head)`；`docs/design/check_openapi.py` 输出 `openapi.yaml: OK`；`git diff --check` 通过。
+  - 前端自动化：`pnpm test` **291 passed, 0 failed**；`pnpm run typecheck` 与 `pnpm run build` 均退出 0。
+  - 后端回归：真实 PostgreSQL 17 集成/并发测试（`test_feedback_postgres.py`、`test_permission_closure.py`、`test_subtitle_position.py`、`test_error_feedback.py`）**51 passed**；全量非 PostgreSQL 回归 **870 passed, 97 deselected, 6 subtests passed**。
+  - HTTP 安全/对抗矩阵：真实同源服务 13/13 项通过（匿名 `401`、跨课目标 `404`、跨课路径 `403`、草稿视频 `409`、助教/教师调提交 `403`、跨源 `403 ORIGIN_FORBIDDEN`、`\x00`/全角空白/201 字 `422`、学生查列表 `403`、拉草稿字幕 `404`、拉 V1 字幕 `200`）。
+  - 真实浏览器端到端（`1366×768` 与 `390×844`）：`TC-E2E-01`–`TC-E2E-07` 共 7 组全部通过（0 `console.error`、0 `pageerror`、无横向溢出），覆盖 AI 标注、XSS 纯文本渲染、定位跳转（误差 0s ≤ 1.0s）、空章节态、前端 0 POST 边界拦截、字幕/章节/搜索 3 处提交 `201`、刷新后服务端 `409` 限流、助教 `PATCH 200` 处理后学生二次提交 `201`、重审回退 `409` 隔离刷新及实时撤权 `403` 清空。提示条配色修复后仅重跑单测/类型检查/构建，未再次截图复核。
+  - 测试结束后已停止临时 `uvicorn`/`vite` 进程并删除临时 PG 容器及 `data/local/v03-e2e-*` 临时媒体与清单。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** ① 首次类型检查报 `studentSubtitleApi.ts` 未使用的 `ApiError` 导入（`TS6133`），已移除并复跑通过；② 人工复核端到端截图时发现 `409 CONTENT_NOT_PUBLISHED` 不可用提示误用绿色成功样式，且成功提示在窄侧栏断字，已为 `StudentFeedbackNotice` 增加 `tone: 'success' | 'warning'`、精简成功文案、补全 `--warning-soft`/`--warning` 样式与 `alert` 语义角色，并在 `studentFeedback.test.mjs` 增加 `tone` 断言后复跑门禁通过。
+- **PR #136 评审修订：** Antigravity 依据 `SE-MAX-F` 的评审意见修复三项内容：① 取消前端 `isFeedbackPending` 对按钮的永久禁用（改标「再次反馈」），弹窗打开态阻止背景触发器替换目标或清空输入，由后端 `409 FEEDBACK_ALREADY_PENDING` 实时裁决是否允许再次提交；② 新增 `frontend/src/dialogFocus.ts` 并在 `StudentFeedbackDialog.vue` 接入捕获阶段键盘与 `focusin` 焦点陷阱、提交报错后恢复 `textarea` 焦点、`Escape` 随时关闭（提交中除外）及关闭后恢复原触发按钮焦点；③ 在 `SubtitlePanel.vue` 工具栏增加「刷新」按钮以便字幕仅改文字时拉取最新内容。新增 `frontend/test/dialogFocus.test.mjs` 并在 `studentFeedback.test.mjs` 补回归断言。复跑 `pnpm test` **298 passed, 0 failed**、`typecheck`/`build`/`check_openapi.py`/`git diff --check` 全部通过；在隔离 PG 17 + FastAPI + Vite + Chrome（`1366×768`）实测通过 `Shift+Tab`/`Tab` 循环陷阱、409 后自动聚焦输入框与 `Escape` 关闭回焦点、助教处理后不刷新页面二次提交 `201` 及「刷新」更新字幕文字与弹窗摘录（0 `console.error` / 0 `pageerror`）。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿
