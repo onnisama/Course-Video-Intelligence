@@ -151,7 +151,9 @@ export function computeReviewProgress(
   const chapPending = Math.min(chapTotal, safeCount(chaptersUnconfirmed))
   const remainingItems = subPending + chapPending
   const confirmedItems = Math.max(0, totalItems - remainingItems)
-  const percent = totalItems > 0 ? Math.round((confirmedItems / totalItems) * 100) : 0
+  const percent = totalItems > 0
+    ? (remainingItems === 0 ? 100 : Math.min(99, Math.round((confirmedItems / totalItems) * 100)))
+    : 0
   return {
     totalItems,
     confirmedItems,

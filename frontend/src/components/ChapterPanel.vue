@@ -11,7 +11,7 @@ const emit = defineEmits<{
   unavailable: [videoId: string]
   'chapters-change': [items: PublishedChapter[]]
 }>()
-const { chapters, state, activeId, locating, notice, positionError, load, locate } =
+const { chapters, state, activeId, locating, notice, positionError, load, locate, cancelLocate } =
   useChapterNavigation(props, status => emit('denied', status), id => emit('unavailable', id))
 const meta = computed(() => state.value === 'ready' ? `共 ${chapters.value.length} 章` : undefined)
 const allGenerated = computed(() => chapters.value.length > 0 && chapters.value.every(item => item.ai_generated))
@@ -23,7 +23,7 @@ const rows = computed(() => chapters.value.map(chapter => {
 const expanded = ref(new Set<string>())
 watch(chapters, items => {
   expanded.value.clear()
-  emit('chapters-change', items)
+  if (state.value === 'ready') emit('chapters-change', items)
 })
 
 function toggleSummary(id: string) {
@@ -31,7 +31,7 @@ function toggleSummary(id: string) {
   else expanded.value.add(id)
 }
 
-defineExpose({ reload: load, locate })
+defineExpose({ reload: load, locate, cancelLocate })
 </script>
 
 <template>

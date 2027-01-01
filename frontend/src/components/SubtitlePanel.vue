@@ -12,7 +12,7 @@ const emit = defineEmits<{
   unavailable: [videoId: string]
   'subtitles-change': [items: PublishedSubtitleSegment[]]
 }>()
-const { subtitles, state, activeId, locating, notice, positionError, load, locate } =
+const { subtitles, state, activeId, locating, notice, positionError, load, locate, cancelLocate } =
   useSubtitlePanel(props, status => emit('denied', status), id => emit('unavailable', id))
 
 const listRef = ref<HTMLOListElement | null>(null)
@@ -79,7 +79,7 @@ watch(() => props.video.id, () => {
   manualFollow.value = false
 })
 
-defineExpose({ reload: load })
+defineExpose({ reload: load, cancelLocate })
 </script>
 
 <template>

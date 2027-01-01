@@ -71,6 +71,13 @@ test('computeReviewProgress 精确汇总就绪度与发布门禁', () => {
     percent: 100,
     readyToPublish: true,
   })
+  assert.deepEqual(computeReviewProgress(210, 1, 3, 0), {
+    totalItems: 213,
+    confirmedItems: 212,
+    remainingItems: 1,
+    percent: 99,
+    readyToPublish: false,
+  })
   assert.equal(computeReviewProgress(10, 0, 0, 0).readyToPublish, false)
 })
 

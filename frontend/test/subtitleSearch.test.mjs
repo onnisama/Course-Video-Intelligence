@@ -347,3 +347,17 @@ test('locate 返回结果状态，cancelLocate 立即中止在途定位并阻止
   assert.equal(s.open.mock.callCount(), 0)
   assert.equal(s.locating.value, '')
 })
+
+test('locate 同步触发 onLocateStart 以便协调器立即取消其他定位通道', async t => {
+  const events = []
+  const s = setup(t, { onLocateStart: () => events.push('start') })
+  await s.search()
+  const hit = s.result.value.items[0]
+  const gate = Promise.withResolvers()
+  s.fetch.mock.mockImplementationOnce(() => gate.promise)
+  const pending = s.locate(hit)
+  events.push('after-call')
+  assert.deepEqual(events, ['start', 'after-call'])
+  gate.resolve(Response.json(position(hit, 50)))
+  assert.deepEqual(await pending, { ok: true })
+})

@@ -76,8 +76,11 @@ let jumpHudTimer: ReturnType<typeof setTimeout> | undefined
 let stageChapterAbort: AbortController | undefined
 let stageSubtitleAbort: AbortController | undefined
 let stageJumpAbort: AbortController | undefined
+let stageSubtitleVersion = 0
+let stageChapterVersion = 0
 let navigationEpoch = 0
 let lastSavedAtMs = 0
+type NavigationSource = 'timeline' | 'search' | 'chapter' | 'subtitle'
 const restoredForVideo = new Set<string>()
 const staging = ref<{ id: string; signal: AbortSignal }>()
 const stageColumn = ref<HTMLElement | null>(null)
@@ -161,22 +164,41 @@ function applyStageSubtitles(items: PublishedSubtitleSegment[]): void {
   }
 }
 
-function handlePanelSubtitlesChange(items: PublishedSubtitleSegment[]): void {
-  if (!selectedVideoId.value || !props.isCurrentSession()) return
+function handlePanelSubtitlesChange(videoId: string, items: PublishedSubtitleSegment[]): void {
+  if (selectedVideoId.value !== videoId || !props.isCurrentSession()) return
+  stageSubtitleVersion += 1
+  stageSubtitleAbort?.abort()
+  stageSubtitleAbort = undefined
   applyStageSubtitles(items)
 }
 
-function cancelPendingNavigation(): void {
+function handlePanelChaptersChange(videoId: string, items: PublishedChapter[]): void {
+  if (selectedVideoId.value !== videoId || !props.isCurrentSession()) return
+  stageChapterVersion += 1
+  stageChapterAbort?.abort()
+  stageChapterAbort = undefined
+  stageChapters.value = items
+}
+
+function cancelPendingNavigation(except?: NavigationSource): void {
   navigationEpoch += 1
   stageJumpAbort?.abort()
   stageJumpAbort = undefined
-  searchPanelRef.value?.cancelLocate()
+  if (except !== 'search') searchPanelRef.value?.cancelLocate()
+  if (except !== 'chapter') chapterPanelRef.value?.cancelLocate()
+  if (except !== 'subtitle') subtitlePanelRef.value?.cancelLocate()
   staging.value = undefined
   timelineLocatingChapterId.value = ''
   timelineLocatingSegmentId.value = ''
 }
 
+function handlePanelLocateStart(source: 'search' | 'chapter' | 'subtitle'): void {
+  cancelPendingNavigation(source)
+  stageNotice.value = ''
+}
+
 function clearStageSubtitles(): void {
+  stageSubtitleVersion += 1
   stageSubtitleAbort?.abort()
   stageSubtitleAbort = undefined
   stageSubtitles.value = []
@@ -188,13 +210,19 @@ async function loadStageSubtitles(videoId: string | null): Promise<void> {
   if (!videoId || view.value.kind !== 'course') return
   const courseId = view.value.course.id
   const controller = new AbortController()
+  const version = stageSubtitleVersion
   stageSubtitleAbort = controller
   try {
     const items = await listPublishedSubtitles(courseId, videoId, controller.signal)
-    if (controller.signal.aborted || !props.isCurrentSession() || selectedVideoId.value !== videoId) return
+    if (
+      controller.signal.aborted ||
+      version !== stageSubtitleVersion ||
+      !props.isCurrentSession() ||
+      selectedVideoId.value !== videoId
+    ) return
     applyStageSubtitles(items)
   } catch (failure) {
-    if (controller.signal.aborted) return
+    if (controller.signal.aborted || version !== stageSubtitleVersion) return
     if (failure instanceof ApiError && (failure.status === 401 || failure.status === 403)) {
       handleDenied(failure.status)
       return
@@ -328,12 +356,9 @@ function showJumpHud(seconds: number, label: string): void {
 }
 
 function clearStageChapters(): void {
+  stageChapterVersion += 1
   stageChapterAbort?.abort()
   stageChapterAbort = undefined
-  stageJumpAbort?.abort()
-  stageJumpAbort = undefined
-  timelineLocatingChapterId.value = ''
-  timelineLocatingSegmentId.value = ''
   stageChapters.value = []
 }
 
@@ -342,13 +367,19 @@ async function loadStageChapters(videoId: string | null): Promise<void> {
   if (!videoId || view.value.kind !== 'course') return
   const courseId = view.value.course.id
   const controller = new AbortController()
+  const version = stageChapterVersion
   stageChapterAbort = controller
   try {
     const items = await listPublishedChapters(courseId, videoId, controller.signal)
-    if (controller.signal.aborted || !props.isCurrentSession() || selectedVideoId.value !== videoId) return
+    if (
+      controller.signal.aborted ||
+      version !== stageChapterVersion ||
+      !props.isCurrentSession() ||
+      selectedVideoId.value !== videoId
+    ) return
     stageChapters.value = items
   } catch (failure) {
-    if (controller.signal.aborted) return
+    if (controller.signal.aborted || version !== stageChapterVersion) return
     if (failure instanceof ApiError && (failure.status === 401 || failure.status === 403)) {
       handleDenied(failure.status)
       return
@@ -389,7 +420,7 @@ async function handleTimelineChapterSelect(chapterId: string): Promise<void> {
         stageNotice.value = '该章节已变更或不可用，已刷新目录'
       } else {
         handleChapterUnavailable(video.id)
-        stageNotice.value = '该视频暂不可用，已刷新课程视频'
+        stageNotice.value = '该视频已暂时停止发布，已刷新课程视频列表'
       }
     } else if (failure instanceof ApiError && failure.status === 409) {
       stageNotice.value = '时间点无效，无法跳转'
@@ -408,12 +439,11 @@ async function handleTimelineChapterSelect(chapterId: string): Promise<void> {
 
 async function handleTimelineHitSelect(hit: SearchHit): Promise<void> {
   if (!searchPanelRef.value) return
-  cancelPendingNavigation()
-  stageNotice.value = ''
+  const locatePromise = searchPanelRef.value.locate(hit)
   const epoch = navigationEpoch
   timelineLocatingSegmentId.value = hit.segment_id
   try {
-    const outcome = await searchPanelRef.value.locate(hit)
+    const outcome = await locatePromise
     if (epoch !== navigationEpoch) return
     if (outcome.ok) {
       showJumpHud(hit.start_seconds, hit.text)
@@ -495,6 +525,7 @@ function applyPlaylist(published: PublishedCourseVideo[] | null) {
     clearStageChapters()
     clearStageSubtitles()
     stopCurrentPlayback()
+    stageNotice.value = '该视频已暂时停止发布，已刷新课程视频列表'
     if (panel.value === 'chapters' || panel.value === 'subtitles') panel.value = 'playlist'
   }
   if (feedbackTarget.value && !published?.some(video => video.id === feedbackTarget.value!.videoId) && !feedbackSubmitting.value) {
@@ -824,6 +855,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   mediaCheck?.abort()
+  cancelPendingNavigation()
   clearStageChapters()
   clearStageSubtitles()
   clearJumpHud()
@@ -1056,6 +1088,7 @@ onBeforeUnmount(() => {
               :has-video="hasVideo"
               :refresh-videos="refreshVideos"
               :open-position="openPosition"
+              :on-locate-start="() => handlePanelLocateStart('search')"
               @denied="handleDenied"
               @hits-change="searchHits = $event"
             >
@@ -1077,9 +1110,10 @@ onBeforeUnmount(() => {
               :current-time="currentTime"
               :is-current-session="isCurrentSession"
               :open-position="openPosition"
+              :on-locate-start="() => handlePanelLocateStart('subtitle')"
               @unavailable="handleChapterUnavailable"
               @denied="handleDenied"
-              @subtitles-change="handlePanelSubtitlesChange"
+              @subtitles-change="handlePanelSubtitlesChange(selectedVideo.id, $event)"
             >
               <template #feedback="{ segment }">
                 <button
@@ -1111,9 +1145,10 @@ onBeforeUnmount(() => {
               :current-time="currentTime"
               :is-current-session="isCurrentSession"
               :open-position="openPosition"
+              :on-locate-start="() => handlePanelLocateStart('chapter')"
               @unavailable="handleChapterUnavailable"
               @denied="handleDenied"
-              @chapters-change="stageChapters = $event"
+              @chapters-change="handlePanelChaptersChange(selectedVideo.id, $event)"
             >
               <template #feedback="{ chapter }">
                 <button
@@ -1267,7 +1302,7 @@ onBeforeUnmount(() => {
 }
 .jump-hud {
   position: absolute;
-  bottom: 58px;
+  top: 14px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 6;
@@ -1303,7 +1338,7 @@ onBeforeUnmount(() => {
 }
 .hud-enter-from, .hud-leave-to {
   opacity: 0;
-  transform: translate(-50%, 6px);
+  transform: translate(-50%, -6px);
 }
 .cc-overlay {
   position: absolute;

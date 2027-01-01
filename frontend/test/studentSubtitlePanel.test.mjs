@@ -190,3 +190,34 @@ test('openPosition 抛 409 INVALID_POSITION 时提示时间点无效且不可重
   assert.equal(p.positionError.value?.message, '时间点无效，无法跳转')
   assert.equal(p.positionError.value?.retryable, false)
 })
+
+test('locate 同步触发 onLocateStart，cancelLocate 仅中止在途定位而不中止字幕加载', async t => {
+  const events = []
+  const posGate = Promise.withResolvers()
+  const loadGate = Promise.withResolvers()
+  let loadCalls = 0
+  const p = await mountPanel(t, async url => {
+    if (url === path) return loadCalls++ === 0 ? list() : loadGate.promise
+    return posGate.promise
+  })
+  p.props.onLocateStart = () => events.push('start')
+  const locatePromise = p.locate(first.segment_id)
+  events.push('after-call')
+  assert.deepEqual(events, ['start', 'after-call'])
+  const locateSignal = p.fetch.mock.calls.at(-1).arguments[1].signal
+  p.cancelLocate()
+  assert.equal(locateSignal.aborted, true)
+  assert.equal(p.locating.value, '')
+  posGate.resolve(position(first))
+  await locatePromise
+  assert.equal(p.openPosition.mock.callCount(), 0)
+
+  const reloadPromise = p.load()
+  const loadSignal = p.fetch.mock.calls.at(-1).arguments[1].signal
+  p.cancelLocate()
+  assert.equal(loadSignal.aborted, false)
+  loadGate.resolve(list([second]))
+  await reloadPromise
+  assert.equal(p.state.value, 'ready')
+  assert.deepEqual(p.subtitles.value, [second])
+})

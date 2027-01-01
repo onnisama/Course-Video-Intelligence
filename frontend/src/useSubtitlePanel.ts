@@ -11,6 +11,7 @@ export interface SubtitlePanelProps {
   currentTime: number | null
   isCurrentSession: () => boolean
   openPosition: (videoId: string, seconds: number, signal: AbortSignal) => Promise<void>
+  onLocateStart?: () => void
 }
 
 export function formatSubtitleTime(seconds: number): string {
@@ -25,7 +26,8 @@ export function useSubtitlePanel(
   const notice = ref('')
   const locating = ref('')
   const positionError = ref<{ id: string; message: string; retryable: boolean }>()
-  let request: AbortController | undefined
+  let loadRequest: AbortController | undefined
+  let locateRequest: AbortController | undefined
 
   // 高亮跟随播放器实际时间。区间交叠时，优先显示起点最近的字幕片段。
   const activeId = computed(() => {
@@ -37,17 +39,31 @@ export function useSubtitlePanel(
     }
   })
 
-  function cancel() {
-    request?.abort()
+  function cancelLocate() {
+    locateRequest?.abort()
+    locateRequest = undefined
     locating.value = ''
     positionError.value = undefined
   }
 
-  function begin() {
+  function cancel() {
+    loadRequest?.abort()
+    loadRequest = undefined
+    cancelLocate()
+  }
+
+  function beginLoad() {
     cancel()
     notice.value = ''
-    request = new AbortController()
-    return request.signal
+    loadRequest = new AbortController()
+    return loadRequest.signal
+  }
+
+  function beginLocate() {
+    cancelLocate()
+    notice.value = ''
+    locateRequest = new AbortController()
+    return locateRequest.signal
   }
 
   function current(signal: AbortSignal, error?: unknown) {
@@ -71,7 +87,7 @@ export function useSubtitlePanel(
   }
 
   async function load(message = '') {
-    const signal = begin()
+    const signal = beginLoad()
     if (!current(signal)) return
     state.value = 'loading'
     subtitles.value = []
@@ -92,7 +108,8 @@ export function useSubtitlePanel(
   async function locate(id: string) {
     const segment = subtitles.value.find(item => item.segment_id === id)
     if (!segment) return
-    const signal = begin()
+    props.onLocateStart?.()
+    const signal = beginLocate()
     if (!current(signal)) return
     const { courseId, video } = props
     locating.value = id
@@ -124,5 +141,5 @@ export function useSubtitlePanel(
     void load()
   }, { immediate: true })
 
-  return { subtitles, state, activeId, locating, notice, positionError, load, locate }
+  return { subtitles, state, activeId, locating, notice, positionError, load, locate, cancelLocate }
 }

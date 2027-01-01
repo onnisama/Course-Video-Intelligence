@@ -11,6 +11,7 @@ const props = defineProps<{
   hasVideo: (id: string) => boolean
   refreshVideos: (hiddenId?: string) => Promise<void>
   openPosition: (videoId: string, seconds: number, signal: AbortSignal) => Promise<void>
+  onLocateStart?: () => void
 }>()
 const emit = defineEmits<{
   denied: [status: 401 | 403]

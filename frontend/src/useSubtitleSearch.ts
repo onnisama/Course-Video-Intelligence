@@ -18,6 +18,7 @@ interface SearchOptions {
   refreshVideos: (hiddenId?: string) => Promise<void>
   openPosition: (videoId: string, seconds: number, signal: AbortSignal) => Promise<void>
   onDenied: (status: 401 | 403) => void
+  onLocateStart?: () => void
 }
 
 export function formatHitTime(seconds: number): string {
@@ -179,6 +180,7 @@ export function useSubtitleSearch(options: SearchOptions) {
   }
 
   async function locate(hit: SearchHit): Promise<{ ok: true } | { ok: false; cancelled?: boolean; message?: string }> {
+    options.onLocateStart?.()
     position?.abort()
     position = new AbortController()
     const { signal } = position
