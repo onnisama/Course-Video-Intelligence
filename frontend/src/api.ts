@@ -303,17 +303,87 @@ export async function listUploadedVideos(courseId: string, signal?: AbortSignal)
 }
 
 export async function uploadCourseVideo(
-  courseId: string, file: File, title: string, signal?: AbortSignal, idempotencyKey?: string,
+  courseId: string,
+  file: File,
+  title: string,
+  signal?: AbortSignal,
+  idempotencyKey?: string,
+  onProgress?: (loaded: number, total: number) => void,
 ): Promise<CourseVideo> {
   const body = new FormData()
   body.append('file', file)
   const normalizedTitle = title.trim()
   if (normalizedTitle) body.append('title', normalizedTitle)
-  const response = await request(`/courses/${encodeURIComponent(courseId)}/videos`, {
-    method: 'POST', body, signal,
-    headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+  const path = `/api/courses/${encodeURIComponent(courseId)}/videos`
+
+  if (!onProgress || typeof XMLHttpRequest !== 'function') {
+    const response = await request(`/courses/${encodeURIComponent(courseId)}/videos`, {
+      method: 'POST', body, signal,
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    })
+    return readVideo(await response.json())
+  }
+
+  return new Promise<CourseVideo>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    let settled = false
+    const cleanup = () => {
+      signal?.removeEventListener('abort', handleAbort)
+    }
+    const fail = (error: unknown) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(error)
+    }
+    const handleAbort = () => {
+      xhr.abort()
+      fail(new DOMException('The operation was aborted.', 'AbortError'))
+    }
+
+    if (signal?.aborted) {
+      fail(new DOMException('The operation was aborted.', 'AbortError'))
+      return
+    }
+    signal?.addEventListener('abort', handleAbort, { once: true })
+
+    xhr.open('POST', path, true)
+    if (idempotencyKey) xhr.setRequestHeader('Idempotency-Key', idempotencyKey)
+    xhr.upload.onprogress = (event) => {
+      if (settled) return
+      const total = event.lengthComputable && event.total > 0 ? event.total : file.size
+      onProgress(event.loaded, total)
+    }
+    xhr.onerror = () => {
+      fail(new TypeError('Failed to fetch'))
+    }
+    xhr.onabort = () => {
+      fail(new DOMException('The operation was aborted.', 'AbortError'))
+    }
+    xhr.onload = () => {
+      if (settled) return
+      let payload: unknown = null
+      try {
+        payload = xhr.responseText ? JSON.parse(xhr.responseText) : null
+      } catch {
+        payload = null
+      }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const detail = isRecord(payload) && isRecord(payload.detail) ? payload.detail : {}
+        fail(new ApiError(xhr.status, detail))
+        return
+      }
+      try {
+        const video = readVideo(payload)
+        settled = true
+        cleanup()
+        resolve(video)
+      } catch (error) {
+        fail(error)
+      }
+    }
+    xhr.send(body)
   })
-  return readVideo(await response.json())
 }
 
 export async function checkHealth(): Promise<void> {

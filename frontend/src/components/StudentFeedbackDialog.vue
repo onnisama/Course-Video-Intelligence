@@ -192,7 +192,9 @@ function handleInput(event: Event): void {
   display: grid;
   place-items: center;
   padding: var(--s4);
-  background: rgb(20 33 57 / 42%);
+  background: rgba(11, 15, 25, 0.46);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 .dialog {
   width: min(520px, calc(100vw - 2 * var(--s4)));
@@ -200,11 +202,11 @@ function handleInput(event: Event): void {
   overflow-y: auto;
   display: grid;
   gap: var(--s4);
-  padding: var(--s5);
+  padding: var(--s6);
   background: var(--paper);
-  border: var(--border);
+  border: none;
   border-radius: var(--radius-lg);
-  box-shadow: 0 18px 40px rgb(20 33 57 / 18%);
+  box-shadow: var(--shadow-popover);
 }
 .dialog-head {
   display: flex;
@@ -231,6 +233,7 @@ function handleInput(event: Event): void {
   height: 34px;
   border-radius: var(--radius-sm);
   color: var(--muted);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .close-btn:enabled:hover {
   background: var(--surface);
@@ -239,16 +242,17 @@ function handleInput(event: Event): void {
 .target-box {
   display: grid;
   gap: var(--s1);
-  padding: var(--s3);
+  padding: var(--s3) var(--s4);
   border-radius: var(--radius);
   background: var(--canvas);
-  border: var(--border);
+  border-left: 3px solid var(--accent);
+  box-shadow: inset 0 0 0 1px var(--rule);
   min-width: 0;
 }
 .target-title {
   font-size: var(--text-xs);
   font-weight: 600;
-  color: var(--muted);
+  color: var(--accent);
   overflow-wrap: anywhere;
 }
 .target-excerpt {
@@ -256,6 +260,7 @@ function handleInput(event: Event): void {
   color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  line-height: 1.55;
 }
 .dialog-form {
   display: grid;
@@ -271,6 +276,7 @@ function handleInput(event: Event): void {
   font-size: var(--text-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  font-family: var(--mono);
 }
 .counter.over {
   color: var(--error);
@@ -288,17 +294,26 @@ textarea {
   background: var(--paper);
   box-shadow: var(--shadow);
   line-height: 1.55;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+textarea:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent);
 }
 textarea:disabled {
   background: var(--surface);
 }
 textarea::placeholder {
-  color: var(--muted);
+  color: var(--subtle);
 }
 .dialog-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--s3);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dialog { animation: dialog-enter .18s var(--ease-out); }
+  @keyframes dialog-enter { from { opacity: 0; transform: translateY(8px) scale(.985); } }
 }
 </style>

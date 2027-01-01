@@ -1,0 +1,254 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  PLAYBACK_RATES,
+  analyzeBatchMemberGrants,
+  buildWebVtt,
+  filterReviewRows,
+  findActiveCaptionText,
+  formatPlaybackRate,
+  formatVttTimestamp,
+  getPublishBlockReason,
+  isSupportedMp4File,
+  loadCcEnabled,
+  loadLastSelectedVideoId,
+  loadPlaybackRate,
+  loadSavedPlaybackTime,
+  nextPlaybackRate,
+  parseAppLocation,
+  parseBatchUsernames,
+  saveCcEnabled,
+  saveLastSelectedVideoId,
+  savePlaybackRate,
+  savePlaybackTime,
+  suggestVideoTitle,
+} from '../src/learningHelpers.ts'
+
+function memoryStorage() {
+  const map = new Map()
+  return {
+    getItem: key => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => { map.set(key, String(value)) },
+    removeItem: key => { map.delete(key) },
+  }
+}
+
+function throwingStorage() {
+  return {
+    getItem: () => { throw new Error('denied') },
+    setItem: () => { throw new Error('quota') },
+    removeItem: () => { throw new Error('denied') },
+  }
+}
+
+test('suggestVideoTitle 去除末尾 mp4 后缀并保留合法文件名', () => {
+  assert.equal(suggestVideoTitle('第01讲_信号与系统.mp4'), '第01讲_信号与系统')
+  assert.equal(suggestVideoTitle('  Lecture 2.MP4  '), 'Lecture 2')
+  assert.equal(suggestVideoTitle('.mp4'), '.mp4')
+  assert.equal(suggestVideoTitle('   '), '')
+  assert.equal(suggestVideoTitle('无后缀标题'), '无后缀标题')
+})
+
+test('parseBatchUsernames 支持多种分隔符拆分并按原序去重', () => {
+  const raw = ' alice, bob，charlie、alice\n\tdave；bob  eve  '
+  assert.deepEqual(parseBatchUsernames(raw), ['alice', 'bob', 'charlie', 'dave', 'eve'])
+  assert.deepEqual(parseBatchUsernames(' , \n ; '), [])
+  assert.deepEqual(parseBatchUsernames('Alice alice'), ['Alice', 'alice'])
+})
+
+test('getPublishBlockReason 按优先级准确返回不可发布原因', () => {
+  assert.equal(
+    getPublishBlockReason({ locked: true, editing: true, ready: false, unconfirmedSubtitles: 2, unconfirmedChapters: 1 }),
+    '请先保存或取消当前编辑',
+  )
+  assert.equal(
+    getPublishBlockReason({ locked: false, editing: false, ready: false, unconfirmedSubtitles: 0, unconfirmedChapters: 0 }),
+    '字幕与章节尚未就绪',
+  )
+  assert.equal(
+    getPublishBlockReason({ locked: false, editing: false, ready: true, unconfirmedSubtitles: 3, unconfirmedChapters: 2 }),
+    '尚有 3 句字幕、2 个章节未确认',
+  )
+  assert.equal(
+    getPublishBlockReason({ locked: false, editing: false, ready: true, unconfirmedSubtitles: 4, unconfirmedChapters: 0 }),
+    '尚有 4 句字幕未确认',
+  )
+  assert.equal(
+    getPublishBlockReason({ locked: false, editing: false, ready: true, unconfirmedSubtitles: 0, unconfirmedChapters: 1 }),
+    '尚有 1 个章节未确认',
+  )
+  assert.equal(
+    getPublishBlockReason({ locked: true, editing: false, ready: true, unconfirmedSubtitles: 0, unconfirmedChapters: 0 }),
+    '当前有操作进行中或审核稿需刷新',
+  )
+  assert.equal(
+    getPublishBlockReason({ locked: false, editing: false, ready: true, unconfirmedSubtitles: 0, unconfirmedChapters: 0 }),
+    '',
+  )
+})
+
+test('filterReviewRows 支持仅看未确认与多字段大小写不敏感检索', () => {
+  const rows = [
+    { id: '1', confirmation: 'confirmed', text: '欢迎学习傅里叶变换' },
+    { id: '2', confirmation: 'pending', text: '边界条件 Fourier Analysis' },
+    { id: '3', confirmation: 'pending', title: '小结', summary: '总结傅里叶级数' },
+  ]
+  assert.deepEqual(filterReviewRows(rows, { onlyPending: false, query: '' }).map(r => r.id), ['1', '2', '3'])
+  assert.deepEqual(filterReviewRows(rows, { onlyPending: true, query: '' }).map(r => r.id), ['2', '3'])
+  assert.deepEqual(filterReviewRows(rows, { onlyPending: false, query: '傅里叶' }).map(r => r.id), ['1', '3'])
+  assert.deepEqual(filterReviewRows(rows, { onlyPending: true, query: 'fourier' }).map(r => r.id), ['2'])
+  assert.deepEqual(filterReviewRows(rows, { onlyPending: true, query: '不存在' }), [])
+})
+
+test('findActiveCaptionText 按左闭右开匹配，重叠优先最近起点并反映修订结果', () => {
+  const segments = [
+    { start_seconds: 0, end_seconds: 5, text: '第一句' },
+    { start_seconds: 3, end_seconds: 7, text: '重叠新句' },
+    { start_seconds: 8, end_seconds: 12, text: '第三句' },
+  ]
+  assert.equal(findActiveCaptionText(segments, null), '')
+  assert.equal(findActiveCaptionText(segments, NaN), '')
+  assert.equal(findActiveCaptionText(segments, 0), '第一句')
+  assert.equal(findActiveCaptionText(segments, 2.99), '第一句')
+  assert.equal(findActiveCaptionText(segments, 3), '重叠新句')
+  assert.equal(findActiveCaptionText(segments, 7), '')
+  assert.equal(findActiveCaptionText(segments, 8), '第三句')
+  assert.equal(findActiveCaptionText(segments, 12), '')
+  assert.equal(findActiveCaptionText([], 1), '')
+
+  const revised = segments.map((s, idx) => (idx === 2 ? { ...s, text: '修订后第三句' } : s))
+  assert.equal(findActiveCaptionText(revised, 9), '修订后第三句')
+})
+
+test('formatVttTimestamp 与 buildWebVtt 正确生成合法 WebVTT 并过滤无效片段', () => {
+  assert.equal(formatVttTimestamp(-2), '00:00:00.000')
+  assert.equal(formatVttTimestamp(NaN), '00:00:00.000')
+  assert.equal(formatVttTimestamp(65.325), '00:01:05.325')
+  assert.equal(formatVttTimestamp(3661.5), '01:01:01.500')
+
+  const vtt = buildWebVtt([
+    { start_seconds: 0, end_seconds: 2.5, text: '第一句 A --> B' },
+    { start_seconds: 3, end_seconds: 3, text: '零时长跳过' },
+    { start_seconds: 4, end_seconds: 6, text: '   ' },
+    { start_seconds: 5, end_seconds: 8.2, text: '第二句' },
+  ])
+  assert.equal(
+    vtt,
+    'WEBVTT\n\n00:00:00.000 --> 00:00:02.500\n第一句 A -> B\n\n00:00:05.000 --> 00:00:08.200\n第二句\n',
+  )
+  assert.equal(buildWebVtt([]), 'WEBVTT\n')
+})
+
+test('断点续播存储忽略开头与片尾并按用户严格隔离', () => {
+  const storage = memoryStorage()
+  // 旧版不带 userId 的键不得被新账号继承
+  storage.setItem('coursemind:pos:v1:c1:v1', '55')
+  storage.setItem('coursemind:last-video:v1:c1', 'vid-legacy')
+  assert.equal(loadSavedPlaybackTime(storage, 'u1', 'c1', 'v1', 120), null)
+  assert.equal(loadLastSelectedVideoId(storage, 'u1', 'c1'), null)
+
+  savePlaybackTime(storage, 'u1', 'c1', 'v1', 2.4, 120)
+  assert.equal(loadSavedPlaybackTime(storage, 'u1', 'c1', 'v1', 120), null)
+
+  savePlaybackTime(storage, 'u1', 'c1', 'v1', 42.9, 120)
+  assert.equal(loadSavedPlaybackTime(storage, 'u1', 'c1', 'v1', 120), 42)
+  assert.equal(loadSavedPlaybackTime(storage, 'u2', 'c1', 'v1', 120), null)
+  assert.equal(loadSavedPlaybackTime(storage, 'u1', 'c1', 'v1', 45), null)
+
+  // 接近片尾时清除断点
+  savePlaybackTime(storage, 'u1', 'c1', 'v1', 117, 120)
+  assert.equal(loadSavedPlaybackTime(storage, 'u1', 'c1', 'v1', 120), null)
+
+  // 缺少 userId 时不读写
+  savePlaybackTime(storage, '', 'c1', 'v1', 30, 120)
+  assert.equal(loadSavedPlaybackTime(storage, '', 'c1', 'v1', 120), null)
+})
+
+test('上次观看视频、倍速与 CC 偏好读写正确且异常存储不崩溃', () => {
+  const storage = memoryStorage()
+  saveLastSelectedVideoId(storage, 'u1', 'c1', 'vid-2')
+  assert.equal(loadLastSelectedVideoId(storage, 'u1', 'c1'), 'vid-2')
+  assert.equal(loadLastSelectedVideoId(storage, 'u2', 'c1'), null)
+  assert.equal(loadLastSelectedVideoId(storage, 'u1', 'c2'), null)
+
+  assert.equal(loadPlaybackRate(storage), 1)
+  savePlaybackRate(storage, 1.5)
+  assert.equal(loadPlaybackRate(storage), 1.5)
+  storage.setItem('coursemind:rate:v1', '9.9')
+  assert.equal(loadPlaybackRate(storage), 1)
+
+  assert.equal(loadCcEnabled(storage), true)
+  saveCcEnabled(storage, false)
+  assert.equal(loadCcEnabled(storage), false)
+
+  const bad = throwingStorage()
+  assert.doesNotThrow(() => savePlaybackTime(bad, 'u1', 'c1', 'v1', 30, 100))
+  assert.equal(loadSavedPlaybackTime(bad, 'u1', 'c1', 'v1', 100), null)
+  assert.doesNotThrow(() => saveLastSelectedVideoId(bad, 'u1', 'c1', 'v1'))
+  assert.equal(loadLastSelectedVideoId(bad, 'u1', 'c1'), null)
+  assert.equal(loadPlaybackRate(bad), 1)
+  assert.equal(loadCcEnabled(bad), true)
+})
+
+test('isSupportedMp4File 严格拒绝 txt 等非 MP4 文件', () => {
+  assert.equal(isSupportedMp4File({ name: 'lecture.mp4', type: 'video/mp4' }), true)
+  assert.equal(isSupportedMp4File({ name: 'LECTURE.MP4', type: '' }), true)
+  assert.equal(isSupportedMp4File({ name: 'notes.txt', type: 'text/plain' }), false)
+  assert.equal(isSupportedMp4File({ name: 'notes.txt', type: '' }), false)
+  assert.equal(isSupportedMp4File({ name: 'clip.mov', type: 'video/mp4' }), false)
+  assert.equal(isSupportedMp4File({ name: 'clip', type: 'video/mp4' }), true)
+  assert.equal(isSupportedMp4File({ name: '', type: 'video/mp4' }), false)
+})
+
+test('analyzeBatchMemberGrants 识别已有成员角色变更与受保护教师账号', () => {
+  const existing = [
+    { username: 'TeacherA', role: 'teacher' },
+    { username: 'stu_01', role: 'student' },
+    { username: 'ta_01', role: 'ta' },
+  ]
+  const res = analyzeBatchMemberGrants(['teachera', 'STU_01', 'ta_01', 'new_user'], existing, 'ta')
+  assert.deepEqual(res.protectedTeachers, ['TeacherA'])
+  assert.deepEqual(res.roleChanges, [
+    { username: 'stu_01', fromRole: 'student', toRole: 'ta' },
+  ])
+  const res2 = analyzeBatchMemberGrants(['ta_01', 'new_user'], existing, 'student')
+  assert.deepEqual(res2.protectedTeachers, [])
+  assert.deepEqual(res2.roleChanges, [
+    { username: 'ta_01', fromRole: 'ta', toRole: 'student' },
+  ])
+})
+
+test('nextPlaybackRate 与 formatPlaybackRate 按标准档位循环', () => {
+  assert.deepEqual(PLAYBACK_RATES, [0.75, 1, 1.25, 1.5, 2])
+  assert.equal(nextPlaybackRate(0.75), 1)
+  assert.equal(nextPlaybackRate(1), 1.25)
+  assert.equal(nextPlaybackRate(2), 0.75)
+  assert.equal(nextPlaybackRate(1.3), 1)
+  assert.equal(formatPlaybackRate(1), '1.0×')
+  assert.equal(formatPlaybackRate(1.25), '1.25×')
+  assert.equal(formatPlaybackRate(2), '2.0×')
+})
+
+test('parseAppLocation 正确解析学生端与管理审核端 URL 参数', () => {
+  assert.deepEqual(parseAppLocation(''), {
+    studentCourseId: null,
+    manageCourseId: null,
+    reviewVideoId: null,
+  })
+  assert.deepEqual(parseAppLocation('?course=abc-123'), {
+    studentCourseId: 'abc-123',
+    manageCourseId: null,
+    reviewVideoId: null,
+  })
+  assert.deepEqual(parseAppLocation('?manage=c-1&review=v-2'), {
+    studentCourseId: null,
+    manageCourseId: 'c-1',
+    reviewVideoId: 'v-2',
+  })
+  assert.deepEqual(parseAppLocation('?course='), {
+    studentCourseId: '',
+    manageCourseId: null,
+    reviewVideoId: null,
+  })
+})

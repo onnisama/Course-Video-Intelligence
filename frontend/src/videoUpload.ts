@@ -1,25 +1,36 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import type { uploadCourseVideo } from './api'
+import type { UploadProgressEvent } from './uploadProgress'
 
 type RetryStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 const CHUNK_BYTES = 4 * 1024 * 1024
 const fileDigests = new WeakMap<File, Uint8Array>()
 
 // 同一个文件重选后会得到新的 File 对象。分块读取全部内容，避免同名、同大小的视频误用回执。
-async function fileDigest(file: File, signal?: AbortSignal): Promise<Uint8Array> {
+async function fileDigest(
+  file: File,
+  signal?: AbortSignal,
+  onProgress?: (event: UploadProgressEvent) => void,
+): Promise<Uint8Array> {
   const cached = fileDigests.get(file)
-  if (cached) return cached
+  if (cached) {
+    onProgress?.({ phase: 'hashing', loaded: file.size, total: file.size })
+    return cached
+  }
 
   // 按固定顺序汇总各块摘要。非安全上下文没有 SubtleCrypto，两条路径生成相同指纹。
   const hash = sha256.create()
+  onProgress?.({ phase: 'hashing', loaded: 0, total: file.size })
   for (let start = 0; start < file.size; start += CHUNK_BYTES) {
     signal?.throwIfAborted()
-    const chunk = await file.slice(start, start + CHUNK_BYTES).arrayBuffer()
+    const end = Math.min(file.size, start + CHUNK_BYTES)
+    const chunk = await file.slice(start, end).arrayBuffer()
     const part = crypto.subtle
       ? new Uint8Array(await crypto.subtle.digest('SHA-256', chunk))
       : sha256(new Uint8Array(chunk))
     hash.update(part)
+    onProgress?.({ phase: 'hashing', loaded: end, total: file.size })
   }
   const digest = hash.digest()
   fileDigests.set(file, digest)
@@ -58,16 +69,25 @@ export function createVideoUploader(send: typeof uploadCourseVideo, storage = ta
   }
 
   return async function upload(
-    userId: string, courseId: string, file: File, title: string, signal?: AbortSignal,
+    userId: string,
+    courseId: string,
+    file: File,
+    title: string,
+    signal?: AbortSignal,
+    onProgress?: (event: UploadProgressEvent) => void,
   ) {
     const normalizedTitle = title.trim()
-    const content = await fileDigest(file, signal)
+    const content = await fileDigest(file, signal, onProgress)
     signal?.throwIfAborted()
     const scope = JSON.stringify([userId, courseId, file.name, normalizedTitle || file.name])
     const digest = sha256.create().update(new TextEncoder().encode(scope)).update(content).digest()
     const id = `cvi:video-upload:v1:${bytesToHex(digest)}`
     const key = keyFor(id)
-    const receipt = await send(courseId, file, normalizedTitle, signal, key)
+    const receipt = onProgress
+      ? await send(courseId, file, normalizedTitle, signal, key, (loaded, total) => {
+          onProgress({ phase: 'uploading', loaded, total })
+        })
+      : await send(courseId, file, normalizedTitle, signal, key)
     signal?.throwIfAborted()
 
     // 只清除已确认的那一次上传，避免迟到的响应清除新上传的键。

@@ -53,6 +53,12 @@ const nextAction = computed(() => {
   return generation.allowed || generation.needsAuthorization ? generation.action : ''
 })
 const progressOnly = computed(() => nextAction.value === '查看进度')
+const pipelineStage = computed(() => {
+  if (publication.value === 'published') return 4
+  if (publication.value === 'pending_review') return 3
+  if (generation?.attempt?.progress === 'processing') return 2
+  return 1
+})
 let observer: IntersectionObserver | undefined
 
 onMounted(() => {
@@ -112,6 +118,15 @@ function closeDetails() {
           </span>
           <div class="title-block">
             <span class="title-text">{{ video.title }}</span>
+            <span v-if="teacher" class="mini-pipeline" :aria-label="`当前处于第 ${pipelineStage} 阶段（共 4 阶段）`">
+              <i :class="{ done: pipelineStage >= 1, current: pipelineStage === 1 }"></i>
+              <i :class="{ done: pipelineStage >= 2, current: pipelineStage === 2, pulse: generation?.attempt?.progress === 'processing' }"></i>
+              <i :class="{ done: pipelineStage >= 3, current: pipelineStage === 3 }"></i>
+              <i :class="{ done: pipelineStage >= 4, current: pipelineStage === 4 }"></i>
+              <span class="pipe-text">
+                {{ pipelineStage === 4 ? '已发布' : pipelineStage === 3 ? '待人工审核' : pipelineStage === 2 ? 'AI 生成中' : '草稿待处理' }}
+              </span>
+            </span>
             <p v-if="generation?.reason" class="reason">上次失败：{{ generation.reason }}</p>
             <p v-if="generation?.error" class="reason" role="status">{{ generation.error }}</p>
             <p v-else-if="generation?.needsAuthorization && (generation.scope || generation.rejection)" class="notice"
@@ -130,12 +145,12 @@ function closeDetails() {
       </td>
       <td class="actions">
         <div class="video-actions">
-          <button v-if="nextAction" class="link next" type="button"
+          <button v-if="nextAction" class="next next-pill" type="button"
                   :disabled="reviewAction ? uploading : generation?.busy && !progressOnly"
                   :aria-label="nextAction + '：' + video.title"
                   :aria-haspopup="!reviewAction && (progressOnly || generation?.needsAuthorization) ? 'dialog' : undefined"
                   @click="proceed">{{ nextAction }}</button>
-          <span v-else-if="!teacher" class="hint">尚不可审核</span>
+          <span v-else-if="!teacher" class="hint">{{ publication === 'draft' ? '待教师启动生成' : '尚不可审核' }}</span>
           <button v-if="!progressOnly" class="link more" type="button" :aria-label="'视频详情：' + video.title"
                   aria-haspopup="dialog" @click="openPanel('details')">
             详情
@@ -179,7 +194,7 @@ function closeDetails() {
 </template>
 
 <style scoped>
-.video-row > * { border-top: var(--border); padding: var(--s3) var(--s5); }
+.video-row > * { border-top: 1px solid var(--rule); padding: 13px var(--s5); transition: background-color var(--dur-fast) var(--ease-out); }
 .video-row:is(:hover, :focus-within) { background: var(--canvas); }
 .video-title, .video-actions, .more { display: flex; align-items: center; }
 .video-title { gap: var(--s3); font-weight: 600; font-size: var(--text-base); }
@@ -199,6 +214,30 @@ function closeDetails() {
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+.mini-pipeline {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 4px;
+}
+.mini-pipeline i {
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--surface-hover);
+}
+.mini-pipeline i.done { background: var(--accent); }
+.mini-pipeline i.pulse { animation: pipe-pulse 1.2s ease-in-out infinite; }
+.pipe-text {
+  margin-left: 6px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--subtle);
+}
+@keyframes pipe-pulse {
+  50% { opacity: .4; }
 }
 .badge { border-radius: var(--pill); padding-inline: var(--s3); }
 .badge::before {
@@ -208,22 +247,36 @@ function closeDetails() {
   height: 6px;
   border-radius: var(--pill);
   background: currentColor;
-  margin-right: 6px;
-  vertical-align: .15em;
+  flex: none;
 }
 .name { text-align: start; }
 .title-block { min-width: 0; }
 .reason, .notice { font-weight: 400; font-size: var(--text-xs); margin-top: var(--s1); overflow-wrap: anywhere; }
 .reason { color: var(--error); }
 .notice { color: var(--warning); }
-.date { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.date { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; font-family: var(--mono); font-size: var(--text-xs); }
 .mobile-label { display: none; }
-.video-actions { gap: var(--s4); justify-content: flex-end; flex-wrap: wrap; }
+.video-actions { gap: var(--s3); justify-content: flex-end; flex-wrap: wrap; }
 .next { margin-inline-end: auto; }
-.next:enabled:hover { color: var(--accent-hover); }
-.video-actions button { min-height: 36px; white-space: nowrap; }
+.next-pill {
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: var(--pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.next-pill:enabled:hover {
+  background: var(--accent);
+  color: var(--paper);
+  box-shadow: none;
+}
+.video-actions button { min-height: 32px; white-space: nowrap; }
 .more { gap: var(--s1); color: var(--muted); font-weight: 500; }
-.more:hover { color: var(--accent); }
+.more:hover { color: var(--ink); }
 dialog {
   position: fixed;
   inset: 0 0 0 auto;
@@ -234,27 +287,32 @@ dialog {
   max-height: 100dvh;
   padding: var(--s5) var(--s6) var(--s8);
   border: none;
-  border-left: var(--border);
+  border-left: 1px solid var(--rule);
   background: var(--paper);
   color: var(--ink);
+  box-shadow: var(--shadow-popover);
   overflow: auto;
   overscroll-behavior: contain;
 }
 dialog.compact {
   inset: 0;
   margin: auto;
-  width: min(calc(100% - var(--s6)), 548px);
+  width: min(calc(100% - var(--s6)), 556px);
   height: fit-content;
   max-height: calc(100dvh - var(--s6));
   padding-bottom: var(--s6);
-  border: var(--border);
+  border: none;
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-popover);
 }
 .compact .video-name { font-size: var(--text-base); margin: 0 0 var(--s2); }
-.compact header { border-bottom: var(--border); padding-bottom: var(--s2); }
+.compact header { border-bottom: 1px solid var(--rule); padding-bottom: var(--s2); }
 .compact .error { margin: var(--s4) 0; }
-dialog::backdrop { background: color-mix(in srgb, var(--ink) 36%, transparent); }
+dialog::backdrop {
+  background: rgba(11, 15, 25, 0.44);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
 header {
   display: flex;
   align-items: center;

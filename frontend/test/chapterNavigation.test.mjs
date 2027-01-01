@@ -310,3 +310,34 @@ test('重叠区间只高亮最近起点，播放进度更新不触发新请求',
   await settle()
   assert.equal(p.fetch.mock.callCount(), 1)
 })
+
+test('locate 同步触发 onLocateStart，cancelLocate 仅中止在途定位而不中止目录加载', async t => {
+  const events = []
+  const posGate = Promise.withResolvers()
+  const loadGate = Promise.withResolvers()
+  let loadCalls = 0
+  const p = await mountPanel(t, async url => {
+    if (url === path) return loadCalls++ === 0 ? list() : loadGate.promise
+    return posGate.promise
+  })
+  p.props.onLocateStart = () => events.push('start')
+  const locatePromise = p.locate(first.chapter_id)
+  events.push('after-call')
+  assert.deepEqual(events, ['start', 'after-call'])
+  const locateSignal = p.fetch.mock.calls.at(-1).arguments[1].signal
+  p.cancelLocate()
+  assert.equal(locateSignal.aborted, true)
+  assert.equal(p.locating.value, '')
+  posGate.resolve(position(first))
+  await locatePromise
+  assert.equal(p.openPosition.mock.callCount(), 0)
+
+  const reloadPromise = p.load()
+  const loadSignal = p.fetch.mock.calls.at(-1).arguments[1].signal
+  p.cancelLocate()
+  assert.equal(loadSignal.aborted, false)
+  loadGate.resolve(list([second]))
+  await reloadPromise
+  assert.equal(p.state.value, 'ready')
+  assert.deepEqual(p.chapters.value, [second])
+})

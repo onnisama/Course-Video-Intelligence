@@ -143,7 +143,7 @@ watch(() => props.selectedVideoId, async (videoId) => {
   margin: 0;
   padding: var(--s2);
   display: grid;
-  gap: var(--s1);
+  gap: 4px;
 }
 .playlist-row {
   min-width: 0;
@@ -153,11 +153,11 @@ watch(() => props.selectedVideoId, async (videoId) => {
   display: flex;
   align-items: flex-start;
   gap: var(--s3);
-  padding: var(--s3);
+  padding: 10px 12px;
   border-radius: var(--radius);
   border: 1px solid transparent;
   text-align: left;
-  transition: background-color .15s ease, border-color .15s ease;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 .playlist-item:hover {
   background: var(--canvas);
@@ -165,11 +165,12 @@ watch(() => props.selectedVideoId, async (videoId) => {
 }
 .playlist-item.active {
   background: var(--accent-soft);
-  border-color: var(--accent);
+  border-color: var(--accent-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 .playlist-item.failed {
   background: var(--error-soft);
-  border-color: var(--error);
+  border-color: rgba(180, 35, 56, 0.35);
 }
 .item-index {
   flex: none;

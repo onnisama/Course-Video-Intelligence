@@ -18,6 +18,7 @@ interface SearchOptions {
   refreshVideos: (hiddenId?: string) => Promise<void>
   openPosition: (videoId: string, seconds: number, signal: AbortSignal) => Promise<void>
   onDenied: (status: 401 | 403) => void
+  onLocateStart?: () => void
 }
 
 export function formatHitTime(seconds: number): string {
@@ -171,11 +172,19 @@ export function useSubtitleSearch(options: SearchOptions) {
     }
   }
 
-  async function locate(hit: SearchHit) {
+  function cancelLocate() {
+    position?.abort()
+    position = undefined
+    locating.value = ''
+    positionError.value = undefined
+  }
+
+  async function locate(hit: SearchHit): Promise<{ ok: true } | { ok: false; cancelled?: boolean; message?: string }> {
+    options.onLocateStart?.()
     position?.abort()
     position = new AbortController()
     const { signal } = position
-    if (!current(signal)) return
+    if (!current(signal)) return { ok: false, cancelled: true }
     const id = hit.segment_id
     if (context.value?.id === id && !context.value.items) closeContext()
     locating.value = id
@@ -183,18 +192,24 @@ export function useSubtitleSearch(options: SearchOptions) {
     try {
       // The timestamp on a search page is display data, never a playback target.
       const seconds = await getSubtitlePosition(options.courseId, hit.video_id, id, signal)
-      if (!current(signal)) return
+      if (!current(signal)) return { ok: false, cancelled: true }
       await options.openPosition(hit.video_id, seconds, signal)
-      if (!current(signal)) return
+      if (!current(signal)) return { ok: false, cancelled: true }
       if (seconds !== hit.start_seconds && context.value?.id === id) closeContext()
       hit.start_seconds = seconds
+      return { ok: true }
     } catch (failure) {
-      if (!current(signal) || denied(failure)) return
+      if (signal.aborted) return { ok: false, cancelled: true }
+      if (!current(signal) || denied(failure)) return { ok: false, cancelled: true }
       const status = failure instanceof ApiError ? failure.status : 0
-      if (failure instanceof ApiError && status === 404) return unavailable(hit, failure)
+      if (failure instanceof ApiError && status === 404) {
+        await unavailable(hit, failure)
+        return { ok: false, message: '该视频或内容暂不可用，已刷新课程视频' }
+      }
       const message = status === 409 ? '时间点无效，无法跳转'
         : status === 422 ? '定位参数有误，请刷新' : '视频暂不可用，请稍后重试'
       positionError.value = { id, message }
+      return { ok: false, message }
     } finally {
       if (!signal.aborted) locating.value = ''
     }
@@ -202,6 +217,6 @@ export function useSubtitleSearch(options: SearchOptions) {
 
   return {
     input, keyword, result, loading, error, requestedPage, context, locating, positionError,
-    search, toggleContext, locate, reset,
+    search, toggleContext, locate, cancelLocate, reset,
   }
 }
