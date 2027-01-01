@@ -7,10 +7,54 @@ export interface StorageLike {
 export const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const
 export type PlaybackRate = typeof PLAYBACK_RATES[number]
 
-const PLAYBACK_TIME_PREFIX = 'coursemind:pos:v1:'
-const LAST_VIDEO_PREFIX = 'coursemind:last-video:v1:'
+const PLAYBACK_TIME_PREFIX = 'coursemind:pos:v2:'
+const LAST_VIDEO_PREFIX = 'coursemind:last-video:v2:'
 const PLAYBACK_RATE_KEY = 'coursemind:rate:v1'
 const CC_ENABLED_KEY = 'coursemind:cc:v1'
+
+export function isSupportedMp4File(file: { name: string; type?: string }): boolean {
+  const lower = file.name.trim().toLowerCase()
+  if (lower.endsWith('.mp4')) return true
+  return Boolean(lower) && !lower.includes('.') && file.type === 'video/mp4'
+}
+
+export interface BatchMemberRoleChange {
+  username: string
+  fromRole: 'ta' | 'student'
+  toRole: 'ta' | 'student'
+}
+
+export interface BatchGrantAnalysis {
+  roleChanges: BatchMemberRoleChange[]
+  protectedTeachers: string[]
+}
+
+export function analyzeBatchMemberGrants(
+  usernames: readonly string[],
+  existingMembers: readonly { username: string; role: 'teacher' | 'ta' | 'student' }[],
+  targetRole: 'ta' | 'student',
+): BatchGrantAnalysis {
+  const byName = new Map<string, { username: string; role: 'teacher' | 'ta' | 'student' }>()
+  for (const member of existingMembers) {
+    byName.set(member.username.toLowerCase(), member)
+  }
+  const roleChanges: BatchMemberRoleChange[] = []
+  const protectedTeachers: string[] = []
+  for (const username of usernames) {
+    const existing = byName.get(username.toLowerCase())
+    if (!existing) continue
+    if (existing.role === 'teacher') {
+      protectedTeachers.push(existing.username)
+    } else if (existing.role !== targetRole) {
+      roleChanges.push({
+        username: existing.username,
+        fromRole: existing.role,
+        toRole: targetRole,
+      })
+    }
+  }
+  return { roleChanges, protectedTeachers }
+}
 
 export function suggestVideoTitle(filename: string): string {
   const trimmed = filename.trim()
@@ -117,13 +161,14 @@ export function buildWebVtt(segments: readonly VttSegmentInput[]): string {
 
 export function savePlaybackTime(
   storage: StorageLike | null | undefined,
+  userId: string,
   courseId: string,
   videoId: string,
   seconds: number,
   duration?: number | null,
 ): void {
-  if (!storage || !courseId || !videoId) return
-  const key = `${PLAYBACK_TIME_PREFIX}${courseId}:${videoId}`
+  if (!storage || !userId || !courseId || !videoId) return
+  const key = `${PLAYBACK_TIME_PREFIX}${encodeURIComponent(userId)}:${courseId}:${videoId}`
   try {
     if (
       !Number.isFinite(seconds) ||
@@ -141,12 +186,13 @@ export function savePlaybackTime(
 
 export function loadSavedPlaybackTime(
   storage: StorageLike | null | undefined,
+  userId: string,
   courseId: string,
   videoId: string,
   duration?: number | null,
 ): number | null {
-  if (!storage || !courseId || !videoId) return null
-  const key = `${PLAYBACK_TIME_PREFIX}${courseId}:${videoId}`
+  if (!storage || !userId || !courseId || !videoId) return null
+  const key = `${PLAYBACK_TIME_PREFIX}${encodeURIComponent(userId)}:${courseId}:${videoId}`
   try {
     const raw = storage.getItem(key)
     if (!raw) return null
@@ -163,12 +209,13 @@ export function loadSavedPlaybackTime(
 
 export function saveLastSelectedVideoId(
   storage: StorageLike | null | undefined,
+  userId: string,
   courseId: string,
   videoId: string,
 ): void {
-  if (!storage || !courseId || !videoId) return
+  if (!storage || !userId || !courseId || !videoId) return
   try {
-    storage.setItem(`${LAST_VIDEO_PREFIX}${courseId}`, videoId)
+    storage.setItem(`${LAST_VIDEO_PREFIX}${encodeURIComponent(userId)}:${courseId}`, videoId)
   } catch {
     // 静默降级
   }
@@ -176,11 +223,12 @@ export function saveLastSelectedVideoId(
 
 export function loadLastSelectedVideoId(
   storage: StorageLike | null | undefined,
+  userId: string,
   courseId: string,
 ): string | null {
-  if (!storage || !courseId) return null
+  if (!storage || !userId || !courseId) return null
   try {
-    const raw = storage.getItem(`${LAST_VIDEO_PREFIX}${courseId}`)
+    const raw = storage.getItem(`${LAST_VIDEO_PREFIX}${encodeURIComponent(userId)}:${courseId}`)
     return raw && raw.trim() ? raw.trim() : null
   } catch {
     return null

@@ -312,3 +312,38 @@ test('更新合集保留仍可见的选片，下架移除当前播放，撤权�
   assert.equal(player.view.value.kind, 'unavailable')
   assert.deepEqual(player.videos.value, [])
 })
+
+test('locate 返回结果状态，cancelLocate 立即中止在途定位并阻止覆盖新选择', async t => {
+  const s = setup(t)
+  await s.search()
+  const hit = s.result.value.items[0]
+
+  // 成功
+  s.fetch.mock.mockImplementationOnce(async () => Response.json(position(hit, 42)))
+  assert.deepEqual(await s.locate(hit), { ok: true })
+
+  // 409 失败
+  s.fetch.mock.mockImplementationOnce(async () => http(409))
+  const conflict = await s.locate(hit)
+  assert.equal(conflict.ok, false)
+  assert.match(conflict.message, /时间点无效/)
+
+  // 404 失败
+  s.fetch.mock.mockImplementationOnce(async () => http(404, 'VIDEO_NOT_FOUND'))
+  const missing = await s.locate(hit)
+  assert.equal(missing.ok, false)
+  assert.match(missing.message, /暂不可用/)
+
+  // cancelLocate 取消在途定位
+  s.open.mock.resetCalls()
+  const gate = Promise.withResolvers()
+  s.fetch.mock.mockImplementationOnce(() => gate.promise)
+  const pending = s.locate(hit)
+  const signal = s.fetch.mock.calls.at(-1).arguments[1].signal
+  s.cancelLocate()
+  assert.equal(signal.aborted, true)
+  gate.resolve(Response.json(position(hit, 99)))
+  assert.deepEqual(await pending, { ok: false, cancelled: true })
+  assert.equal(s.open.mock.callCount(), 0)
+  assert.equal(s.locating.value, '')
+})

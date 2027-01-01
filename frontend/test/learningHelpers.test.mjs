@@ -3,11 +3,13 @@ import test from 'node:test'
 
 import {
   PLAYBACK_RATES,
+  analyzeBatchMemberGrants,
   buildWebVtt,
   filterReviewRows,
   formatPlaybackRate,
   formatVttTimestamp,
   getPublishBlockReason,
+  isSupportedMp4File,
   loadCcEnabled,
   loadLastSelectedVideoId,
   loadPlaybackRate,
@@ -117,25 +119,37 @@ test('formatVttTimestamp 与 buildWebVtt 正确生成合法 WebVTT 并过滤无�
   assert.equal(buildWebVtt([]), 'WEBVTT\n')
 })
 
-test('断点续播存储忽略开头与片尾并支持读取清除', () => {
+test('断点续播存储忽略开头与片尾并按用户严格隔离', () => {
   const storage = memoryStorage()
-  savePlaybackTime(storage, 'c1', 'v1', 2.4, 120)
-  assert.equal(loadSavedPlaybackTime(storage, 'c1', 'v1', 120), null)
+  // 旧版不带 userId 的键不得被新账号继承
+  storage.setItem('coursemind:pos:v1:c1:v1', '55')
+  storage.setItem('coursemind:last-video:v1:c1', 'vid-legacy')
+  assert.equal(loadSavedPlaybackTime(storage, 'u1', 'c1', 'v1', 120), null)
+  assert.equal(loadLastSelectedVideoId(storage, 'u1', 'c1'), null)
 
-  savePlaybackTime(storage, 'c1', 'v1', 42.9, 120)
-  assert.equal(loadSavedPlaybackTime(storage, 'c1', 'v1', 120), 42)
-  assert.equal(loadSavedPlaybackTime(storage, 'c1', 'v1', 45), null)
+  savePlaybackTime(storage, 'u1', 'c1', 'v1', 2.4, 120)
+  assert.equal(loadSavedPlaybackTime(storage, 'u1', 'c1', 'v1', 120), null)
+
+  savePlaybackTime(storage, 'u1', 'c1', 'v1', 42.9, 120)
+  assert.equal(loadSavedPlaybackTime(storage, 'u1', 'c1', 'v1', 120), 42)
+  assert.equal(loadSavedPlaybackTime(storage, 'u2', 'c1', 'v1', 120), null)
+  assert.equal(loadSavedPlaybackTime(storage, 'u1', 'c1', 'v1', 45), null)
 
   // 接近片尾时清除断点
-  savePlaybackTime(storage, 'c1', 'v1', 117, 120)
-  assert.equal(loadSavedPlaybackTime(storage, 'c1', 'v1', 120), null)
+  savePlaybackTime(storage, 'u1', 'c1', 'v1', 117, 120)
+  assert.equal(loadSavedPlaybackTime(storage, 'u1', 'c1', 'v1', 120), null)
+
+  // 缺少 userId 时不读写
+  savePlaybackTime(storage, '', 'c1', 'v1', 30, 120)
+  assert.equal(loadSavedPlaybackTime(storage, '', 'c1', 'v1', 120), null)
 })
 
 test('上次观看视频、倍速与 CC 偏好读写正确且异常存储不崩溃', () => {
   const storage = memoryStorage()
-  saveLastSelectedVideoId(storage, 'c1', 'vid-2')
-  assert.equal(loadLastSelectedVideoId(storage, 'c1'), 'vid-2')
-  assert.equal(loadLastSelectedVideoId(storage, 'c2'), null)
+  saveLastSelectedVideoId(storage, 'u1', 'c1', 'vid-2')
+  assert.equal(loadLastSelectedVideoId(storage, 'u1', 'c1'), 'vid-2')
+  assert.equal(loadLastSelectedVideoId(storage, 'u2', 'c1'), null)
+  assert.equal(loadLastSelectedVideoId(storage, 'u1', 'c2'), null)
 
   assert.equal(loadPlaybackRate(storage), 1)
   savePlaybackRate(storage, 1.5)
@@ -148,12 +162,40 @@ test('上次观看视频、倍速与 CC 偏好读写正确且异常存储不崩�
   assert.equal(loadCcEnabled(storage), false)
 
   const bad = throwingStorage()
-  assert.doesNotThrow(() => savePlaybackTime(bad, 'c1', 'v1', 30, 100))
-  assert.equal(loadSavedPlaybackTime(bad, 'c1', 'v1', 100), null)
-  assert.doesNotThrow(() => saveLastSelectedVideoId(bad, 'c1', 'v1'))
-  assert.equal(loadLastSelectedVideoId(bad, 'c1'), null)
+  assert.doesNotThrow(() => savePlaybackTime(bad, 'u1', 'c1', 'v1', 30, 100))
+  assert.equal(loadSavedPlaybackTime(bad, 'u1', 'c1', 'v1', 100), null)
+  assert.doesNotThrow(() => saveLastSelectedVideoId(bad, 'u1', 'c1', 'v1'))
+  assert.equal(loadLastSelectedVideoId(bad, 'u1', 'c1'), null)
   assert.equal(loadPlaybackRate(bad), 1)
   assert.equal(loadCcEnabled(bad), true)
+})
+
+test('isSupportedMp4File 严格拒绝 txt 等非 MP4 文件', () => {
+  assert.equal(isSupportedMp4File({ name: 'lecture.mp4', type: 'video/mp4' }), true)
+  assert.equal(isSupportedMp4File({ name: 'LECTURE.MP4', type: '' }), true)
+  assert.equal(isSupportedMp4File({ name: 'notes.txt', type: 'text/plain' }), false)
+  assert.equal(isSupportedMp4File({ name: 'notes.txt', type: '' }), false)
+  assert.equal(isSupportedMp4File({ name: 'clip.mov', type: 'video/mp4' }), false)
+  assert.equal(isSupportedMp4File({ name: 'clip', type: 'video/mp4' }), true)
+  assert.equal(isSupportedMp4File({ name: '', type: 'video/mp4' }), false)
+})
+
+test('analyzeBatchMemberGrants 识别已有成员角色变更与受保护教师账号', () => {
+  const existing = [
+    { username: 'TeacherA', role: 'teacher' },
+    { username: 'stu_01', role: 'student' },
+    { username: 'ta_01', role: 'ta' },
+  ]
+  const res = analyzeBatchMemberGrants(['teachera', 'STU_01', 'ta_01', 'new_user'], existing, 'ta')
+  assert.deepEqual(res.protectedTeachers, ['TeacherA'])
+  assert.deepEqual(res.roleChanges, [
+    { username: 'stu_01', fromRole: 'student', toRole: 'ta' },
+  ])
+  const res2 = analyzeBatchMemberGrants(['ta_01', 'new_user'], existing, 'student')
+  assert.deepEqual(res2.protectedTeachers, [])
+  assert.deepEqual(res2.roleChanges, [
+    { username: 'ta_01', fromRole: 'ta', toRole: 'student' },
+  ])
 })
 
 test('nextPlaybackRate 与 formatPlaybackRate 按标准档位循环', () => {

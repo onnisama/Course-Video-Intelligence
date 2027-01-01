@@ -19,7 +19,7 @@ const emit = defineEmits<{
 const field = ref<HTMLInputElement>()
 const {
   input, keyword, loading, error, result, requestedPage, context, locating, positionError,
-  search, toggleContext, locate, reset,
+  search, toggleContext, locate, cancelLocate, reset,
 } = useSubtitleSearch({ ...props, onDenied: status => emit('denied', status) })
 const pages = computed(() => result.value ? Math.ceil(result.value.total / result.value.page_size) : 0)
 
@@ -37,7 +37,7 @@ onBeforeUnmount(() => {
   reset()
 })
 
-defineExpose({ locate, clear, focusSearch: () => field.value?.focus({ preventScroll: true }) })
+defineExpose({ locate, cancelLocate, clear, focusSearch: () => field.value?.focus({ preventScroll: true }) })
 </script>
 
 <template>

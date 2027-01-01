@@ -46,7 +46,7 @@ import {
 } from './useStudentFeedback'
 import { formatSubtitleTime } from './useSubtitlePanel'
 
-const props = defineProps<{ courseId: string; isCurrentSession: () => boolean }>()
+const props = defineProps<{ courseId: string; userId: string; isCurrentSession: () => boolean }>()
 const emit = defineEmits<{ 'session-expired': []; verified: [value: boolean] }>()
 
 const mediaElements = ref<HTMLVideoElement[]>([])
@@ -69,11 +69,13 @@ const playbackRate = ref<PlaybackRate>(loadPlaybackRate(safeStorage()))
 const searchHits = shallowRef<SearchHit[]>([])
 const timelineLocatingChapterId = ref('')
 const timelineLocatingSegmentId = ref('')
+const stageNotice = ref('')
 const jumpHud = ref<{ time: string; label: string } | null>(null)
 let jumpHudTimer: ReturnType<typeof setTimeout> | undefined
 let stageChapterAbort: AbortController | undefined
 let stageSubtitleAbort: AbortController | undefined
 let stageJumpAbort: AbortController | undefined
+let navigationEpoch = 0
 let lastSavedAtMs = 0
 const restoredForVideo = new Set<string>()
 const staging = ref<{ id: string; signal: AbortSignal }>()
@@ -83,6 +85,7 @@ const stoppedVideos = new WeakSet<HTMLVideoElement>()
 const panel = ref<'playlist' | 'subtitles' | 'chapters' | 'search'>('playlist')
 const searching = computed(() => panel.value === 'search')
 const fromPosition = ref(false)
+const initialPausedSelect = ref(false)
 const currentTime = ref<number | null>(null)
 let mediaCheck: AbortController | undefined
 
@@ -156,6 +159,30 @@ function revokeCaptionTrack(): void {
   }
 }
 
+function applyStageSubtitles(items: PublishedSubtitleSegment[]): void {
+  stageSubtitles.value = items
+  revokeCaptionTrack()
+  if (items.length && typeof URL.createObjectURL === 'function') {
+    const vtt = buildWebVtt(items)
+    captionTrackUrl.value = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }))
+  }
+}
+
+function handlePanelSubtitlesChange(items: PublishedSubtitleSegment[]): void {
+  if (!selectedVideoId.value || !props.isCurrentSession()) return
+  applyStageSubtitles(items)
+}
+
+function cancelPendingNavigation(): void {
+  navigationEpoch += 1
+  stageJumpAbort?.abort()
+  stageJumpAbort = undefined
+  searchPanelRef.value?.cancelLocate()
+  staging.value = undefined
+  timelineLocatingChapterId.value = ''
+  timelineLocatingSegmentId.value = ''
+}
+
 function clearStageSubtitles(): void {
   stageSubtitleAbort?.abort()
   stageSubtitleAbort = undefined
@@ -172,11 +199,7 @@ async function loadStageSubtitles(videoId: string | null): Promise<void> {
   try {
     const items = await listPublishedSubtitles(courseId, videoId, controller.signal)
     if (controller.signal.aborted || !props.isCurrentSession() || selectedVideoId.value !== videoId) return
-    stageSubtitles.value = items
-    if (items.length && typeof URL.createObjectURL === 'function') {
-      const vtt = buildWebVtt(items)
-      captionTrackUrl.value = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }))
-    }
+    applyStageSubtitles(items)
   } catch (failure) {
     if (controller.signal.aborted) return
     if (failure instanceof ApiError && (failure.status === 401 || failure.status === 403)) {
@@ -208,7 +231,10 @@ function clearSearchHits(): void {
 
 function playNextVideo(): void {
   if (!nextVideo.value) return
+  cancelPendingNavigation()
+  stageNotice.value = ''
   fromPosition.value = false
+  initialPausedSelect.value = false
   stopCurrentPlayback()
   selectVideo(nextVideo.value.id)
 }
@@ -344,26 +370,40 @@ async function handleTimelineChapterSelect(chapterId: string): Promise<void> {
   const video = selectedVideo.value
   const chapter = stageChapters.value.find(item => item.chapter_id === chapterId)
   if (!video || !chapter || view.value.kind !== 'course') return
-  stageJumpAbort?.abort()
+  cancelPendingNavigation()
+  stageNotice.value = ''
   const controller = new AbortController()
   stageJumpAbort = controller
+  const epoch = navigationEpoch
   timelineLocatingChapterId.value = chapterId
   try {
     const seconds = await getChapterPosition(view.value.course.id, video.id, chapterId, controller.signal)
-    if (controller.signal.aborted || !props.isCurrentSession()) return
+    if (controller.signal.aborted || epoch !== navigationEpoch || !props.isCurrentSession()) return
     await openPosition(video.id, seconds, controller.signal)
-    if (controller.signal.aborted) return
+    if (controller.signal.aborted || epoch !== navigationEpoch) return
     showJumpHud(seconds, chapter.title)
     if (seconds !== chapter.start_seconds) {
       void loadStageChapters(video.id)
     }
   } catch (failure) {
-    if (controller.signal.aborted) return
+    if (controller.signal.aborted || epoch !== navigationEpoch) return
+    clearJumpHud()
     if (failure instanceof ApiError && (failure.status === 401 || failure.status === 403)) {
       handleDenied(failure.status)
     } else if (failure instanceof ApiError && failure.status === 404) {
-      if (failure.code === 'TARGET_NOT_FOUND') void loadStageChapters(video.id)
-      else handleChapterUnavailable(video.id)
+      if (failure.code === 'TARGET_NOT_FOUND') {
+        void loadStageChapters(video.id)
+        stageNotice.value = '该章节已变更或不可用，已刷新目录'
+      } else {
+        handleChapterUnavailable(video.id)
+        stageNotice.value = '该视频暂不可用，已刷新课程视频'
+      }
+    } else if (failure instanceof ApiError && failure.status === 409) {
+      stageNotice.value = '时间点无效，无法跳转'
+    } else if (failure instanceof ApiError && failure.status === 422) {
+      stageNotice.value = '定位参数有误，请刷新'
+    } else {
+      stageNotice.value = '定位失败，请稍后重试'
     }
   } finally {
     if (stageJumpAbort === controller) {
@@ -374,11 +414,19 @@ async function handleTimelineChapterSelect(chapterId: string): Promise<void> {
 }
 
 async function handleTimelineHitSelect(hit: SearchHit): Promise<void> {
+  if (!searchPanelRef.value) return
+  cancelPendingNavigation()
+  stageNotice.value = ''
+  const epoch = navigationEpoch
   timelineLocatingSegmentId.value = hit.segment_id
   try {
-    if (searchPanelRef.value) {
-      await searchPanelRef.value.locate(hit)
+    const outcome = await searchPanelRef.value.locate(hit)
+    if (epoch !== navigationEpoch) return
+    if (outcome.ok) {
       showJumpHud(hit.start_seconds, hit.text)
+    } else if (!outcome.cancelled) {
+      clearJumpHud()
+      stageNotice.value = outcome.message || '定位失败，请稍后重试'
     }
   } finally {
     if (timelineLocatingSegmentId.value === hit.segment_id) timelineLocatingSegmentId.value = ''
@@ -387,23 +435,28 @@ async function handleTimelineHitSelect(hit: SearchHit): Promise<void> {
 
 function reloadCourse(): void {
   mediaCheck?.abort()
+  cancelPendingNavigation()
   clearStageChapters()
   clearStageSubtitles()
   clearJumpHud()
+  stageNotice.value = ''
   searchHits.value = []
   restoredForVideo.clear()
   resetFeedback(true)
   panel.value = 'playlist'
   fromPosition.value = false
+  initialPausedSelect.value = false
   stopCurrentPlayback()
   void loadCourse(props.courseId)
 }
 
 function handleDenied(status: 401 | 403) {
   mediaCheck?.abort()
+  cancelPendingNavigation()
   clearStageChapters()
   clearStageSubtitles()
   clearJumpHud()
+  stageNotice.value = ''
   searchHits.value = []
   restoredForVideo.clear()
   resetFeedback(true)
@@ -444,6 +497,10 @@ async function refreshVideos(hiddenId?: string) {
 
 function applyPlaylist(published: PublishedCourseVideo[] | null) {
   if (selectedVideoId.value && !published?.some(video => video.id === selectedVideoId.value)) {
+    cancelPendingNavigation()
+    clearJumpHud()
+    clearStageChapters()
+    clearStageSubtitles()
     stopCurrentPlayback()
     if (panel.value === 'chapters' || panel.value === 'subtitles') panel.value = 'playlist'
   }
@@ -481,19 +538,28 @@ async function recheckVideos() {
 async function openPosition(videoId: string, seconds: number, signal: AbortSignal) {
   signal.throwIfAborted()
   if (!hasVideo(videoId)) throw new ApiError(404)
+  const epoch = navigationEpoch
+  const assertStillCurrent = () => {
+    if (epoch !== navigationEpoch) throw new DOMException('Aborted', 'AbortError')
+  }
   // 合集时长可能已过期。字幕和章节都按最新定位响应与实际媒体时长校验。
   staging.value = { id: videoId, signal }
   try {
     await nextTick()
     signal.throwIfAborted()
+    assertStillCurrent()
     const media = mediaElements.value.find(el => el.dataset.videoId === videoId)
     if (!media) throw new ApiError(503)
     await seekToPosition(media, seconds, signal, () => {
+      assertStillCurrent()
       if (!props.isCurrentSession()) throw new ApiError(401)
       if (!hasVideo(videoId) || stoppedVideos.has(media)) throw new ApiError(404)
     })
     signal.throwIfAborted()
+    assertStillCurrent()
     fromPosition.value = true
+    initialPausedSelect.value = false
+    stageNotice.value = ''
     if (media !== player.value) {
       stopCurrentPlayback()
       selectVideo(videoId)
@@ -517,15 +583,23 @@ async function openPosition(videoId: string, seconds: number, signal: AbortSigna
 }
 
 function handleSelectVideo(video: PublishedCourseVideo): void {
+  cancelPendingNavigation()
+  stageNotice.value = ''
+  clearJumpHud()
   if (selectedVideoId.value === video.id && !playbackFailed.value) return
   fromPosition.value = false
+  initialPausedSelect.value = false
   stopCurrentPlayback()
   selectVideo(video.id)
 }
 
 function retrySelectedVideo(): void {
   if (!selectedVideo.value) return
+  cancelPendingNavigation()
+  stageNotice.value = ''
+  clearJumpHud()
   fromPosition.value = false
+  initialPausedSelect.value = false
   stopCurrentPlayback()
   selectVideo(selectedVideo.value.id)
 }
@@ -558,7 +632,7 @@ function handlePlaybackPause(event: Event): void {
   if (!videoEl) return
   currentTime.value = videoEl.currentTime
   if (selectedVideoId.value && view.value.kind === 'course') {
-    savePlaybackTime(safeStorage(), view.value.course.id, selectedVideoId.value, videoEl.currentTime, videoEl.duration)
+    savePlaybackTime(safeStorage(), props.userId, view.value.course.id, selectedVideoId.value, videoEl.currentTime, videoEl.duration)
   }
   setPlaybackStatus(videoEl.ended ? 'ended' : 'paused')
 }
@@ -568,7 +642,7 @@ function handlePlaybackEnded(event: Event): void {
   if (!videoEl) return
   currentTime.value = videoEl.currentTime
   if (selectedVideoId.value && view.value.kind === 'course') {
-    savePlaybackTime(safeStorage(), view.value.course.id, selectedVideoId.value, videoEl.duration || videoEl.currentTime, videoEl.duration)
+    savePlaybackTime(safeStorage(), props.userId, view.value.course.id, selectedVideoId.value, videoEl.duration || videoEl.currentTime, videoEl.duration)
   }
   setPlaybackStatus('ended')
 }
@@ -587,7 +661,7 @@ function handleTimeUpdate(event: Event): void {
   const now = Date.now()
   if (now - lastSavedAtMs >= 2000 && selectedVideoId.value && view.value.kind === 'course') {
     lastSavedAtMs = now
-    savePlaybackTime(safeStorage(), view.value.course.id, selectedVideoId.value, videoEl.currentTime, videoEl.duration)
+    savePlaybackTime(safeStorage(), props.userId, view.value.course.id, selectedVideoId.value, videoEl.currentTime, videoEl.duration)
   }
 }
 
@@ -604,9 +678,10 @@ function handlePlaybackReady(event: Event): void {
     !restoredForVideo.has(selectedVideoId.value)
   ) {
     restoredForVideo.add(selectedVideoId.value)
-    const saved = loadSavedPlaybackTime(safeStorage(), view.value.course.id, selectedVideoId.value, videoEl.duration)
+    const saved = loadSavedPlaybackTime(safeStorage(), props.userId, view.value.course.id, selectedVideoId.value, videoEl.duration)
     if (saved !== null) {
       videoEl.currentTime = saved
+      currentTime.value = saved
       showJumpHud(saved, '已恢复上次观看进度')
     }
   }
@@ -621,7 +696,8 @@ function handlePlaybackReady(event: Event): void {
     }
     return
   }
-  if (fromPosition.value || staging.value?.id === selectedVideoId.value) {
+  if (fromPosition.value || initialPausedSelect.value || staging.value?.id === selectedVideoId.value) {
+    initialPausedSelect.value = false
     setPlaybackStatus('paused')
     return
   }
@@ -724,7 +800,7 @@ watch(selectedVideoId, videoId => {
   void loadStageChapters(videoId)
   void loadStageSubtitles(videoId)
   if (videoId && view.value.kind === 'course') {
-    saveLastSelectedVideoId(safeStorage(), view.value.course.id, videoId)
+    saveLastSelectedVideoId(safeStorage(), props.userId, view.value.course.id, videoId)
   }
 })
 
@@ -736,15 +812,16 @@ watch(panel, (next) => {
 
 watch(() => (view.value.kind === 'course' ? view.value.videos : null), (list) => {
   if (!list?.length || selectedVideoId.value !== null || view.value.kind !== 'course') return
-  const lastId = loadLastSelectedVideoId(safeStorage(), view.value.course.id)
+  const lastId = loadLastSelectedVideoId(safeStorage(), props.userId, view.value.course.id)
   const target = (lastId && list.find(item => item.id === lastId)) || list[0]
   if (target) {
-    fromPosition.value = true
+    fromPosition.value = false
+    initialPausedSelect.value = true
     selectVideo(target.id)
   }
 })
 
-watch(() => props.courseId, () => {
+watch(() => [props.courseId, props.userId], () => {
   reloadCourse()
 })
 
@@ -851,7 +928,7 @@ onBeforeUnmount(() => {
               class="video-player"
               :src="publishedVideoPlaybackUrl(view.course.id, id)"
               controls
-              :autoplay="id === selectedVideoId && !playbackFailed && !fromPosition"
+              :autoplay="id === selectedVideoId && !playbackFailed && !fromPosition && !initialPausedSelect"
               playsinline
               preload="metadata"
               aria-labelledby="student-video-title"
@@ -869,6 +946,7 @@ onBeforeUnmount(() => {
             >
               <track
                 v-if="id === selectedVideoId && captionTrackUrl"
+                :key="captionTrackUrl"
                 kind="subtitles"
                 srclang="zh"
                 label="课程字幕"
@@ -919,6 +997,11 @@ onBeforeUnmount(() => {
             @cycle-rate="cyclePlaybackRate"
             @clear-hits="clearSearchHits"
           />
+
+          <div v-if="stageNotice" class="stage-notice" role="alert">
+            <span>{{ stageNotice }}</span>
+            <button type="button" class="link" @click="stageNotice = ''">关闭</button>
+          </div>
 
           <footer class="stage-bar">
             <template v-if="selectedVideo">
@@ -1003,6 +1086,7 @@ onBeforeUnmount(() => {
               :open-position="openPosition"
               @unavailable="handleChapterUnavailable"
               @denied="handleDenied"
+              @subtitles-change="handlePanelSubtitlesChange"
             >
               <template #feedback="{ segment }">
                 <button
@@ -1290,6 +1374,23 @@ onBeforeUnmount(() => {
   min-height: 32px;
   padding-inline: 12px;
   font-size: var(--text-xs);
+}
+.stage-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: 8px var(--s4);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  border-top: 1px solid rgba(217, 119, 6, 0.2);
+}
+.stage-notice .link {
+  color: inherit;
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 .video-player {
   position: absolute;

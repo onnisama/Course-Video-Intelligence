@@ -3,10 +3,15 @@ import { nextTick, computed, ref, watch } from 'vue'
 
 import PlayerSidePanel from './PlayerSidePanel.vue'
 import { computeScrollAdjustment } from '../studentPlayer'
+import type { PublishedSubtitleSegment } from '../studentSubtitleApi'
 import { formatSubtitleTime, useSubtitlePanel, type SubtitlePanelProps } from '../useSubtitlePanel'
 
 const props = defineProps<SubtitlePanelProps>()
-const emit = defineEmits<{ denied: [status: 401 | 403]; unavailable: [videoId: string] }>()
+const emit = defineEmits<{
+  denied: [status: 401 | 403]
+  unavailable: [videoId: string]
+  'subtitles-change': [items: PublishedSubtitleSegment[]]
+}>()
 const { subtitles, state, activeId, locating, notice, positionError, load, locate } =
   useSubtitlePanel(props, status => emit('denied', status), id => emit('unavailable', id))
 
@@ -64,6 +69,10 @@ watch(activeId, (id) => {
   if (id && !manualFollow.value) {
     void scrollActiveIntoView(true)
   }
+})
+
+watch(subtitles, items => {
+  if (state.value === 'ready') emit('subtitles-change', items)
 })
 
 watch(() => props.video.id, () => {
