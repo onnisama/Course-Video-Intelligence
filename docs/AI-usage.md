@@ -905,6 +905,7 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
   - 测试结束后已停止临时 `uvicorn`/`vite` 进程并删除临时 PG 容器及 `data/local/v03-e2e-*` 临时媒体与清单。
 - **处理结论：** 修改后采纳。
 - **修改或拒绝说明：** ① 首次类型检查报 `studentSubtitleApi.ts` 未使用的 `ApiError` 导入（`TS6133`），已移除并复跑通过；② 人工复核端到端截图时发现 `409 CONTENT_NOT_PUBLISHED` 不可用提示误用绿色成功样式，且成功提示在窄侧栏断字，已为 `StudentFeedbackNotice` 增加 `tone: 'success' | 'warning'`、精简成功文案、补全 `--warning-soft`/`--warning` 样式与 `alert` 语义角色，并在 `studentFeedback.test.mjs` 增加 `tone` 断言后复跑门禁通过。
+- **PR #136 评审修订：** Antigravity 依据 `SE-MAX-F` 的评审意见修复三项内容：① 取消前端 `isFeedbackPending` 对按钮的永久禁用（改标「再次反馈」），弹窗打开态阻止背景触发器替换目标或清空输入，由后端 `409 FEEDBACK_ALREADY_PENDING` 实时裁决是否允许再次提交；② 新增 `frontend/src/dialogFocus.ts` 并在 `StudentFeedbackDialog.vue` 接入捕获阶段键盘与 `focusin` 焦点陷阱、提交报错后恢复 `textarea` 焦点、`Escape` 随时关闭（提交中除外）及关闭后恢复原触发按钮焦点；③ 在 `SubtitlePanel.vue` 工具栏增加「刷新」按钮以便字幕仅改文字时拉取最新内容。新增 `frontend/test/dialogFocus.test.mjs` 并在 `studentFeedback.test.mjs` 补回归断言。复跑 `pnpm test` **298 passed, 0 failed**、`typecheck`/`build`/`check_openapi.py`/`git diff --check` 全部通过；在隔离 PG 17 + FastAPI + Vite + Chrome（`1366×768`）实测通过 `Shift+Tab`/`Tab` 循环陷阱、409 后自动聚焦输入框与 `Escape` 关闭回焦点、助教处理后不刷新页面二次提交 `201` 及「刷新」更新字幕文字与弹窗摘录（0 `console.error` / 0 `pageerror`）。
 
 #### 成员 B：
 
