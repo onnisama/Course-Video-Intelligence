@@ -233,3 +233,48 @@ test('提交在途时防重复提交与防切换/关闭目标，reset 后迟到�
   assert.equal(fb.isTargetPending('subtitle_segment', segmentTarget.targetId), false)
   assert.equal(fb.notice.value, null)
 })
+
+test('PR #136 评审回归：弹窗打开态不允许切换目标或清空已填内容', () => {
+  const { fb } = createHarness()
+  fb.open(segmentTarget)
+  fb.content.value = '正在填写的问题说明'
+  fb.open(chapterTarget)
+  assert.equal(fb.activeTarget.value?.targetId, segmentTarget.targetId)
+  assert.equal(fb.content.value, '正在填写的问题说明')
+})
+
+test('PR #136 评审回归：已提交目标可重新打开，由后端裁决 409 或 201（助教处理后）', async () => {
+  const { fb, calls, setHandler } = createHarness()
+  fb.open(segmentTarget)
+  fb.content.value = '首次提交'
+  assert.equal(await fb.submit(), true)
+  assert.equal(fb.isTargetPending('subtitle_segment', segmentTarget.targetId), true)
+
+  // 助教未处理前再次提交 → 后端返回 409
+  setHandler(async () => { throw new ApiError(409, 'FEEDBACK_ALREADY_PENDING') })
+  fb.open(segmentTarget)
+  assert.equal(fb.activeTarget.value?.targetId, segmentTarget.targetId)
+  fb.content.value = '助教处理前再次提交'
+  assert.equal(await fb.submit(), false)
+  assert.match(fb.error.value, /已有未处理的反馈/)
+  fb.close()
+
+  // 助教已处理后无需刷新页面再次打开提交 → 后端返回 201
+  setHandler(async (cId, input, signal) => {
+    calls.push({ courseId: cId, input, signal })
+    return {
+      feedbackId: '66666666-6666-4666-8666-666666666666',
+      targetType: input.targetType,
+      targetId: input.targetId,
+      content: input.content,
+      status: 'pending',
+      submittedAt: '2027-01-01T09:50:00Z',
+    }
+  })
+  fb.open(segmentTarget)
+  fb.content.value = '助教处理后的二次提交'
+  assert.equal(await fb.submit(), true)
+  assert.equal(fb.activeTarget.value, null)
+  assert.equal(fb.notice.value?.tone, 'success')
+  assert.equal(calls.length, 2)
+})
