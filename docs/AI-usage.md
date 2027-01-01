@@ -907,6 +907,25 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **修改或拒绝说明：** ① 首次类型检查报 `studentSubtitleApi.ts` 未使用的 `ApiError` 导入（`TS6133`），已移除并复跑通过；② 人工复核端到端截图时发现 `409 CONTENT_NOT_PUBLISHED` 不可用提示误用绿色成功样式，且成功提示在窄侧栏断字，已为 `StudentFeedbackNotice` 增加 `tone: 'success' | 'warning'`、精简成功文案、补全 `--warning-soft`/`--warning` 样式与 `alert` 语义角色，并在 `studentFeedback.test.mjs` 增加 `tone` 断言后复跑门禁通过。
 - **PR #136 评审修订：** Antigravity 依据 `SE-MAX-F` 的评审意见修复三项内容：① 取消前端 `isFeedbackPending` 对按钮的永久禁用（改标「再次反馈」），弹窗打开态阻止背景触发器替换目标或清空输入，由后端 `409 FEEDBACK_ALREADY_PENDING` 实时裁决是否允许再次提交；② 新增 `frontend/src/dialogFocus.ts` 并在 `StudentFeedbackDialog.vue` 接入捕获阶段键盘与 `focusin` 焦点陷阱、提交报错后恢复 `textarea` 焦点、`Escape` 随时关闭（提交中除外）及关闭后恢复原触发按钮焦点；③ 在 `SubtitlePanel.vue` 工具栏增加「刷新」按钮以便字幕仅改文字时拉取最新内容。新增 `frontend/test/dialogFocus.test.mjs` 并在 `studentFeedback.test.mjs` 补回归断言。复跑 `pnpm test` **298 passed, 0 failed**、`typecheck`/`build`/`check_openapi.py`/`git diff --check` 全部通过；在隔离 PG 17 + FastAPI + Vite + Chrome（`1366×768`）实测通过 `Shift+Tab`/`Tab` 循环陷阱、409 后自动聚焦输入框与 `Escape` 关闭回焦点、助教处理后不刷新页面二次提交 `201` 及「刷新」更新字幕文字与弹窗摘录（0 `console.error` / 0 `pageerror`）。
 
+##### AI-A-046｜全站前端 UI/UX 重构与教师/助教/学生交互痛点升级（#137）
+
+- **日期：** 2027-01-01
+- **项目阶段：** v0.3 前端界面重构与交互优化
+- **AI 工具及模型：** Antigravity
+- **使用目的：** 围绕 Issue `#137` 去除默认后台模板感、建立克制统一的 Academic Studio（Linear Light）设计系统，并针对教师、助教、学生三类用户的核心高频交互痛点（上传实时进度与网速、分段章节/搜索轨道、审核精校效率、成员管理、学生复习字幕跟随与 CC/倍速/断点体验、退登与导航路由）完成纯前端升级，保持后端代码与 API 契约不变。
+- **输入内容摘要：** `origin/dev@c710dc1` 的前端源码、样式与 298 条单元测试、`docs/engineering-guidelines.md`、`docs/project-implementation.md` 与 Issue `#137` 验收范围；首轮真机走查仅使用本机 Docker PostgreSQL 17（迁移至 `0011 (head)`）、FFmpeg 生成的 `9.04 MB` 合成 MP4 及临时合成账号/课程（验收后已全部清理），不含真实密钥、用户隐私或未授权课程素材。
+- **AI 产出：**
+  - 新增纯逻辑模块与单元测试：`frontend/src/uploadProgress.ts`、`frontend/src/timelineVisuals.ts`、`frontend/src/learningHelpers.ts` 及 `frontend/test/uploadProgress.test.mjs`、`timelineVisuals.test.mjs`、`learningHelpers.test.mjs`（共新增 18 条单元测试）；新增播放器章节分段与搜索锚点组件 `frontend/src/components/VideoTimelineBar.vue`。
+  - 首轮视觉与核心体验升级：更新 `theme.css`、`AppHeader.vue`、`Brand.vue`、`App.vue`、`LectureSample.vue`、`CourseLibrary.vue`、`CourseCover.vue`、`api.ts`、`videoUpload.ts`、`CourseVideos.vue`、`CourseVideoRow.vue`、`ProcessingAuthorizationPanel.vue`、`CourseWorkspace.vue`、`ReviewWorkspace.vue`、`ReviewTimeline.vue`、`CourseFeedbackPanel.vue`、`CourseMembersPanel.vue`、`StudentCourses.vue`、`ChapterPanel.vue`、`SubtitlePanel.vue`、`SubtitleSearchPanel.vue`、`VideoPlaylist.vue`、`StudentFeedbackDialog.vue`（含 XHR 实时进度/速率/ETA/中途取消上传舱、4 阶段迷你流水线、章节分段与琥珀色搜索图钉轨道、审核进度条与单句试听/时间微调等）。
+  - 第二轮三角色新用户痛点升级：补齐 URL 路由同步、`popstate` 回退与退登清理 `?course=`；面包屑显示课程名并支持从审核页一步返回；纯学生/助教弱化「新建课程」按钮并调整助教文案为「进入校对」；上传自动带出文件名、支持连续上传选项与下一步引导；成员管理去 UUID、增角色统计/搜索筛选/转角色二次确认/批量粘贴授予；进课预拉反馈未处理角标、点「去审核」直达目标字幕/章节、教师一键复制学生链接；审核台增「全部/未确认」与关键词过滤、全选未确认、发布阻塞原因直达按钮、`Ctrl+Enter`/`Esc`/「保存并下一条」及助教修订已发布风险提示；学生端默认预选视频、字幕自动跟随滚动与「回到当前句」、悬停轻显反馈按钮、搜索面板 `v-show` 保活与一键清除锚点、定点跳转续播、画面 CC 字幕与 WebVTT `<track>`、倍速记忆、本地断点续播与播完下一节引导。
+- **AI 参与比例估计：** 85%。
+- **人工审核：** 人工审核前端部分升级优秀。
+- **验证方式与结果：**
+  - 首轮重构后在本地 Docker PostgreSQL 17（`0011 (head)`）+ 临时 FastAPI（8000）+ Vite（5173）+ 浏览器（`1440×900` 与 `390×844`）完成登录、上传（`9.04 MB` 合成 MP4）、教师/助教审核与学生学习全流程走查，目视核查首轮 14 张与修复后 4 张复测截图，并清理全部临时进程、合成账号、演示课程与临时 MP4。
+  - 第二轮三角色痛点改造完成后运行 `cd frontend && pnpm run typecheck && pnpm run test && pnpm run build`：`vue-tsc --noEmit` 0 错误、`node --test` **316 passed, 0 failed**（298 条基线 + 18 条新增）、`vite build` 成功（649ms）。第二轮新增交互的浏览器真机复测待执行。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** ① 保持 `uploadCourseVideo` 在无 `onProgress` 或无 `XMLHttpRequest` 环境时回退 `fetch`，保持 `studentPlayer.ts` 的 `seekToPosition` / `useStudentCoursePlayer` 与 `courseTabs.ts` 原契约不变，避免破坏既有单测；② 首轮浏览器走查发现并修复 5 处瑕疵（移除上传舱重复「收起」按钮、审核顶部改为「总进度」并补分项 tooltip、学生端跳转 HUD 改底部居中避免遮挡左上角、390px 窄屏 `.stage-bar` 改单行紧凑布局、登录样片检索示例去除拟态按钮外观）；③ 未修改后端 `/auth/me` 返回字段，改为纯前端按已加载课程角色降权「新建课程」视觉层级。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿
