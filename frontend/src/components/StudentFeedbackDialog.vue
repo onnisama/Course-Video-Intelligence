@@ -1,6 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
+import {
+  handleDialogKeydown,
+  keepFocusInDialog,
+  restoreFocusTarget,
+} from '../dialogFocus'
 import type { StudentFeedbackTarget } from '../useStudentFeedback'
 
 const props = defineProps<{
@@ -18,26 +23,84 @@ const emit = defineEmits<{
   close: []
 }>()
 
+const dialogRef = ref<HTMLElement | null>(null)
 const textarea = ref<HTMLTextAreaElement | null>(null)
 const targetLabel = computed(() => props.target?.targetType === 'chapter' ? '章节' : '字幕片段')
 const overLimit = computed(() => props.trimmedLength > props.maxLength)
 
-watch(() => props.target, async value => {
-  if (!value) return
-  await nextTick()
-  textarea.value?.focus()
+let previousFocus: HTMLElement | null = null
+let listenersAttached = false
+
+function onWindowKeydown(event: KeyboardEvent): void {
+  if (!props.target) return
+  handleDialogKeydown({
+    event,
+    dialog: dialogRef.value,
+    activeElement: document.activeElement,
+    submitting: props.submitting,
+    onClose: () => emit('close'),
+  })
+}
+
+function onDocumentFocusIn(event: FocusEvent): void {
+  if (!props.target) return
+  keepFocusInDialog(
+    dialogRef.value,
+    event.target instanceof Node ? event.target : null,
+    props.submitting ? dialogRef.value : textarea.value,
+  )
+}
+
+function attachListeners(): void {
+  if (listenersAttached) return
+  window.addEventListener('keydown', onWindowKeydown, true)
+  document.addEventListener('focusin', onDocumentFocusIn, true)
+  listenersAttached = true
+}
+
+function detachListeners(): void {
+  if (!listenersAttached) return
+  window.removeEventListener('keydown', onWindowKeydown, true)
+  document.removeEventListener('focusin', onDocumentFocusIn, true)
+  listenersAttached = false
+}
+
+watch(() => props.target, async (next, prev) => {
+  if (next && !prev) {
+    previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    attachListeners()
+    await nextTick()
+    if (props.target) {
+      textarea.value?.focus()
+    }
+  } else if (!next && prev) {
+    detachListeners()
+    const focusToRestore = previousFocus
+    previousFocus = null
+    await nextTick()
+    restoreFocusTarget(focusToRestore)
+  }
+})
+
+watch(
+  [() => props.submitting, () => props.error],
+  async ([submitting, error], [prevSubmitting]) => {
+    if (!props.target || submitting) return
+    if (!prevSubmitting && !error) return
+    await nextTick()
+    if (props.target && !props.submitting && textarea.value && !textarea.value.disabled) {
+      textarea.value.focus()
+    }
+  },
+)
+
+onBeforeUnmount(() => {
+  detachListeners()
+  previousFocus = null
 })
 
 function handleBackdropClick(): void {
   if (!props.submitting) emit('close')
-}
-
-function handleKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && !props.submitting) {
-    event.preventDefault()
-    event.stopPropagation()
-    emit('close')
-  }
 }
 
 function handleInput(event: Event): void {
@@ -54,10 +117,11 @@ function handleInput(event: Event): void {
     class="backdrop"
     role="presentation"
     @click.self="handleBackdropClick"
-    @keydown="handleKeydown"
   >
     <div
+      ref="dialogRef"
       class="dialog"
+      tabindex="-1"
       role="dialog"
       aria-modal="true"
       aria-labelledby="student-feedback-dialog-title"

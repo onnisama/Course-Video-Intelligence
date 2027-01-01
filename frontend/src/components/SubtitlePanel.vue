@@ -30,7 +30,15 @@ defineExpose({ reload: load })
           </svg>
           AI 生成，已人工确认
         </span>
-        <span>{{ meta }}</span>
+        <span class="meta-right">
+          <span>{{ meta }}</span>
+          <button
+            type="button"
+            class="link refresh-btn"
+            :disabled="state === 'loading'"
+            @click="load()"
+          >刷新</button>
+        </span>
       </div>
     </template>
 
@@ -84,6 +92,15 @@ defineExpose({ reload: load })
   color: var(--muted);
 }
 .subtitle-meta > :last-child { margin-left: auto; }
+.meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  white-space: nowrap;
+}
+.refresh-btn {
+  font-size: var(--text-xs);
+}
 .source svg { color: var(--success); flex: none; }
 .message {
   display: grid;
