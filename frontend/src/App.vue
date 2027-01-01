@@ -12,6 +12,7 @@ import {
   renameCourse,
   type CourseListItem,
   type CourseVideo,
+  type FeedbackTargetType,
   type UserIdentity,
 } from './api'
 import AppHeader from './components/AppHeader.vue'
@@ -25,9 +26,30 @@ import StudentCourses from './StudentCourses.vue'
 import { recoverCourseAccess, useCourseList, useCourseTitleDraft, useSelectedCourse } from './courseList'
 import { resetDefaultFeedbackPendingStore } from './courseFeedback'
 import { resetDefaultCourseMemberPendingStore } from './courseMemberList'
+import { parseAppLocation } from './learningHelpers'
 import { publishSessionChange, SESSION_REVISION_KEY, useSessionRecovery } from './sessionRecovery'
 
-const studentCourseId = new URLSearchParams(window.location.search).get('course')
+const initialLocation = parseAppLocation(window.location.search)
+const studentCourseId = ref<string | null>(initialLocation.studentCourseId)
+const pendingManageCourseId = ref<string | null>(initialLocation.manageCourseId)
+const pendingReviewVideoId = ref<string | null>(initialLocation.reviewVideoId)
+let syncingHistory = false
+
+function buildUrl(search: string): string {
+  return search ? `${window.location.pathname}?${search}` : window.location.pathname
+}
+
+function updateUrl(search: string, mode: 'push' | 'replace' = 'push'): void {
+  try {
+    const nextUrl = buildUrl(search)
+    const currentUrl = `${window.location.pathname}${window.location.search}`
+    if (nextUrl === currentUrl) return
+    if (mode === 'replace') window.history.replaceState(null, '', nextUrl)
+    else window.history.pushState(null, '', nextUrl)
+  } catch {
+    // 忽略异常 history 环境
+  }
+}
 
 const DemoFill = import.meta.env.DEV
   ? defineAsyncComponent(() => import('./components/DemoFill.vue'))
@@ -92,32 +114,67 @@ const {
 const courseListError = computed(() => refreshErrorForCourse(selectedCourseId.value) || coursesError.value)
 
 const reviewVideo = ref<CourseVideo>()
+const reviewTarget = ref<{ targetType: FeedbackTargetType; targetId: string } | null>(null)
 const reviewNotice = ref<'' | 'missing' | 'denied'>('')
 const checkingAccess = ref(false)
 let recoveryId = 0
 
-function openReview(video: CourseVideo) {
+function openReview(video: CourseVideo, target?: { targetType: FeedbackTargetType; targetId: string }) {
   reviewNotice.value = ''
+  reviewTarget.value = target ?? null
   reviewVideo.value = video
+  if (!syncingHistory && studentCourseId.value === null) {
+    updateUrl(`manage=${encodeURIComponent(video.courseId)}&review=${encodeURIComponent(video.id)}`, 'push')
+  }
 }
 
 const courseWorkspace = ref<InstanceType<typeof CourseWorkspace>>()
 const reviewPanel = ref<InstanceType<typeof ReviewWorkspace>>()
+function canLeaveReview() {
+  return reviewPanel.value?.canLeave() ?? true
+}
 function canLeaveCourse() {
-  return (reviewPanel.value?.canLeave() ?? true) && (courseWorkspace.value?.canLeave() ?? true)
+  return canLeaveReview() && (courseWorkspace.value?.canLeave() ?? true)
 }
 function returnToCourses() {
   if (canLeaveCourse()) closeCourse()
 }
+function returnToCourseFromReview() {
+  if (canLeaveReview()) closeReview()
+}
 function closeReview(missing = false) {
+  const courseId = selectedCourseId.value
   reviewVideo.value = undefined
+  reviewTarget.value = null
   reviewNotice.value = missing ? 'missing' : ''
+  if (!syncingHistory && studentCourseId.value === null && courseId) {
+    updateUrl(`manage=${encodeURIComponent(courseId)}`, 'replace')
+  }
 }
 const studentVerified = ref(false)
 const currentRole = computed(() => studentVerified.value ? 'student' : selectedCourse.value?.role)
 
 watch(selectedCourse, (course) => {
   if (!course && selectedCourseId.value !== null) closeCourse()
+})
+
+watch([coursesLoaded, courses, user], ([loaded, list, currentUserVal]) => {
+  if (!loaded || !currentUserVal || studentCourseId.value !== null) return
+  if (!pendingManageCourseId.value || selectedCourseId.value !== null) return
+  const targetId = pendingManageCourseId.value
+  pendingManageCourseId.value = null
+  pendingReviewVideoId.value = null
+  const found = list.find(item => item.id === targetId && (item.role === 'teacher' || item.role === 'ta'))
+  if (found) {
+    syncingHistory = true
+    try {
+      openCourse(found)
+    } finally {
+      syncingHistory = false
+    }
+  } else {
+    updateUrl('', 'replace')
+  }
 })
 
 function resetCourseSession(): void {
@@ -136,14 +193,14 @@ function resetCourseSession(): void {
 function handleRestoredSession(): void {
   resetCourseSession()
   clear()
-  if (studentCourseId === null) void loadCourses()
+  if (studentCourseId.value === null) void loadCourses()
 }
 
 function applyIdentity(identity: UserIdentity, revision?: string | null): void {
   resetCourseSession()
   clear()
   signIn(identity, revision)
-  if (studentCourseId === null) void loadCourses()
+  if (studentCourseId.value === null) void loadCourses()
 }
 
 function restoreSharedSession(): void {
@@ -191,6 +248,11 @@ async function submitLogin(): Promise<void> {
 
 async function returnToLogin(message = '', revision?: string | null): Promise<void> {
   clearPassword()
+  studentCourseId.value = null
+  pendingManageCourseId.value = null
+  pendingReviewVideoId.value = null
+  reviewTarget.value = null
+  if (window.location.search) updateUrl('', 'replace')
   signOut(message, revision)
   resetCourseSession()
   await nextTick()
@@ -254,17 +316,78 @@ async function submitCreate(title: string): Promise<void> {
 
 function openCourse(course: CourseListItem): void {
   reviewNotice.value = ''
+  reviewTarget.value = null
   selectCourse(course)
   openTitleDraft(course)
+  if (!syncingHistory && studentCourseId.value === null) {
+    updateUrl(`manage=${encodeURIComponent(course.id)}`, 'push')
+  }
 }
 
 function closeCourse(): void {
   recoveryId++
   checkingAccess.value = false
-  closeReview()
+  syncingHistory = true
+  try {
+    closeReview()
+  } finally {
+    syncingHistory = false
+  }
   closeSelectedCourse()
   renameError.value = ''
   resetTitleDraft()
+  if (studentCourseId.value === null && window.location.search && !pendingManageCourseId.value && !loggingOut.value && user.value) {
+    updateUrl('', 'replace')
+  }
+}
+
+function onPopState(): void {
+  if (!user.value) {
+    const loc = parseAppLocation(window.location.search)
+    studentCourseId.value = loc.studentCourseId
+    pendingManageCourseId.value = loc.manageCourseId
+    pendingReviewVideoId.value = loc.reviewVideoId
+    return
+  }
+  const loc = parseAppLocation(window.location.search)
+  if (!canLeaveCourse()) {
+    const current = studentCourseId.value !== null
+      ? `course=${encodeURIComponent(studentCourseId.value)}`
+      : reviewVideo.value && selectedCourseId.value
+        ? `manage=${encodeURIComponent(selectedCourseId.value)}&review=${encodeURIComponent(reviewVideo.value.id)}`
+        : selectedCourseId.value
+          ? `manage=${encodeURIComponent(selectedCourseId.value)}`
+          : ''
+    updateUrl(current, 'push')
+    return
+  }
+  syncingHistory = true
+  try {
+    studentCourseId.value = loc.studentCourseId
+    if (loc.studentCourseId !== null) {
+      closeCourse()
+      return
+    }
+    if (!loc.manageCourseId) {
+      closeCourse()
+      return
+    }
+    if (selectedCourseId.value !== loc.manageCourseId) {
+      const target = courses.value.find(item => item.id === loc.manageCourseId && (item.role === 'teacher' || item.role === 'ta'))
+      if (target) {
+        openCourse(target)
+      } else {
+        pendingManageCourseId.value = loc.manageCourseId
+        void loadCourses()
+        return
+      }
+    }
+    if (!loc.reviewVideoId && reviewVideo.value) {
+      closeReview()
+    }
+  } finally {
+    syncingHistory = false
+  }
 }
 
 async function handleCourseAccessDenied(): Promise<void> {
@@ -335,35 +458,47 @@ onMounted(() => {
   void refreshHealth()
   window.addEventListener('pageshow', refreshRestoredPage)
   window.addEventListener('storage', onSharedSessionChange)
+  window.addEventListener('popstate', onPopState)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('pageshow', refreshRestoredPage)
   window.removeEventListener('storage', onSharedSessionChange)
+  window.removeEventListener('popstate', onPopState)
 })
 </script>
 
 <template>
   <AppHeader v-if="user" :username="user.username" :role="currentRole"
+             :course-title="selectedCourse?.title"
              :student-page="studentCourseId !== null"
              :review-page="!!reviewVideo" :saving="!!savingId || !!reviewPanel?.saving || checkingAccess"
-             :logging-out="loggingOut" @back="returnToCourses" @logout="submitLogout" />
+             :logging-out="loggingOut" @back="returnToCourses" @close-review="returnToCourseFromReview"
+             @logout="submitLogout" />
 
   <main v-if="!user && sessionLoading" class="session-check" aria-busy="true">
-    <p role="status" class="state">正在检查登录状态…</p>
+    <div class="session-card" role="status">
+      <Brand />
+      <p class="state">正在检查登录状态…</p>
+    </div>
   </main>
 
   <main v-else-if="!user" class="login">
     <div class="showcase">
       <Brand />
       <div class="sample">
-        <h2>课程视频智能平台</h2>
+        <p class="eyebrow">同济大学 · 课程视频智能检索平台</p>
+        <h2>把连续的课堂录像，<br>变成可搜索的知识索引</h2>
+        <p class="lead">语音识别生成时间轴字幕，语义分章与关键词直达讲解片段，辅助教师高效审核发布。</p>
         <LectureSample />
       </div>
     </div>
     <div class="login-body">
       <section class="panel" :aria-busy="loggingIn || recovering">
-        <h1>登录</h1>
+        <div class="panel-head">
+          <h1>登录工作台</h1>
+          <p class="hint">使用课程账号进入管理、审核或在线复习。</p>
+        </div>
         <form class="form" @submit.prevent="submitLogin">
           <div class="field">
             <label for="username">账号</label>
@@ -378,8 +513,8 @@ onBeforeUnmount(() => {
           <p v-if="error" class="error" role="alert">{{ error }}</p>
           <button class="primary" type="submit" :disabled="loggingIn || recovering || !username.trim() || !password">
             {{ loggingIn ? '正在登录…' : '登录' }}
-            <svg v-if="!loggingIn" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M3 12h17m-7-7 7 7-7 7"/>
+            <svg v-if="!loggingIn" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14m-6-6 6 6-6 6"/>
             </svg>
           </button>
         </form>
@@ -400,6 +535,7 @@ onBeforeUnmount(() => {
     <p v-else-if="checkingAccess && reviewVideo" role="status" class="state">正在核对课程权限…</p>
     <ReviewWorkspace v-else-if="reviewVideo && selectedCourse && (currentRole === 'teacher' || currentRole === 'ta')"
       ref="reviewPanel" :key="reviewVideo.id" :video="reviewVideo" :teacher="currentRole === 'teacher'"
+      :focus-target="reviewTarget"
       @close="closeReview()" @missing="closeReview(true)" @access-denied="handleCourseAccessDenied"
       @session-expired="handleSessionExpired" />
     <section v-else class="courses" aria-labelledby="courses-title" :aria-busy="coursesLoading || coursesRefreshing">
@@ -461,23 +597,62 @@ onBeforeUnmount(() => {
 <style>
 .login {
   display: grid;
-  grid-template-columns: 52% 1fr;
+  grid-template-columns: minmax(0, 56%) minmax(0, 1fr);
   min-height: 100svh;
   background: var(--paper);
 }
 .showcase {
   position: relative;
-  min-height: 690px;
-  background: linear-gradient(155deg, var(--canvas), var(--accent-soft));
-  border-right: var(--border);
-  padding: var(--s12) 4vw var(--s12) 7vw;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background-color: var(--canvas);
+  background-image: radial-gradient(rgba(17, 24, 39, 0.08) 1px, transparent 1px);
+  background-size: 22px 22px;
+  border-right: 1px solid var(--rule);
+  padding: var(--s10) clamp(var(--s6), 5vw, 72px) var(--s10);
 }
-.sample { margin-top: max(65px, calc(50svh - 293px)); }
-.sample h2 { font-size: var(--text-display); letter-spacing: -.04em; }
-.login-body { display: grid; place-items: center; padding: var(--s10); }
-.panel { width: min(100%, 364px); min-height: 390px; }
-.panel h1 { margin-bottom: var(--s8); }
-.form { display: grid; gap: var(--s5); --control-height: 48px; }
+.sample {
+  margin-block: auto;
+  padding-top: var(--s8);
+  max-width: 580px;
+}
+.eyebrow {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--accent);
+  letter-spacing: .04em;
+  margin-bottom: var(--s3);
+}
+.sample h2 {
+  font-size: var(--text-display);
+  line-height: 1.18;
+  letter-spacing: -.035em;
+  color: var(--ink);
+}
+.lead {
+  margin-top: var(--s3);
+  color: var(--muted);
+  font-size: var(--text-base);
+  line-height: 1.6;
+  max-width: 44ch;
+}
+.login-body {
+  display: grid;
+  place-items: center;
+  padding: var(--s10) clamp(var(--s6), 4vw, var(--s12));
+  background: var(--paper);
+}
+.panel {
+  width: min(100%, 368px);
+}
+.panel-head {
+  display: grid;
+  gap: var(--s2);
+  margin-bottom: var(--s8);
+}
+.panel h1 { font-size: 1.75rem; }
+.form { display: grid; gap: var(--s5); --control-height: 44px; }
 .form .primary { margin-top: var(--s1); font-size: var(--text-base); }
 .form input { padding-inline: var(--s4); }
 .outage {
@@ -486,12 +661,28 @@ onBeforeUnmount(() => {
   margin: 0 auto;
   width: max-content;
   max-width: 95%;
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-popover);
+  z-index: 40;
 }
 .outage .link { margin-left: var(--s3); }
-.session-check { min-height: 100svh; display: grid; place-items: center; padding: var(--s6); }
-.workspace { width: var(--content-width); margin: auto; padding-block: var(--s12); }
-.workspace.review-workspace { width: min(1560px, 96%); padding-block: var(--s4); }
+.session-check {
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: var(--s6);
+  background: var(--canvas);
+}
+.session-card {
+  display: grid;
+  justify-items: center;
+  gap: var(--s3);
+  padding: var(--s8) var(--s10);
+  background: var(--paper);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+.workspace { width: var(--content-width); margin: auto; padding-block: var(--s10); }
+.workspace.review-workspace { width: min(1580px, 96%); padding-block: var(--s4); }
 .workspace.student-workspace {
   width: 100%;
   padding: var(--s4) clamp(var(--s4), 2vw, var(--s6)) var(--s5);
@@ -503,15 +694,14 @@ onBeforeUnmount(() => {
     flex-direction: column;
   }
 }
-.workspace.course-workspace { padding-block: var(--s6) var(--s4); }
+.workspace.course-workspace { padding-block: var(--s6) var(--s8); }
 .course-name-form {
   display: grid;
   gap: var(--s5);
   grid-template-columns: minmax(0, 1fr);
   background: var(--paper);
-  border: var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-card);
   padding: var(--s6);
 }
 .course-name-form .field { max-width: 36rem; }
@@ -538,12 +728,16 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 900px) {
   .login { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .showcase { min-height: auto; border: none; padding: var(--s6) 7vw; }
-  .sample { margin: 0; }
-  .sample h2 { font-size: var(--text-base); letter-spacing: normal; margin-top: var(--s2); }
-  .sample figure { display: none; }
-  .sample .waves { width: 40%; height: 100%; left: auto; right: 0; }
-  .login-body { padding: var(--s8) 7vw; }
+  .showcase {
+    min-height: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--rule);
+    padding: var(--s5) 6vw;
+  }
+  .sample { margin: var(--s4) 0 0; padding: 0; }
+  .sample h2 { font-size: 1.375rem; letter-spacing: -.02em; }
+  .sample .lead, .sample .studio-preview { display: none; }
+  .login-body { padding: var(--s8) 6vw; align-items: start; }
 }
 @media (max-width: 700px) {
   .workspace { padding-block: var(--s6); }
