@@ -80,7 +80,7 @@ export function useStudentFeedback(options: StudentFeedbackOptions) {
   }
 
   function open(target: StudentFeedbackTarget): void {
-    if (submitting.value) return
+    if (submitting.value || activeTarget.value !== null) return
     activeTarget.value = target
     content.value = ''
     error.value = ''

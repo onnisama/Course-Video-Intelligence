@@ -619,10 +619,9 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="link feedback-trigger"
-                  :disabled="isFeedbackPending('subtitle_segment', segment.segment_id)"
                   @click="openSubtitleFeedback(segment)"
                 >
-                  {{ isFeedbackPending('subtitle_segment', segment.segment_id) ? '已提交反馈' : '反馈错误' }}
+                  {{ isFeedbackPending('subtitle_segment', segment.segment_id) ? '再次反馈' : '反馈错误' }}
                 </button>
               </template>
             </SubtitleSearchPanel>
@@ -641,7 +640,6 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="link feedback-trigger"
-                  :disabled="isFeedbackPending('subtitle_segment', segment.segment_id)"
                   @click="openSubtitleFeedback({
                     segment_id: segment.segment_id,
                     video_id: selectedVideo.id,
@@ -650,7 +648,7 @@ onBeforeUnmount(() => {
                     start_seconds: segment.start_seconds,
                   })"
                 >
-                  {{ isFeedbackPending('subtitle_segment', segment.segment_id) ? '已提交反馈' : '反馈错误' }}
+                  {{ isFeedbackPending('subtitle_segment', segment.segment_id) ? '再次反馈' : '反馈错误' }}
                 </button>
               </template>
             </SubtitlePanel>
@@ -675,10 +673,9 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="link feedback-trigger"
-                  :disabled="isFeedbackPending('chapter', chapter.chapter_id)"
                   @click="openChapterFeedback(chapter)"
                 >
-                  {{ isFeedbackPending('chapter', chapter.chapter_id) ? '已提交反馈' : '反馈错误' }}
+                  {{ isFeedbackPending('chapter', chapter.chapter_id) ? '再次反馈' : '反馈错误' }}
                 </button>
               </template>
             </ChapterPanel>
