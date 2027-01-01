@@ -436,6 +436,44 @@ def export_manifest(engine: Engine) -> dict[str, object]:
             sa.select(sa.func.count()).select_from(models.subtitle_segments)
         ).scalar_one()
 
+        video_counts = {
+            (str(row["course_id"]), row["video_status"]): int(row["cnt"])
+            for row in connection.execute(
+                sa.select(
+                    models.videos.c.course_id,
+                    models.videos.c.video_status,
+                    sa.func.count().label("cnt"),
+                )
+                .where(models.videos.c.course_id.in_((target_course_id, interference_course_id)))
+                .group_by(models.videos.c.course_id, models.videos.c.video_status)
+            ).mappings()
+        }
+        segment_counts = {
+            (str(row["course_id"]), row["video_status"]): int(row["cnt"])
+            for row in connection.execute(
+                sa.select(
+                    models.videos.c.course_id,
+                    models.videos.c.video_status,
+                    sa.func.count().label("cnt"),
+                )
+                .select_from(
+                    models.subtitle_segments.join(
+                        models.videos, models.videos.c.video_id == models.subtitle_segments.c.video_id
+                    )
+                )
+                .where(models.videos.c.course_id.in_((target_course_id, interference_course_id)))
+                .group_by(models.videos.c.course_id, models.videos.c.video_status)
+            ).mappings()
+        }
+        interference_summary = {
+            "target_course_draft_videos": video_counts.get((str(target_course_id), "draft"), 0),
+            "target_course_draft_segments": segment_counts.get((str(target_course_id), "draft"), 0),
+            "target_course_pending_review_videos": video_counts.get((str(target_course_id), "pending_review"), 0),
+            "target_course_pending_review_segments": segment_counts.get((str(target_course_id), "pending_review"), 0),
+            "other_course_published_videos": video_counts.get((str(interference_course_id), "published"), 0),
+            "other_course_published_segments": segment_counts.get((str(interference_course_id), "published"), 0),
+        }
+
         students = connection.execute(
             sa.select(models.users.c.username)
             .join(models.course_members, models.course_members.c.user_id == models.users.c.id)
@@ -502,14 +540,7 @@ def export_manifest(engine: Engine) -> dict[str, object]:
             "segment_duration_seconds": float(SEGMENT_DURATION_SECONDS),
             "published_confirmed_segment_count": int(published_confirmed_count),
             "total_segment_count_with_interference": int(total_segments_in_db),
-            "interference_summary": {
-                "target_course_draft_videos": 1,
-                "target_course_draft_segments": 20,
-                "target_course_pending_review_videos": 1,
-                "target_course_pending_review_segments": 80,
-                "other_course_published_videos": 2,
-                "other_course_published_segments": 200,
-            },
+            "interference_summary": interference_summary,
             "generation_method": (
                 "Deterministic UUID5 entities and synthetic Chinese/English lecture sentences; "
                 "16 published 95-min videos x 625 non-overlapping 9.12s segments = 10,000 confirmed segments; "

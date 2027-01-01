@@ -250,8 +250,33 @@ def test_m05_draft_interference_survives_recovery_scan(engine):
     assert pending_review_status == "pending_review"
 
     manifest = seeder.export_manifest(engine)
+    assert manifest["dataset_spec"]["interference_summary"] == {
+        "target_course_draft_videos": 1,
+        "target_course_draft_segments": 20,
+        "target_course_pending_review_videos": 1,
+        "target_course_pending_review_segments": 80,
+        "other_course_published_videos": 2,
+        "other_course_published_segments": 200,
+    }
     by_keyword = {q["keyword"]: q["expected_total"] for q in manifest["queries"]}
     assert len(manifest["queries"]) == len(seeder.QUERY_SPECS)
     for spec in seeder.QUERY_SPECS:
         assert by_keyword[spec.keyword] == spec.expected_total
     assert by_keyword["未发布草稿专属词"] == 0
+
+    # 验证 export_manifest 按数据库实查统计干扰数据，而非返回硬编码常量
+    with engine.begin() as connection:
+        connection.execute(
+            sa.update(models.videos)
+            .where(models.videos.c.video_id == draft_id)
+            .values(video_status="pending_review")
+        )
+    drifted_manifest = seeder.export_manifest(engine)
+    assert drifted_manifest["dataset_spec"]["interference_summary"] == {
+        "target_course_draft_videos": 0,
+        "target_course_draft_segments": 0,
+        "target_course_pending_review_videos": 2,
+        "target_course_pending_review_segments": 100,
+        "other_course_published_videos": 2,
+        "other_course_published_segments": 200,
+    }
