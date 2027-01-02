@@ -46,6 +46,7 @@ def pg_schema():
     assert admin_engine.dialect.name == "postgresql", "TEST_POSTGRES_URL 必须指向 PostgreSQL 数据库。"
 
     with admin_engine.begin() as connection:
+        connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
         connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
 
     engine = sa.create_engine(

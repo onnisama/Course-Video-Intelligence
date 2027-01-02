@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import AfterValidator, BaseModel, Field, SecretStr, StringConstraints
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import auth
@@ -100,14 +100,16 @@ def _auth_engine() -> Engine:
         raise AuthUnavailable() from None
 
 
-def require_authenticated_session(token: str | None) -> AuthenticatedSession:
+def require_authenticated_session(
+    token: str | None, *, engine: Engine | None = None, connection: Connection | None = None,
+) -> AuthenticatedSession:
     if token is None:
         raise _error(401, "AUTH_REQUIRED")
-    engine = _auth_engine()
-    identity = auth.read_session(engine, token)
+    resolved_engine = engine if engine is not None else _auth_engine()
+    identity = auth.read_session(resolved_engine, token, connection=connection)
     if identity is None:
         raise _error(401, "AUTH_REQUIRED")
-    return AuthenticatedSession(identity, engine)
+    return AuthenticatedSession(identity, resolved_engine)
 
 
 def require_same_origin(request: Request) -> None:

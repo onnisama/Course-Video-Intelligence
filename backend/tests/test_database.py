@@ -11,6 +11,8 @@ def env_file(tmp_path, monkeypatch):
         "POSTGRES_HOST",
         "POSTGRES_PORT",
         "POSTGRES_PASSWORD",
+        "POSTGRES_POOL_SIZE",
+        "POSTGRES_MAX_OVERFLOW",
     ):
         monkeypatch.delenv(key, raising=False)
     path = tmp_path / ".env"
@@ -55,3 +57,59 @@ def test_rejects_invalid_port(env_file, monkeypatch, port):
 
     with pytest.raises(ValueError, match="POSTGRES_PORT"):
         database.create_database_engine()
+
+
+def test_default_pool_configuration(env_file, monkeypatch):
+    monkeypatch.setenv("POSTGRES_PASSWORD", "fixture")
+
+    engine = database.create_database_engine()
+
+    assert engine.pool.size() == 20
+    assert engine.pool._max_overflow == 10
+    assert engine.pool._pre_ping is True
+
+
+def test_custom_pool_configuration_and_empty_fallback(env_file, monkeypatch):
+    env_file.write_text(
+        "POSTGRES_PASSWORD=fixture\nPOSTGRES_POOL_SIZE=25\nPOSTGRES_MAX_OVERFLOW=0\n",
+        encoding="utf-8",
+    )
+
+    custom_engine = database.create_database_engine()
+    assert custom_engine.pool.size() == 25
+    assert custom_engine.pool._max_overflow == 0
+
+    monkeypatch.setenv("POSTGRES_POOL_SIZE", "")
+    monkeypatch.setenv("POSTGRES_MAX_OVERFLOW", "")
+    fallback_engine = database.create_database_engine()
+    assert fallback_engine.pool.size() == database.DEFAULT_POOL_SIZE
+    assert fallback_engine.pool._max_overflow == database.DEFAULT_MAX_OVERFLOW
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("POSTGRES_POOL_SIZE", "0"),
+        ("POSTGRES_POOL_SIZE", "-5"),
+        ("POSTGRES_POOL_SIZE", "abc"),
+        ("POSTGRES_MAX_OVERFLOW", "-1"),
+        ("POSTGRES_MAX_OVERFLOW", "abc"),
+    ],
+)
+def test_rejects_invalid_pool_settings(env_file, monkeypatch, name, value):
+    monkeypatch.setenv("POSTGRES_PASSWORD", "fixture")
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValueError, match=name):
+        database.create_database_engine()
+
+
+def test_use_connection_reuses_provided_connection():
+    sentinel = object()
+
+    class FailEngine:
+        def connect(self):
+            raise AssertionError("不应再次从 engine 借出连接")
+
+    with database.use_connection(FailEngine(), sentinel) as conn:
+        assert conn is sentinel

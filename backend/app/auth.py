@@ -11,6 +11,7 @@ from pydantic import BaseModel
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from app.database import use_connection
 from app.models import USERNAME_MAX_LENGTH, login_sessions, metadata, users
 
 PASSWORD_MAX_LENGTH = 1024
@@ -97,7 +98,9 @@ def start_session(engine: Engine, username: str, password: str) -> tuple[UserIde
     return UserIdentity(id=account.id, username=account.username), token
 
 
-def read_session(engine: Engine, token: str) -> UserIdentity | None:
+def read_session(
+    engine: Engine, token: str, *, connection: sa.Connection | None = None,
+) -> UserIdentity | None:
     query = (
         sa.select(users.c.id, users.c.username)
         .join(login_sessions, login_sessions.c.user_id == users.c.id)
@@ -108,8 +111,8 @@ def read_session(engine: Engine, token: str) -> UserIdentity | None:
             users.c.is_active,
         )
     )
-    with engine.connect() as connection:
-        identity = connection.execute(query).one_or_none()
+    with use_connection(engine, connection) as conn:
+        identity = conn.execute(query).one_or_none()
     return UserIdentity(id=identity.id, username=identity.username) if identity is not None else None
 
 

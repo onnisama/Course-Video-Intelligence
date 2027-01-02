@@ -10,6 +10,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import models
+from app.database import use_connection
 
 DEFAULT_PAGE_SIZE = 20
 
@@ -111,6 +112,7 @@ def search_subtitles(
     *,
     page: int = 1,
     page_size: int = DEFAULT_PAGE_SIZE,
+    connection: sa.Connection | None = None,
 ) -> SubtitleSearchPage:
     """按当前课程可见内容检索字幕，返回去重命中片段数及分页结果。"""
     keyword = _normalize_keyword(keyword)
@@ -162,8 +164,8 @@ def search_subtitles(
         .select_from(totals.outerjoin(page_rows, sa.true()))
     )
     try:
-        with engine.connect() as connection:
-            rows = connection.execute(statement).mappings().all()
+        with use_connection(engine, connection) as conn:
+            rows = conn.execute(statement).mappings().all()
         total = int(rows[0]["total"]) if rows else 0
         items = [
             SearchHit(
@@ -186,11 +188,13 @@ def get_subtitle_context(
     course_id: UUID,
     video_id: UUID,
     segment_id: UUID,
+    *,
+    connection: sa.Connection | None = None,
 ) -> SubtitleContext:
     """返回命中字幕及同视频可见字幕中紧邻的前后各一条。"""
     try:
-        with engine.connect() as connection:
-            rows = connection.execute(
+        with use_connection(engine, connection) as conn:
+            rows = conn.execute(
                 sa.select(
                     _VIDEOS.c.video_id,
                     _SEGMENTS.c.segment_id,

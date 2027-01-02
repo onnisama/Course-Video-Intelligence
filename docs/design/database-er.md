@@ -192,6 +192,7 @@ erDiagram
 - [0008 迁移](../../backend/alembic/versions/0008_generation_content.py)新增可空的 `videos.duration_seconds` 和两张内容表，保留历史视频。时长有值时为非负有限数。生成成功时，同一事务写入正时长、字幕片段、章节和摘要。
 - 两表均以 `(generation_task_id, video_id)` 引用 `generation_tasks(task_id, video_id)`，阻止任务和视频错配。按 `generation_task_id` 建索引供任务恢复核对。
 - 两表分别从 1 开始编号，`(video_id, sequence_no)` 唯一，另建 `(video_id, start_seconds, sequence_no)` 索引。数据库要求 `0 ≤ start_seconds < end_seconds` 且时间有限，写入事务再校验终点不超过视频时长。
+- [0012 迁移](../../backend/alembic/versions/0012_subtitle_search_trgm_index.py)启用 PostgreSQL `pg_trgm` 扩展，并在 `subtitle_segments(text)` 建立部分 GIN 索引 `ix_subtitle_segments_text_trgm`（`USING gin (text public.gin_trgm_ops) WITH (fastupdate = off) WHERE confirmation = 'confirmed'`），避免 pending list 积压导致查询计划退化与尾延迟抖动，支撑课内字幕 `ILIKE` 检索性能（`NFR-SRC-01` / [#33](https://github.com/onnisama/Course-Video-Intelligence/issues/33)）。
 - 去除首尾空白后，字幕、标题和摘要均须非空。标题最多 200 字，摘要最多 2000 字。新条目初始为 `pending`、版本 1。确认状态只允许 `pending` 和 `confirmed`，版本号至少为 1。
 
 ## 审核提交与修订留痕
