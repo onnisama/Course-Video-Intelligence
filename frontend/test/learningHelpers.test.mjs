@@ -276,6 +276,14 @@ test('formatCaptionDisplayText 去常规行文标点、句间改单空格并保�
   assert.equal(formatCaptionDisplayText('flag ? std::max(a, b) : 0'), 'flag ? std::max(a, b) : 0')
   assert.equal(formatCaptionDisplayText('a ? (b ? c : d) : e'), 'a ? (b ? c : d) : e')
   assert.equal(formatCaptionDisplayText('def f(x: int)'), 'def f(x: int)')
+  // 三轮复审回归：方括号内三元表达式及切片/嵌套混合
+  assert.equal(formatCaptionDisplayText('arr[flag ? 1 : 0]'), 'arr[flag ? 1 : 0]')
+  assert.equal(formatCaptionDisplayText('[ok ? x : y]'), '[ok ? x : y]')
+  assert.equal(formatCaptionDisplayText('arr[i > 0 ? i : 0]'), 'arr[i > 0 ? i : 0]')
+  assert.equal(formatCaptionDisplayText('flag ? arr[1:2] : arr[3:4]'), 'flag ? arr[1:2] : arr[3:4]')
+  assert.equal(formatCaptionDisplayText('arr[flag ? b[1:2] : b[3:4]]'), 'arr[flag ? b[1:2] : b[3:4]]')
+  assert.equal(formatCaptionDisplayText('arr[flag ? (x ? 1 : 2) : 0]'), 'arr[flag ? (x ? 1 : 2) : 0]')
+  assert.equal(formatCaptionDisplayText('arr[1:2]，arr[:5]，arr[1:]'), 'arr[1:2] arr[:5] arr[1:]')
 })
 
 test('escapeWebVttText 与 buildWebVtt 正确转义特殊字符并保证回读与浮层一致', () => {
@@ -290,10 +298,11 @@ test('escapeWebVttText 与 buildWebVtt 正确转义特殊字符并保证回读�
     { start_seconds: 3, end_seconds: 6, text: '用 std::vector<int> 保存。' },
     { start_seconds: 6, end_seconds: 9, text: '若 a && b 且 A --> B。' },
     { start_seconds: 9, end_seconds: 12, text: "if (! ready) return，f''(x) = 2，flag ? obj?.name : fallback，flag ? a:b" },
+    { start_seconds: 12, end_seconds: 15, text: 'arr[flag ? 1 : 0]，arr[i > 0 ? i : 0]' },
   ]
   const vtt = buildWebVtt(segments)
   const blocks = vtt.trim().split('\n\n').slice(1)
-  assert.equal(blocks.length, 4)
+  assert.equal(blocks.length, 5)
 
   blocks.forEach((block, idx) => {
     const [timing, ...payloadLines] = block.split('\n')

@@ -167,7 +167,7 @@ function isNonTernaryQuestion(line: string, i: number): boolean {
   return next === '.' || next === '?' || prev === '?' || next === ':'
 }
 
-function isNonTernaryColon(line: string, i: number, bracketDepth: Int32Array): boolean {
+function isNonTernaryColon(line: string, i: number): boolean {
   const prev = line[i - 1] ?? ''
   const next = line[i + 1] ?? ''
   return (
@@ -175,8 +175,7 @@ function isNonTernaryColon(line: string, i: number, bracketDepth: Int32Array): b
     next === ':' ||
     prev === '?' ||
     line.slice(i + 1, i + 3) === '//' ||
-    next === '=' ||
-    bracketDepth[i] > 0
+    next === '='
   )
 }
 
@@ -231,17 +230,21 @@ function formatCaptionLine(source: string): string {
     if (isNonTernaryQuestion(line, i)) continue
     const before = line.slice(0, i).trim()
     if (!before || !/[A-Za-z0-9_)\]]/.test(before[before.length - 1])) continue
+    const baseParen = parenDepth[i]
+    const baseBracket = bracketDepth[i]
     let nested = 0
     for (let j = i + 1; j < len; j += 1) {
+      if (parenDepth[j] < baseParen || bracketDepth[j] < baseBracket) break
+      if (parenDepth[j] > baseParen || bracketDepth[j] > baseBracket) continue
       const ch = line[j]
       if (ch === '?') {
         if (!isNonTernaryQuestion(line, j)) nested += 1
       } else if (ch === ';') {
-        if (parenDepth[j] === 0) break
+        if (baseParen === 0) break
       } else if (ch === '.') {
         if (line[j - 1] !== '.' && line[j + 1] !== '.' && !isDotPreserved(line, j)) break
       } else if (ch === ':') {
-        if (isNonTernaryColon(line, j, bracketDepth)) continue
+        if (isNonTernaryColon(line, j)) continue
         if (nested > 0) {
           nested -= 1
         } else if (line.slice(i + 1, j).trim().length > 0 && line.slice(j + 1).trim().length > 0) {
@@ -307,9 +310,10 @@ function formatCaptionLine(source: string): string {
 
     if (ch === ':') {
       const keep =
-        isNonTernaryColon(line, i, bracketDepth) ||
-        (/\d/.test(prev) && /\d/.test(next)) ||
+        isNonTernaryColon(line, i) ||
+        bracketDepth[i] > 0 ||
         parenDepth[i] > 0 ||
+        (/\d/.test(prev) && /\d/.test(next)) ||
         ternaryColons.has(i)
       out += keep ? ':' : ' '
       i += 1
