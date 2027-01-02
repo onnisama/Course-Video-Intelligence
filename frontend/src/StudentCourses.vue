@@ -13,6 +13,7 @@ import { listPublishedSubtitles, type PublishedSubtitleSegment } from './student
 import {
   buildWebVtt,
   findActiveCaptionText,
+  hasShowingCaptionTrack,
   isVideoInFullscreen,
   isVideoInPictureInPicture,
   loadCcEnabled,
@@ -20,6 +21,7 @@ import {
   loadPlaybackRate,
   loadSavedPlaybackTime,
   nextPlaybackRate,
+  reconcileNativeTrackChange,
   resolveNativeTrackMode,
   saveCcEnabled,
   saveLastSelectedVideoId,
@@ -71,6 +73,8 @@ const stageSubtitles = shallowRef<PublishedSubtitleSegment[]>([])
 const captionTrackUrl = ref('')
 const ccEnabled = ref(loadCcEnabled(safeStorage()))
 const nativeCaptionActive = ref(false)
+let preferNativeTrack = false
+let wasNativeShowing = false
 const playbackRate = ref<PlaybackRate>(loadPlaybackRate(safeStorage()))
 const searchHits = shallowRef<SearchHit[]>([])
 const timelineLocatingChapterId = ref('')
@@ -174,15 +178,38 @@ function syncActiveCaptionTracks(): void {
   const doc = typeof document === 'undefined' ? null : document
   const isFullscreen = isVideoInFullscreen(active, doc)
   const isPictureInPicture = isVideoInPictureInPicture(active, doc)
-  nativeCaptionActive.value = isFullscreen || isPictureInPicture
   const mode = resolveNativeTrackMode({
     ccEnabled: ccEnabled.value,
     isFullscreen,
     isPictureInPicture,
+    preferNativeTrack,
   })
+  wasNativeShowing = Boolean(active) && mode === 'showing'
+  nativeCaptionActive.value = isFullscreen || isPictureInPicture || (Boolean(active) && mode === 'showing')
   syncVideoCaptionTracks(active, mode)
   for (const el of mediaElements.value) {
     if (el !== active) syncVideoCaptionTracks(el, 'hidden')
+  }
+}
+
+function handleNativeTextTrackChange(): void {
+  const active = player.value
+  if (!active) return
+  const doc = typeof document === 'undefined' ? null : document
+  const next = reconcileNativeTrackChange({
+    ccEnabled: ccEnabled.value,
+    isFullscreen: isVideoInFullscreen(active, doc),
+    isPictureInPicture: isVideoInPictureInPicture(active, doc),
+    preferNativeTrack,
+    wasNativeShowing,
+    nowShowing: hasShowingCaptionTrack(active),
+  })
+  preferNativeTrack = next.preferNativeTrack
+  wasNativeShowing = next.wasNativeShowing
+  nativeCaptionActive.value = next.nativeCaptionActive
+  if (next.ccEnabled !== ccEnabled.value) {
+    ccEnabled.value = next.ccEnabled
+    saveCcEnabled(safeStorage(), next.ccEnabled)
   }
 }
 
@@ -256,8 +283,10 @@ async function loadStageSubtitles(videoId: string | null): Promise<void> {
 }
 
 function toggleCc(): void {
+  preferNativeTrack = false
   ccEnabled.value = !ccEnabled.value
   saveCcEnabled(safeStorage(), ccEnabled.value)
+  syncActiveCaptionTracks()
 }
 
 function cyclePlaybackRate(): void {
@@ -844,12 +873,22 @@ function handleSeekKeydown(event: KeyboardEvent): void {
 }
 
 watch(selectedVideoId, videoId => {
+  preferNativeTrack = false
+  wasNativeShowing = false
   void loadStageChapters(videoId)
   void loadStageSubtitles(videoId)
   if (videoId && view.value.kind === 'course') {
     saveLastSelectedVideoId(safeStorage(), props.userId, view.value.course.id, videoId)
   }
 })
+
+watch(player, (next, _prev, onCleanup) => {
+  const tracks = next?.textTracks
+  if (tracks && typeof tracks.addEventListener === 'function') {
+    tracks.addEventListener('change', handleNativeTextTrackChange)
+    onCleanup(() => tracks.removeEventListener('change', handleNativeTextTrackChange))
+  }
+}, { immediate: true })
 
 watch(panel, (next) => {
   if (next === 'search') {

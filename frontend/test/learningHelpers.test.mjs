@@ -5,12 +5,14 @@ import {
   PLAYBACK_RATES,
   analyzeBatchMemberGrants,
   buildWebVtt,
+  escapeWebVttText,
   filterReviewRows,
   findActiveCaptionText,
   formatCaptionDisplayText,
   formatPlaybackRate,
   formatVttTimestamp,
   getPublishBlockReason,
+  hasShowingCaptionTrack,
   isSupportedMp4File,
   isVideoInFullscreen,
   isVideoInPictureInPicture,
@@ -21,6 +23,7 @@ import {
   nextPlaybackRate,
   parseAppLocation,
   parseBatchUsernames,
+  reconcileNativeTrackChange,
   resolveNativeTrackMode,
   saveCcEnabled,
   saveLastSelectedVideoId,
@@ -140,7 +143,7 @@ test('formatVttTimestamp 与 buildWebVtt 正确生成合法 WebVTT 并过滤无�
   ])
   assert.equal(
     vtt,
-    'WEBVTT\n\n00:00:00.000 --> 00:00:02.500\n第一句 A -> B\n\n00:00:05.000 --> 00:00:08.200\n第二句\n',
+    'WEBVTT\n\n00:00:00.000 --> 00:00:02.500\n第一句 A --&gt; B\n\n00:00:05.000 --> 00:00:08.200\n第二句\n',
   )
   assert.equal(buildWebVtt([]), 'WEBVTT\n')
 })
@@ -247,6 +250,40 @@ test('formatCaptionDisplayText 去常规行文标点、句间改单空格并保�
   assert.equal(formatCaptionDisplayText("Don't forget f'(x) = 2x, \"please\" wait..."), "Don't forget f'(x) = 2x please wait")
   assert.equal(formatCaptionDisplayText('第一行，结束。\r\n\r\n第二行；继续！'), '第一行 结束\n第二行 继续')
   assert.equal(formatCaptionDisplayText('第一句 A --> B。'), '第一句 A --> B')
+  // PR 评审回归：数学与代码运算符完整保留
+  assert.equal(formatCaptionDisplayText('若 a != b 且 !ready，返回。阶乘 5! = 120。'), '若 a != b 且 !ready 返回 阶乘 5! = 120')
+  assert.equal(formatCaptionDisplayText('a !== b，!(a && b)，n! = 120，(n - 1)!'), 'a !== b !(a && b) n! = 120 (n - 1)!')
+  assert.equal(formatCaptionDisplayText('flag ? a : b，x > 0 ? 1 : -1，obj?.prop ?? fallback'), 'flag ? a : b x > 0 ? 1 : -1 obj?.prop ?? fallback')
+  assert.equal(formatCaptionDisplayText('误差为 .05，负值 -.5，数组 arr[1:3]，海象 x := 1。'), '误差为 .05 负值 -.5 数组 arr[1:3] 海象 x := 1')
+  assert.equal(formatCaptionDisplayText('for (i = 0; i < n; i++)，f(x, y)，std::map<int, int>'), 'for (i = 0; i < n; i++) f(x, y) std::map<int, int>')
+  assert.equal(formatCaptionDisplayText('Hello! Next. How are you? Fine. Note: first.'), 'Hello Next How are you Fine Note first')
+  assert.equal(formatCaptionDisplayText('x = a || b; return x;'), 'x = a || b return x')
+})
+
+test('escapeWebVttText 与 buildWebVtt 正确转义特殊字符并保证回读与浮层一致', () => {
+  assert.equal(escapeWebVttText('a & b < c > d'), 'a &amp; b &lt; c &gt; d')
+  const decodeVttEntities = text => text
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&')
+
+  const segments = [
+    { start_seconds: 0, end_seconds: 3, text: '当 x < y 时继续循环。' },
+    { start_seconds: 3, end_seconds: 6, text: '用 std::vector<int> 保存。' },
+    { start_seconds: 6, end_seconds: 9, text: '若 a && b 且 A --> B。' },
+  ]
+  const vtt = buildWebVtt(segments)
+  const blocks = vtt.trim().split('\n\n').slice(1)
+  assert.equal(blocks.length, 3)
+
+  blocks.forEach((block, idx) => {
+    const [timing, ...payloadLines] = block.split('\n')
+    assert.match(timing, /^\d{2}:\d{2}:\d{2}\.\d{3} --> \d{2}:\d{2}:\d{2}\.\d{3}$/)
+    const payload = payloadLines.join('\n')
+    assert.doesNotMatch(payload, /[<>]|-->|&(?!(?:amp|lt|gt);)/)
+    const sampleTime = segments[idx].start_seconds + 0.5
+    assert.equal(decodeVttEntities(payload), findActiveCaptionText(segments, sampleTime))
+  })
 })
 
 test('findActiveCaptionText 与 buildWebVtt 自动应用画面无标点格式化', () => {
@@ -313,6 +350,81 @@ test('resolveNativeTrackMode 与全屏/画中画轨道同步仅作用于字幕�
   assert.equal(caption.mode, 'hidden')
   assert.equal(untyped.mode, 'hidden')
   assert.equal(subWrites, 6)
+})
+
+test('hasShowingCaptionTrack 与 reconcileNativeTrackChange 协调原生手动开关并避免双层字幕', () => {
+  assert.equal(resolveNativeTrackMode({ ccEnabled: true, isFullscreen: false, isPictureInPicture: false, preferNativeTrack: true }), 'showing')
+  assert.equal(resolveNativeTrackMode({ ccEnabled: false, isFullscreen: false, isPictureInPicture: false, preferNativeTrack: true }), 'hidden')
+
+  assert.equal(hasShowingCaptionTrack({ textTracks: [{ kind: 'chapters', mode: 'showing' }, { kind: 'metadata', mode: 'showing' }] }), false)
+  assert.equal(hasShowingCaptionTrack({ textTracks: [{ kind: 'subtitles', mode: 'showing' }] }), true)
+  assert.equal(hasShowingCaptionTrack({ textTracks: [{ kind: 'captions', mode: 'showing' }] }), true)
+  assert.equal(hasShowingCaptionTrack(null), false)
+
+  // 普通模式 cc=true，用户从原生菜单手动开启字幕 -> 隐藏自定义浮层，无双层
+  assert.deepEqual(
+    reconcileNativeTrackChange({
+      ccEnabled: true,
+      isFullscreen: false,
+      isPictureInPicture: false,
+      preferNativeTrack: false,
+      wasNativeShowing: false,
+      nowShowing: true,
+    }),
+    { ccEnabled: true, preferNativeTrack: true, wasNativeShowing: true, nativeCaptionActive: true },
+  )
+
+  // 普通模式 cc=false，用户从原生菜单手动开启字幕 -> 同步开启 cc 并隐藏自定义浮层
+  assert.deepEqual(
+    reconcileNativeTrackChange({
+      ccEnabled: false,
+      isFullscreen: false,
+      isPictureInPicture: false,
+      preferNativeTrack: false,
+      wasNativeShowing: false,
+      nowShowing: true,
+    }),
+    { ccEnabled: true, preferNativeTrack: true, wasNativeShowing: true, nativeCaptionActive: true },
+  )
+
+  // 手动开启后又从原生菜单关闭 -> 同步关闭 cc，不回弹自定义浮层
+  assert.deepEqual(
+    reconcileNativeTrackChange({
+      ccEnabled: true,
+      isFullscreen: false,
+      isPictureInPicture: false,
+      preferNativeTrack: true,
+      wasNativeShowing: true,
+      nowShowing: false,
+    }),
+    { ccEnabled: false, preferNativeTrack: false, wasNativeShowing: false, nativeCaptionActive: false },
+  )
+
+  // 普通模式初始化 hidden 触发 change -> 不误关 cc
+  assert.deepEqual(
+    reconcileNativeTrackChange({
+      ccEnabled: true,
+      isFullscreen: false,
+      isPictureInPicture: false,
+      preferNativeTrack: false,
+      wasNativeShowing: false,
+      nowShowing: false,
+    }),
+    { ccEnabled: true, preferNativeTrack: false, wasNativeShowing: false, nativeCaptionActive: false },
+  )
+
+  // 全屏中从原生菜单关闭字幕 -> 同步关闭 cc，退出全屏保持关闭
+  assert.deepEqual(
+    reconcileNativeTrackChange({
+      ccEnabled: true,
+      isFullscreen: true,
+      isPictureInPicture: false,
+      preferNativeTrack: false,
+      wasNativeShowing: true,
+      nowShowing: false,
+    }),
+    { ccEnabled: false, preferNativeTrack: false, wasNativeShowing: false, nativeCaptionActive: true },
+  )
 })
 
 test('parseAppLocation 正确解析学生端与管理审核端 URL 参数', () => {

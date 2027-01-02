@@ -5,9 +5,11 @@ import {
   buildWebVtt,
   findActiveCaptionText,
   getPublishBlockReason,
+  hasShowingCaptionTrack,
   isVideoInFullscreen,
   isVideoInPictureInPicture,
   loadCcEnabled,
+  reconcileNativeTrackChange,
   resolveNativeTrackMode,
   saveCcEnabled,
   syncVideoCaptionTracks,
@@ -53,6 +55,8 @@ function safeStorage(): Storage | null {
 }
 const ccEnabled = ref(loadCcEnabled(safeStorage()))
 const nativeCaptionActive = ref(false)
+let preferNativeTrack = false
+let wasNativeShowing = false
 const captionTrackUrl = ref('')
 const activeCaptionText = computed(() => findActiveCaptionText(book.value?.subtitles ?? [], time.value))
 
@@ -61,13 +65,36 @@ function syncReviewCaptionTracks() {
   const doc = typeof document === 'undefined' ? null : document
   const isFullscreen = isVideoInFullscreen(el, doc)
   const isPictureInPicture = isVideoInPictureInPicture(el, doc)
-  nativeCaptionActive.value = isFullscreen || isPictureInPicture
   const mode = resolveNativeTrackMode({
     ccEnabled: ccEnabled.value,
     isFullscreen,
     isPictureInPicture,
+    preferNativeTrack,
   })
+  wasNativeShowing = Boolean(el) && mode === 'showing'
+  nativeCaptionActive.value = isFullscreen || isPictureInPicture || (Boolean(el) && mode === 'showing')
   syncVideoCaptionTracks(el, mode)
+}
+
+function handleNativeTextTrackChange() {
+  const el = player.value
+  if (!el) return
+  const doc = typeof document === 'undefined' ? null : document
+  const next = reconcileNativeTrackChange({
+    ccEnabled: ccEnabled.value,
+    isFullscreen: isVideoInFullscreen(el, doc),
+    isPictureInPicture: isVideoInPictureInPicture(el, doc),
+    preferNativeTrack,
+    wasNativeShowing,
+    nowShowing: hasShowingCaptionTrack(el),
+  })
+  preferNativeTrack = next.preferNativeTrack
+  wasNativeShowing = next.wasNativeShowing
+  nativeCaptionActive.value = next.nativeCaptionActive
+  if (next.ccEnabled !== ccEnabled.value) {
+    ccEnabled.value = next.ccEnabled
+    saveCcEnabled(safeStorage(), next.ccEnabled)
+  }
 }
 
 function revokeCaptionTrack() {
@@ -78,8 +105,10 @@ function revokeCaptionTrack() {
 }
 
 function toggleCc() {
+  preferNativeTrack = false
   ccEnabled.value = !ccEnabled.value
   saveCcEnabled(safeStorage(), ccEnabled.value)
+  syncReviewCaptionTracks()
 }
 
 watch(
@@ -271,6 +300,14 @@ function failedMedia() {
   // 媒体元素不暴露 HTTP 状态。重新验权，撤权时同时清除审核稿和输入。
   void checkAccess()
 }
+
+watch(player, (next, _prev, onCleanup) => {
+  const tracks = next?.textTracks
+  if (tracks && typeof tracks.addEventListener === 'function') {
+    tracks.addEventListener('change', handleNativeTextTrackChange)
+    onCleanup(() => tracks.removeEventListener('change', handleNativeTextTrackChange))
+  }
+}, { immediate: true })
 
 watch([player, ccEnabled, captionTrackUrl], () => {
   void nextTick(syncReviewCaptionTracks)
