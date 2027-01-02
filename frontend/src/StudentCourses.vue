@@ -13,15 +13,21 @@ import { listPublishedSubtitles, type PublishedSubtitleSegment } from './student
 import {
   buildWebVtt,
   findActiveCaptionText,
+  hasShowingCaptionTrack,
+  isVideoInFullscreen,
+  isVideoInPictureInPicture,
   loadCcEnabled,
   loadLastSelectedVideoId,
   loadPlaybackRate,
   loadSavedPlaybackTime,
   nextPlaybackRate,
+  reconcileNativeTrackChange,
+  resolveNativeTrackMode,
   saveCcEnabled,
   saveLastSelectedVideoId,
   savePlaybackRate,
   savePlaybackTime,
+  syncVideoCaptionTracks,
   type PlaybackRate,
 } from './learningHelpers'
 import ChapterPanel from './components/ChapterPanel.vue'
@@ -66,6 +72,9 @@ const stageChapters = shallowRef<PublishedChapter[]>([])
 const stageSubtitles = shallowRef<PublishedSubtitleSegment[]>([])
 const captionTrackUrl = ref('')
 const ccEnabled = ref(loadCcEnabled(safeStorage()))
+const nativeCaptionActive = ref(false)
+let preferNativeTrack = false
+let wasNativeShowing = false
 const playbackRate = ref<PlaybackRate>(loadPlaybackRate(safeStorage()))
 const searchHits = shallowRef<SearchHit[]>([])
 const timelineLocatingChapterId = ref('')
@@ -164,6 +173,46 @@ function applyStageSubtitles(items: PublishedSubtitleSegment[]): void {
   }
 }
 
+function syncActiveCaptionTracks(): void {
+  const active = player.value
+  const doc = typeof document === 'undefined' ? null : document
+  const isFullscreen = isVideoInFullscreen(active, doc)
+  const isPictureInPicture = isVideoInPictureInPicture(active, doc)
+  const mode = resolveNativeTrackMode({
+    ccEnabled: ccEnabled.value,
+    isFullscreen,
+    isPictureInPicture,
+    preferNativeTrack,
+  })
+  wasNativeShowing = Boolean(active) && mode === 'showing'
+  nativeCaptionActive.value = isFullscreen || isPictureInPicture || (Boolean(active) && mode === 'showing')
+  syncVideoCaptionTracks(active, mode)
+  for (const el of mediaElements.value) {
+    if (el !== active) syncVideoCaptionTracks(el, 'hidden')
+  }
+}
+
+function handleNativeTextTrackChange(): void {
+  const active = player.value
+  if (!active) return
+  const doc = typeof document === 'undefined' ? null : document
+  const next = reconcileNativeTrackChange({
+    ccEnabled: ccEnabled.value,
+    isFullscreen: isVideoInFullscreen(active, doc),
+    isPictureInPicture: isVideoInPictureInPicture(active, doc),
+    preferNativeTrack,
+    wasNativeShowing,
+    nowShowing: hasShowingCaptionTrack(active),
+  })
+  preferNativeTrack = next.preferNativeTrack
+  wasNativeShowing = next.wasNativeShowing
+  nativeCaptionActive.value = next.nativeCaptionActive
+  if (next.ccEnabled !== ccEnabled.value) {
+    ccEnabled.value = next.ccEnabled
+    saveCcEnabled(safeStorage(), next.ccEnabled)
+  }
+}
+
 function handlePanelSubtitlesChange(videoId: string, items: PublishedSubtitleSegment[]): void {
   if (selectedVideoId.value !== videoId || !props.isCurrentSession()) return
   stageSubtitleVersion += 1
@@ -234,8 +283,10 @@ async function loadStageSubtitles(videoId: string | null): Promise<void> {
 }
 
 function toggleCc(): void {
+  preferNativeTrack = false
   ccEnabled.value = !ccEnabled.value
   saveCcEnabled(safeStorage(), ccEnabled.value)
+  syncActiveCaptionTracks()
 }
 
 function cyclePlaybackRate(): void {
@@ -693,6 +744,7 @@ function handlePlaybackReady(event: Event): void {
   const videoEl = getActiveVideo(event)
   if (!videoEl) return
   videoEl.playbackRate = playbackRate.value
+  syncActiveCaptionTracks()
   if (playbackStatus.value !== 'loading') return
   syncSelectedDuration(videoEl.duration)
   if (
@@ -821,12 +873,22 @@ function handleSeekKeydown(event: KeyboardEvent): void {
 }
 
 watch(selectedVideoId, videoId => {
+  preferNativeTrack = false
+  wasNativeShowing = false
   void loadStageChapters(videoId)
   void loadStageSubtitles(videoId)
   if (videoId && view.value.kind === 'course') {
     saveLastSelectedVideoId(safeStorage(), props.userId, view.value.course.id, videoId)
   }
 })
+
+watch(player, (next, _prev, onCleanup) => {
+  const tracks = next?.textTracks
+  if (tracks && typeof tracks.addEventListener === 'function') {
+    tracks.addEventListener('change', handleNativeTextTrackChange)
+    onCleanup(() => tracks.removeEventListener('change', handleNativeTextTrackChange))
+  }
+}, { immediate: true })
 
 watch(panel, (next) => {
   if (next === 'search') {
@@ -845,6 +907,10 @@ watch(() => (view.value.kind === 'course' ? view.value.videos : null), (list) =>
   }
 })
 
+watch([player, ccEnabled, captionTrackUrl], () => {
+  void nextTick(syncActiveCaptionTracks)
+}, { immediate: true })
+
 watch(() => [props.courseId, props.userId], () => {
   reloadCourse()
 })
@@ -852,6 +918,8 @@ watch(() => [props.courseId, props.userId], () => {
 onMounted(() => {
   reloadCourse()
   window.addEventListener('keydown', handleSeekKeydown)
+  document.addEventListener('fullscreenchange', syncActiveCaptionTracks)
+  document.addEventListener('webkitfullscreenchange', syncActiveCaptionTracks)
 })
 onBeforeUnmount(() => {
   mediaCheck?.abort()
@@ -861,6 +929,8 @@ onBeforeUnmount(() => {
   clearJumpHud()
   resetFeedback(true)
   window.removeEventListener('keydown', handleSeekKeydown)
+  document.removeEventListener('fullscreenchange', syncActiveCaptionTracks)
+  document.removeEventListener('webkitfullscreenchange', syncActiveCaptionTracks)
   stopCurrentPlayback()
   dispose()
 })
@@ -934,7 +1004,7 @@ onBeforeUnmount(() => {
                 <span class="hud-label">{{ jumpHud.label }}</span>
               </div>
             </transition>
-            <div v-if="ccEnabled && activeCaptionText && !playbackFailed && selectedVideo" class="cc-overlay" aria-hidden="true">
+            <div v-if="ccEnabled && activeCaptionText && !nativeCaptionActive && !playbackFailed && selectedVideo" class="cc-overlay" aria-hidden="true">
               <span>{{ activeCaptionText }}</span>
             </div>
             <div v-if="playbackStatus === 'ended' && nextVideo && !playbackFailed" class="next-banner" role="status">
@@ -968,6 +1038,10 @@ onBeforeUnmount(() => {
               @timeupdate="handleTimeUpdate"
               @seeked="handlePlaybackSeeked"
               @error="handlePlaybackError"
+              @enterpictureinpicture="syncActiveCaptionTracks"
+              @leavepictureinpicture="syncActiveCaptionTracks"
+              @webkitbeginfullscreen="syncActiveCaptionTracks"
+              @webkitendfullscreen="syncActiveCaptionTracks"
             >
               <track
                 v-if="id === selectedVideoId && captionTrackUrl"
@@ -976,6 +1050,7 @@ onBeforeUnmount(() => {
                 srclang="zh"
                 label="课程字幕"
                 :src="captionTrackUrl"
+                @load="syncActiveCaptionTracks"
               >
             </video>
             <div v-if="playbackFailed" class="stage-placeholder stage-error" role="alert">
@@ -1358,6 +1433,7 @@ onBeforeUnmount(() => {
   color: #f9fafb;
   font-size: clamp(0.84rem, 1.3vw, 1rem);
   line-height: 1.45;
+  white-space: pre-line;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 .next-banner {

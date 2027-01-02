@@ -5,8 +5,14 @@ import {
   buildWebVtt,
   findActiveCaptionText,
   getPublishBlockReason,
+  hasShowingCaptionTrack,
+  isVideoInFullscreen,
+  isVideoInPictureInPicture,
   loadCcEnabled,
+  reconcileNativeTrackChange,
+  resolveNativeTrackMode,
   saveCcEnabled,
+  syncVideoCaptionTracks,
 } from '../learningHelpers'
 import { canSeek, shortcutAllowed, timecode } from '../review'
 import { entryId, type Entry, type Kind } from '../reviewApi'
@@ -48,8 +54,48 @@ function safeStorage(): Storage | null {
   }
 }
 const ccEnabled = ref(loadCcEnabled(safeStorage()))
+const nativeCaptionActive = ref(false)
+let preferNativeTrack = false
+let wasNativeShowing = false
 const captionTrackUrl = ref('')
 const activeCaptionText = computed(() => findActiveCaptionText(book.value?.subtitles ?? [], time.value))
+
+function syncReviewCaptionTracks() {
+  const el = player.value
+  const doc = typeof document === 'undefined' ? null : document
+  const isFullscreen = isVideoInFullscreen(el, doc)
+  const isPictureInPicture = isVideoInPictureInPicture(el, doc)
+  const mode = resolveNativeTrackMode({
+    ccEnabled: ccEnabled.value,
+    isFullscreen,
+    isPictureInPicture,
+    preferNativeTrack,
+  })
+  wasNativeShowing = Boolean(el) && mode === 'showing'
+  nativeCaptionActive.value = isFullscreen || isPictureInPicture || (Boolean(el) && mode === 'showing')
+  syncVideoCaptionTracks(el, mode)
+}
+
+function handleNativeTextTrackChange() {
+  const el = player.value
+  if (!el) return
+  const doc = typeof document === 'undefined' ? null : document
+  const next = reconcileNativeTrackChange({
+    ccEnabled: ccEnabled.value,
+    isFullscreen: isVideoInFullscreen(el, doc),
+    isPictureInPicture: isVideoInPictureInPicture(el, doc),
+    preferNativeTrack,
+    wasNativeShowing,
+    nowShowing: hasShowingCaptionTrack(el),
+  })
+  preferNativeTrack = next.preferNativeTrack
+  wasNativeShowing = next.wasNativeShowing
+  nativeCaptionActive.value = next.nativeCaptionActive
+  if (next.ccEnabled !== ccEnabled.value) {
+    ccEnabled.value = next.ccEnabled
+    saveCcEnabled(safeStorage(), next.ccEnabled)
+  }
+}
 
 function revokeCaptionTrack() {
   if (captionTrackUrl.value) {
@@ -59,8 +105,10 @@ function revokeCaptionTrack() {
 }
 
 function toggleCc() {
+  preferNativeTrack = false
   ccEnabled.value = !ccEnabled.value
   saveCcEnabled(safeStorage(), ccEnabled.value)
+  syncReviewCaptionTracks()
 }
 
 watch(
@@ -253,11 +301,25 @@ function failedMedia() {
   void checkAccess()
 }
 
+watch(player, (next, _prev, onCleanup) => {
+  const tracks = next?.textTracks
+  if (tracks && typeof tracks.addEventListener === 'function') {
+    tracks.addEventListener('change', handleNativeTextTrackChange)
+    onCleanup(() => tracks.removeEventListener('change', handleNativeTextTrackChange))
+  }
+}, { immediate: true })
+
+watch([player, ccEnabled, captionTrackUrl], () => {
+  void nextTick(syncReviewCaptionTracks)
+}, { immediate: true })
+
 onMounted(() => {
   heading.value?.focus({ preventScroll: true })
   window.scrollTo(0, 0)
   window.addEventListener('keydown', keydown)
   window.addEventListener('beforeunload', beforeUnload)
+  document.addEventListener('fullscreenchange', syncReviewCaptionTracks)
+  document.addEventListener('webkitfullscreenchange', syncReviewCaptionTracks)
   void refresh()
 })
 onBeforeUnmount(() => {
@@ -265,6 +327,8 @@ onBeforeUnmount(() => {
   revokeCaptionTrack()
   dispose()
   window.removeEventListener('beforeunload', beforeUnload)
+  document.removeEventListener('fullscreenchange', syncReviewCaptionTracks)
+  document.removeEventListener('webkitfullscreenchange', syncReviewCaptionTracks)
   const el = player.value
   if (el) {
     el.pause()
@@ -334,8 +398,12 @@ onBeforeUnmount(() => {
         <section class="source" :class="{ composing: !!draft }" aria-label="原视频与校对">
           <div class="player-frame">
             <video ref="player" controls playsinline preload="metadata" :src="preview" :aria-label="video.title"
-              @loadedmetadata="waitingFor && seek(waitingFor)" @timeupdate="updateTime" @seeked="updateTime"
-              @seeking="updateTime" @error="failedMedia" @canplay="mediaError = ''">
+              @loadedmetadata="syncReviewCaptionTracks(); waitingFor && seek(waitingFor)" @timeupdate="updateTime" @seeked="updateTime"
+              @seeking="updateTime" @error="failedMedia" @canplay="mediaError = ''"
+              @enterpictureinpicture="syncReviewCaptionTracks"
+              @leavepictureinpicture="syncReviewCaptionTracks"
+              @webkitbeginfullscreen="syncReviewCaptionTracks"
+              @webkitendfullscreen="syncReviewCaptionTracks">
               <track
                 v-if="captionTrackUrl"
                 :key="captionTrackUrl"
@@ -343,9 +411,10 @@ onBeforeUnmount(() => {
                 srclang="zh"
                 label="审核字幕"
                 :src="captionTrackUrl"
+                @load="syncReviewCaptionTracks"
               >
             </video>
-            <div v-if="ccEnabled && activeCaptionText" class="review-cc-overlay" aria-hidden="true">
+            <div v-if="ccEnabled && activeCaptionText && !nativeCaptionActive" class="review-cc-overlay" aria-hidden="true">
               <span>{{ activeCaptionText }}</span>
             </div>
           </div>
@@ -560,6 +629,7 @@ video { display: block; width: 100%; height: 100%; min-height: 0; background: va
   color: #f9fafb;
   font-size: clamp(0.84rem, 1.25vw, 0.98rem);
   line-height: 1.45;
+  white-space: pre-line;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 .composing .review-cc-overlay { bottom: 42px; }

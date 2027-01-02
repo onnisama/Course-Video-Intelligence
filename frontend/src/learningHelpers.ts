@@ -139,6 +139,265 @@ export interface VttSegmentInput {
   text: string
 }
 
+function computeGenericAngleIndices(line: string): Set<number> {
+  const inside = new Set<number>()
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] !== '<') continue
+    const prev = line[i - 1] ?? ''
+    if (!/[A-Za-z0-9_>]/.test(prev)) continue
+    let depth = 1
+    let j = i + 1
+    while (j < line.length && depth > 0) {
+      const ch = line[j]
+      if (ch === '<') depth += 1
+      else if (ch === '>') depth -= 1
+      else if (!/[A-Za-z0-9_,\s*&:[\]]/.test(ch)) break
+      j += 1
+    }
+    if (depth === 0) {
+      for (let k = i + 1; k < j - 1; k += 1) inside.add(k)
+    }
+  }
+  return inside
+}
+
+function isNonTernaryQuestion(line: string, i: number): boolean {
+  const prev = line[i - 1] ?? ''
+  const next = line[i + 1] ?? ''
+  return next === '.' || next === '?' || prev === '?' || next === ':'
+}
+
+function isNonTernaryColon(line: string, i: number): boolean {
+  const prev = line[i - 1] ?? ''
+  const next = line[i + 1] ?? ''
+  return (
+    prev === ':' ||
+    next === ':' ||
+    prev === '?' ||
+    line.slice(i + 1, i + 3) === '//' ||
+    next === '='
+  )
+}
+
+function isDotPreserved(line: string, i: number): boolean {
+  const prev = line[i - 1] ?? ''
+  const next = line[i + 1] ?? ''
+  return (
+    /\d/.test(next) ||
+    (prev === '?' && /[\p{L}\p{N}_[(]/u.test(next)) ||
+    (/[\p{L}\p{N}]/u.test(prev) && /[\p{L}\p{N}]/u.test(next))
+  )
+}
+
+function formatCaptionLine(source: string): string {
+  const line = source
+    .replace(/[“”‘’「」『』《》〈〉【】"]/g, '')
+    .replace(/[，。、；：！？…—～]+/g, ' ')
+
+  const len = line.length
+  const parenDepth = new Int32Array(len)
+  const bracketDepth = new Int32Array(len)
+  let pDepth = 0
+  let bDepth = 0
+  for (let i = 0; i < len; i += 1) {
+    const ch = line[i]
+    if (ch === '(') {
+      parenDepth[i] = pDepth
+      pDepth += 1
+    } else if (ch === ')') {
+      pDepth = Math.max(0, pDepth - 1)
+      parenDepth[i] = pDepth
+    } else {
+      parenDepth[i] = pDepth
+    }
+    if (ch === '[') {
+      bracketDepth[i] = bDepth
+      bDepth += 1
+    } else if (ch === ']') {
+      bDepth = Math.max(0, bDepth - 1)
+      bracketDepth[i] = bDepth
+    } else {
+      bracketDepth[i] = bDepth
+    }
+  }
+
+  const genericInside = computeGenericAngleIndices(line)
+  const ternaryQuestions = new Set<number>()
+  const ternaryColons = new Set<number>()
+
+  for (let i = 0; i < len; i += 1) {
+    if (line[i] !== '?') continue
+    if (isNonTernaryQuestion(line, i)) continue
+    const before = line.slice(0, i).trim()
+    if (!before || !/[A-Za-z0-9_)\]]/.test(before[before.length - 1])) continue
+    const baseParen = parenDepth[i]
+    const baseBracket = bracketDepth[i]
+    let nested = 0
+    for (let j = i + 1; j < len; j += 1) {
+      if (parenDepth[j] < baseParen || bracketDepth[j] < baseBracket) break
+      if (parenDepth[j] > baseParen || bracketDepth[j] > baseBracket) continue
+      const ch = line[j]
+      if (ch === '?') {
+        if (!isNonTernaryQuestion(line, j)) nested += 1
+      } else if (ch === ';') {
+        if (baseParen === 0) break
+      } else if (ch === '.') {
+        if (line[j - 1] !== '.' && line[j + 1] !== '.' && !isDotPreserved(line, j)) break
+      } else if (ch === ':') {
+        if (isNonTernaryColon(line, j)) continue
+        if (nested > 0) {
+          nested -= 1
+        } else if (line.slice(i + 1, j).trim().length > 0 && line.slice(j + 1).trim().length > 0) {
+          ternaryQuestions.add(i)
+          ternaryColons.add(j)
+          break
+        }
+      }
+    }
+  }
+
+  let out = ''
+  let i = 0
+  let inSingleQuote = false
+  while (i < len) {
+    const ch = line[i]
+    const prev = line[i - 1] ?? ''
+    const prev2 = line[i - 2] ?? ''
+    const next = line[i + 1] ?? ''
+
+    if (ch === '.') {
+      let end = i + 1
+      while (end < len && line[end] === '.') end += 1
+      const count = end - i
+      if (count >= 2) {
+        const after = line[end] ?? ''
+        if (count === 3 && /[A-Za-z_]/.test(after)) {
+          out += '...'
+        } else {
+          out += ' '
+        }
+        i = end
+        continue
+      }
+      out += isDotPreserved(line, i) ? '.' : ' '
+      i += 1
+      continue
+    }
+
+    if (ch === '!') {
+      const nextNonSpace = line.slice(i + 1).trimStart()[0] ?? ''
+      const spacedLogicalNot =
+        (!prev || !/[\p{L}\p{N}]/u.test(prev)) && /[A-Za-z0-9_(!]/.test(nextNonSpace)
+      const keep =
+        next === '=' ||
+        prev === '!' ||
+        next === '!' ||
+        /[A-Za-z0-9_(]/.test(next) ||
+        spacedLogicalNot ||
+        /[\d)]/.test(prev) ||
+        (/[A-Za-z]/.test(prev) && !/[A-Za-z]/.test(prev2))
+      out += keep ? '!' : ' '
+      i += 1
+      continue
+    }
+
+    if (ch === '?') {
+      const keep = isNonTernaryQuestion(line, i) || ternaryQuestions.has(i)
+      out += keep ? '?' : ' '
+      i += 1
+      continue
+    }
+
+    if (ch === ':') {
+      const keep =
+        isNonTernaryColon(line, i) ||
+        bracketDepth[i] > 0 ||
+        parenDepth[i] > 0 ||
+        (/\d/.test(prev) && /\d/.test(next)) ||
+        ternaryColons.has(i)
+      out += keep ? ':' : ' '
+      i += 1
+      continue
+    }
+
+    if (ch === ';') {
+      out += parenDepth[i] > 0 ? ';' : ' '
+      i += 1
+      continue
+    }
+
+    if (ch === ',') {
+      const tail = line.slice(i + 1)
+      const isThousands = /\d/.test(prev) && /^\d{3}(?!\d)/.test(tail)
+      const inCodeGroup = parenDepth[i] > 0 || bracketDepth[i] > 0 || genericInside.has(i)
+      out += isThousands || inCodeGroup ? ',' : ' '
+      i += 1
+      continue
+    }
+
+    if (ch === '\'') {
+      let end = i + 1
+      while (end < len && line[end] === '\'') end += 1
+      const count = end - i
+      const beforeChar = line[i - 1] ?? ''
+      const beforeChar2 = line[i - 2] ?? ''
+      const afterChar = line[end] ?? ''
+      const isContraction = count === 1 && /[A-Za-z]/.test(beforeChar) && /[A-Za-z]/.test(afterChar)
+      if (isContraction) {
+        out += '\''
+        i = end
+        continue
+      }
+      const isOpenQuote =
+        count === 1 && !/[A-Za-z0-9)]/.test(beforeChar) && /[A-Za-z0-9]/.test(afterChar)
+      if (isOpenQuote && !inSingleQuote) {
+        const closingIdx = line.indexOf('\'', end)
+        if (closingIdx > end) {
+          inSingleQuote = true
+          i = end
+          continue
+        }
+      }
+      const isCloseQuote =
+        inSingleQuote && count === 1 && /[A-Za-z0-9]/.test(beforeChar) && !/[A-Za-z0-9]/.test(afterChar)
+      if (isCloseQuote) {
+        inSingleQuote = false
+        i = end
+        continue
+      }
+      const isMathPrime =
+        /[A-Za-z)]/.test(beforeChar) &&
+        (afterChar === '(' || count >= 2 || beforeChar === ')' || !/[A-Za-z]/.test(beforeChar2) || !inSingleQuote)
+      if (isMathPrime) {
+        out += line.slice(i, end)
+      }
+      i = end
+      continue
+    }
+
+    out += ch
+    i += 1
+  }
+
+  return out.replace(/[ \t\u00A0\u3000]+/g, ' ').trim()
+}
+
+export function formatCaptionDisplayText(raw: string): string {
+  if (!raw) return ''
+  return raw
+    .split(/\r?\n/)
+    .map(formatCaptionLine)
+    .filter(Boolean)
+    .join('\n')
+}
+
+export function escapeWebVttText(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+}
+
 export function buildWebVtt(segments: readonly VttSegmentInput[]): string {
   const blocks: string[] = []
   for (const segment of segments) {
@@ -150,10 +409,10 @@ export function buildWebVtt(segments: readonly VttSegmentInput[]): string {
     ) {
       continue
     }
-    const text = segment.text.trim().replaceAll('-->', '->')
-    if (!text) continue
+    const formatted = formatCaptionDisplayText(segment.text)
+    if (!formatted) continue
     blocks.push(
-      `${formatVttTimestamp(segment.start_seconds)} --> ${formatVttTimestamp(segment.end_seconds)}\n${text}`,
+      `${formatVttTimestamp(segment.start_seconds)} --> ${formatVttTimestamp(segment.end_seconds)}\n${escapeWebVttText(formatted)}`,
     )
   }
   return blocks.length ? `WEBVTT\n\n${blocks.join('\n\n')}\n` : 'WEBVTT\n'
@@ -172,10 +431,116 @@ export function findActiveCaptionText(
       seg.start_seconds <= currentTime &&
       currentTime < seg.end_seconds
     ) {
-      return seg.text
+      return formatCaptionDisplayText(seg.text)
     }
   }
   return ''
+}
+
+export type NativeTrackMode = 'showing' | 'hidden'
+
+export interface CaptionTrackLike {
+  kind?: string
+  mode: string
+}
+
+export interface CaptionVideoLike {
+  textTracks?: ArrayLike<CaptionTrackLike> | null
+  webkitDisplayingFullscreen?: boolean
+}
+
+export interface CaptionDocumentLike {
+  fullscreenElement?: unknown
+  webkitFullscreenElement?: unknown
+  pictureInPictureElement?: unknown
+}
+
+function isCaptionTrack(track: CaptionTrackLike | undefined): track is CaptionTrackLike {
+  return Boolean(track && (track.kind === 'subtitles' || track.kind === 'captions' || !track.kind))
+}
+
+export function resolveNativeTrackMode(options: {
+  ccEnabled: boolean
+  isFullscreen: boolean
+  isPictureInPicture: boolean
+  preferNativeTrack?: boolean
+}): NativeTrackMode {
+  return options.ccEnabled &&
+    (options.isFullscreen || options.isPictureInPicture || Boolean(options.preferNativeTrack))
+    ? 'showing'
+    : 'hidden'
+}
+
+export function hasShowingCaptionTrack(videoEl: CaptionVideoLike | null | undefined): boolean {
+  const tracks = videoEl?.textTracks
+  if (!tracks) return false
+  for (let i = 0; i < tracks.length; i += 1) {
+    const track = tracks[i]
+    if (isCaptionTrack(track) && track.mode === 'showing') return true
+  }
+  return false
+}
+
+export function reconcileNativeTrackChange(state: {
+  ccEnabled: boolean
+  isFullscreen: boolean
+  isPictureInPicture: boolean
+  preferNativeTrack: boolean
+  wasNativeShowing: boolean
+  nowShowing: boolean
+}): {
+  ccEnabled: boolean
+  preferNativeTrack: boolean
+  wasNativeShowing: boolean
+  nativeCaptionActive: boolean
+} {
+  if (state.nowShowing) {
+    return {
+      ccEnabled: true,
+      preferNativeTrack: (!state.isFullscreen && !state.isPictureInPicture) ? true : state.preferNativeTrack,
+      wasNativeShowing: true,
+      nativeCaptionActive: true,
+    }
+  }
+  return {
+    ccEnabled: state.wasNativeShowing ? false : state.ccEnabled,
+    preferNativeTrack: false,
+    wasNativeShowing: false,
+    nativeCaptionActive: state.isFullscreen || state.isPictureInPicture,
+  }
+}
+
+export function isVideoInFullscreen(
+  videoEl: CaptionVideoLike | null | undefined,
+  doc?: CaptionDocumentLike | null,
+): boolean {
+  if (!videoEl) return false
+  if (doc && (doc.fullscreenElement === videoEl || doc.webkitFullscreenElement === videoEl)) {
+    return true
+  }
+  return Boolean(videoEl.webkitDisplayingFullscreen)
+}
+
+export function isVideoInPictureInPicture(
+  videoEl: CaptionVideoLike | null | undefined,
+  doc?: CaptionDocumentLike | null,
+): boolean {
+  if (!videoEl || !doc) return false
+  return doc.pictureInPictureElement === videoEl
+}
+
+export function syncVideoCaptionTracks(
+  videoEl: CaptionVideoLike | null | undefined,
+  mode: NativeTrackMode,
+): void {
+  const tracks = videoEl?.textTracks
+  if (!tracks) return
+  for (let i = 0; i < tracks.length; i += 1) {
+    const track = tracks[i]
+    if (isCaptionTrack(track) && track.mode !== mode) {
+      track.mode = mode
+    }
+  }
 }
 
 export function savePlaybackTime(
