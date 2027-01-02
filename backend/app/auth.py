@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from app.database import use_connection
-from app.models import USERNAME_MAX_LENGTH, login_sessions, metadata, users
+from app.models import USERNAME_MAX_LENGTH, course_members, login_sessions, metadata, users
 
 PASSWORD_MAX_LENGTH = 1024
 SESSION_LIFETIME = timedelta(hours=8)
@@ -114,6 +114,35 @@ def read_session(
     with use_connection(engine, connection) as conn:
         identity = conn.execute(query).one_or_none()
     return UserIdentity(id=identity.id, username=identity.username) if identity is not None else None
+
+
+def read_session_with_course_role(
+    engine: Engine, token: str, course_id: UUID, *, connection: sa.Connection | None = None,
+) -> tuple[UserIdentity, str | None] | None:
+    """在单次查询中读取有效登录会话及目标课程角色，未登录或失效时返回 None。"""
+    query = (
+        sa.select(users.c.id, users.c.username, course_members.c.role)
+        .select_from(
+            login_sessions.join(users, users.c.id == login_sessions.c.user_id).outerjoin(
+                course_members,
+                sa.and_(
+                    course_members.c.user_id == users.c.id,
+                    course_members.c.course_id == course_id,
+                ),
+            )
+        )
+        .where(
+            login_sessions.c.token_digest == _token_digest(token),
+            login_sessions.c.revoked_at.is_(None),
+            login_sessions.c.expires_at > datetime.now(UTC),
+            users.c.is_active,
+        )
+    )
+    with use_connection(engine, connection) as conn:
+        row = conn.execute(query).one_or_none()
+    if row is None:
+        return None
+    return UserIdentity(id=row.id, username=row.username), row.role
 
 
 def revoke_session(engine: Engine, token: str) -> None:

@@ -14,9 +14,10 @@ services:
       - database
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
-      interval: 3s
+      interval: 30s
       timeout: 3s
       start_period: 10s
+      start_interval: 2s
       retries: 12
     restart: unless-stopped
 
@@ -32,6 +33,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the production environment file}
       POSTGRES_POOL_SIZE: "${POSTGRES_POOL_SIZE:-}"
       POSTGRES_MAX_OVERFLOW: "${POSTGRES_MAX_OVERFLOW:-}"
+      WEB_CONCURRENCY: "${WEB_CONCURRENCY:-1}"
       VIDEO_STORAGE_DIR: /app/media
       GENERATION_PROVIDER: "${GENERATION_PROVIDER:-}"
       TONGJI_AGI_API_KEY: "${TONGJI_AGI_API_KEY:-}"
@@ -52,9 +54,10 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"]
-      interval: 5s
+      interval: 30s
       timeout: 3s
       start_period: 5s
+      start_interval: 2s
       retries: 8
     restart: unless-stopped
 
@@ -73,9 +76,10 @@ services:
         restart: true
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/health"]
-      interval: 5s
+      interval: 30s
       timeout: 3s
       start_period: 5s
+      start_interval: 2s
       retries: 8
     restart: unless-stopped
 

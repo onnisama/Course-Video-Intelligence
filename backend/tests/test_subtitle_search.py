@@ -566,7 +566,7 @@ def test_permission_query_database_failure_uses_route_specific_unavailable(searc
     def fail_permission(*args, **kwargs):
         raise OperationalError("select 1", {}, Exception("database unavailable"))
 
-    monkeypatch.setattr(permissions, "require_course_permission", fail_permission)
+    monkeypatch.setattr(permissions, "require_session_course_permission", fail_permission)
 
     _assert_error(
         fixture.client.get(_search_url(fixture.course_id), params={"keyword": _KEYWORD}),
@@ -595,35 +595,143 @@ def test_runtime_openapi_documents_search_and_context_routes(search_env):
 def test_search_and_context_reuse_single_connection_per_request(search_env):
     fixture = search_env
     checkouts = 0
+    executed_sql: list[str] = []
 
     def on_checkout(_dbapi_conn, _conn_record, _conn_proxy):
         nonlocal checkouts
         checkouts += 1
 
+    def on_execute(_conn, _cursor, statement, _parameters, _context, _executemany):
+        normalized = statement.strip().upper()
+        if normalized and normalized != "SELECT 1":
+            executed_sql.append(statement)
+
     event.listen(fixture.engine, "checkout", on_checkout)
+    event.listen(fixture.engine, "before_cursor_execute", on_execute)
     try:
         search_url = _search_url(fixture.course_id)
         context_url = _context_url(fixture.course_id, fixture.video_first, fixture.first_segments[0])
 
         checkouts = 0
+        executed_sql.clear()
         _assert_error(fixture.client.get(search_url, params={"keyword": _KEYWORD}), 401, "AUTH_REQUIRED")
         assert checkouts == 0
+        assert len(executed_sql) == 0
 
         _sign_in(fixture.client, fixture.student, fixture.password)
 
         checkouts = 0
+        executed_sql.clear()
         assert fixture.client.get(search_url, params={"keyword": _KEYWORD}).status_code == 200
         assert checkouts == 1
+        assert len(executed_sql) == 2
 
         checkouts = 0
+        executed_sql.clear()
         assert fixture.client.get(context_url).status_code == 200
         assert checkouts == 1
+        assert len(executed_sql) == 2
 
         checkouts = 0
+        executed_sql.clear()
         _assert_error(
             fixture.client.get(_search_url(fixture.other_course_id), params={"keyword": _KEYWORD}),
             403, "FORBIDDEN",
         )
         assert checkouts == 1
+        assert len(executed_sql) == 1
     finally:
         event.remove(fixture.engine, "checkout", on_checkout)
+        event.remove(fixture.engine, "before_cursor_execute", on_execute)
+
+
+def test_require_session_course_permission_boundaries(search_env):
+    fixture = search_env
+    # 未知 action 应立即拒绝
+    with pytest.raises(ValueError, match="未知的课程操作"):
+        permissions.require_session_course_permission(
+            fixture.engine, "non-existent", fixture.course_id, "course:unknown",
+        )
+
+    # 无效 token 返回 None
+    assert (
+        permissions.require_session_course_permission(
+            fixture.engine, "invalid-token", fixture.course_id, permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
+        )
+        is None
+    )
+
+    _, student_token = auth.start_session(fixture.engine, fixture.student.username, fixture.password)
+    identity, role = permissions.require_session_course_permission(
+        fixture.engine, student_token, fixture.course_id, permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
+    )
+    assert identity == fixture.student
+    assert role is courses.CourseRole.STUDENT
+
+    # 非成员 / 跨课程 / 教师 / 助教均抛 PermissionDenied
+    with pytest.raises(courses.PermissionDenied):
+        permissions.require_session_course_permission(
+            fixture.engine, student_token, fixture.other_course_id, permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
+        )
+    for actor in (fixture.teacher, fixture.assistant, fixture.outsider):
+        _, token = auth.start_session(fixture.engine, actor.username, fixture.password)
+        with pytest.raises(courses.PermissionDenied):
+            permissions.require_session_course_permission(
+                fixture.engine, token, fixture.course_id, permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
+            )
+
+    # 已撤销会话返回 None
+    auth.revoke_session(fixture.engine, student_token)
+    assert (
+        permissions.require_session_course_permission(
+            fixture.engine, student_token, fixture.course_id, permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
+        )
+        is None
+    )
+
+    # 已过期会话返回 None
+    _, expired_token = auth.start_session(fixture.engine, fixture.student.username, fixture.password)
+    with fixture.engine.begin() as connection:
+        connection.execute(
+            models.login_sessions.update()
+            .where(models.login_sessions.c.token_digest == auth._token_digest(expired_token))
+            .values(expires_at=datetime.now(UTC) - timedelta(seconds=1))
+        )
+    assert (
+        permissions.require_session_course_permission(
+            fixture.engine, expired_token, fixture.course_id, permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
+        )
+        is None
+    )
+
+    # 已停用账号返回 None
+    _, deactivated_token = auth.start_session(fixture.engine, fixture.student.username, fixture.password)
+    with fixture.engine.begin() as connection:
+        connection.execute(
+            models.users.update()
+            .where(models.users.c.id == fixture.student.id)
+            .values(is_active=False)
+        )
+    assert (
+        permissions.require_session_course_permission(
+            fixture.engine, deactivated_token, fixture.course_id, permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
+        )
+        is None
+    )
+
+
+def test_search_error_precedence_with_invalid_query_params(search_env):
+    fixture = search_env
+    search_url = _search_url(fixture.course_id)
+
+    # 未登录优先返回 401（即使 page=0 或缺少 keyword）
+    _assert_error(fixture.client.get(search_url, params={"keyword": _KEYWORD, "page": 0}), 401, "AUTH_REQUIRED")
+    _assert_error(fixture.client.get(search_url), 401, "AUTH_REQUIRED")
+
+    # 非课程成员优先返回 403（即使 page=0）
+    _sign_in(fixture.client, fixture.outsider, fixture.password)
+    _assert_error(fixture.client.get(search_url, params={"keyword": _KEYWORD, "page": 0}), 403, "FORBIDDEN")
+
+    # 合法学生参数错误返回 422
+    _sign_in(fixture.client, fixture.student, fixture.password)
+    _assert_error(fixture.client.get(search_url, params={"keyword": _KEYWORD, "page": 0}), 422, "INVALID_REQUEST")

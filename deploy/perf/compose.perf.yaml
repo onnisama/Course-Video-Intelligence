@@ -14,9 +14,10 @@ services:
       - database
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
-      interval: 3s
+      interval: 30s
       timeout: 3s
       start_period: 10s
+      start_interval: 2s
       retries: 12
     restart: unless-stopped
 
@@ -33,6 +34,7 @@ services:
       POSTGRES_PASSWORD: ${PERF_POSTGRES_PASSWORD:?Set PERF_POSTGRES_PASSWORD in env or .env.perf}
       POSTGRES_POOL_SIZE: "${POSTGRES_POOL_SIZE:-}"
       POSTGRES_MAX_OVERFLOW: "${POSTGRES_MAX_OVERFLOW:-}"
+      WEB_CONCURRENCY: "${WEB_CONCURRENCY:-2}"
       VIDEO_STORAGE_DIR: /app/media
       VIDEO_MAX_UPLOAD_BYTES: "${VIDEO_MAX_UPLOAD_BYTES:-1073741824}"
       # 0: 基准压测模式（不接入外部 AI，与生产检索路径一致）
@@ -46,7 +48,7 @@ services:
       - ./perf_app.py:/app/backend/perf_app.py:ro
       - ./mock:/app/perf_mock:ro
       - ../../backend/tests/perf_subtitle_search_seed.py:/app/backend/perf_subtitle_search_seed.py:ro
-    command: ["python", "-m", "uvicorn", "perf_app:app", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["python", "-m", "uvicorn", "perf_app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
     networks:
       - default
       - database
@@ -55,9 +57,10 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"]
-      interval: 5s
+      interval: 30s
       timeout: 3s
       start_period: 5s
+      start_interval: 2s
       retries: 8
     restart: unless-stopped
 
@@ -76,9 +79,10 @@ services:
         restart: true
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/health"]
-      interval: 5s
+      interval: 30s
       timeout: 3s
       start_period: 5s
+      start_interval: 2s
       retries: 8
     restart: unless-stopped
 

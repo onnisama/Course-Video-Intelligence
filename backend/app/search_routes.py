@@ -15,7 +15,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import auth, auth_routes, permissions, subtitle_search
+from app import auth_routes, permissions, subtitle_search
 from app.courses import PermissionDenied
 
 logger = logging.getLogger(__name__)
@@ -93,7 +93,6 @@ class RetrievalRoute(APIRoute):
 @dataclass(frozen=True)
 class _RetrievalSession:
     engine: Engine
-    identity: auth.UserIdentity
     connection: Connection
 
 
@@ -102,21 +101,24 @@ def create_search_router(cookie_name: str) -> APIRouter:
     session_cookie = APIKeyCookie(name=cookie_name, scheme_name="SessionCookie", auto_error=False)
 
     def require_student(
-        course_id: UUID, token: Annotated[str | None, Depends(session_cookie)],
+        course_id: UUID,
+        token: Annotated[str | None, Depends(session_cookie)],
     ) -> Iterator[_RetrievalSession]:
+        """在参数校验之前完成单连接单 SQL 的认证与课程权限校验，保持 401 > 403 > 422 优先级。"""
         if token is None:
             raise _retrieval_error(401, "AUTH_REQUIRED")
         engine = auth_routes._auth_engine()
         with engine.connect() as connection:
-            session = auth_routes.require_authenticated_session(token, engine=engine, connection=connection)
-            permissions.require_course_permission(
-                session.engine,
-                session.identity,
+            authorized = permissions.require_session_course_permission(
+                engine,
+                token,
                 course_id,
                 permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
                 connection=connection,
             )
-            yield _RetrievalSession(engine=session.engine, identity=session.identity, connection=connection)
+            if authorized is None:
+                raise _retrieval_error(401, "AUTH_REQUIRED")
+            yield _RetrievalSession(engine=engine, connection=connection)
 
     StudentSession = Annotated[_RetrievalSession, Depends(require_student)]
 
