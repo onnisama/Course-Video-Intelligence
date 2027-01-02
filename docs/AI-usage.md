@@ -948,6 +948,33 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **修改或拒绝说明：** 严格遵守不新增字号按钮、不修改后端文本/契约的约束；用回调函数处理冒号、单引号、逗号、句点边界，确保 `::`、`f'(x)`、`3.14`、`1,000` 等不被误删；真机验证后已停止临时服务并清理合成数据。
 - **PR 评审修订：** 针对 `4ce3b2d` 的 Requested Changes 逐项修复 3 个问题：① 增强 `formatCaptionDisplayText()` 的数学与代码运算符识别，保留 `!=`/`!==`、`!ready`、`!(a && b)`、`5!`、`n!`、`(n - 1)!`、三元 `flag ? a : b`、`?.`/`??`/`?:`、前导小数 `.05`/`-.5`、`arr[1:3]`、`:=`、圆括号内分号与括号/泛型参数内逗号及展开 `...ident`，同时保留常规行文标点去噪规则；② 新增 `escapeWebVttText()` 在 `buildWebVtt()` 中按 `&` → `<` → `>` 顺序对字幕正文做实体转义并移除 `.replaceAll('-->', '->')`，保持时间戳行标准格式不变，确保 `x < y`、`std::vector<int>`、`A --> B` 在全屏原生轨道解析回读后与普通窗口字幕一致；③ 新增 `hasShowingCaptionTrack()` 与 `reconcileNativeTrackChange()`，在 `StudentCourses.vue` 与 `ReviewWorkspace.vue` 中监听 `video.textTracks` 的 `change` 事件（切换视频与卸载时通过 `onCleanup` 自动清理），普通模式下从原生菜单手动开启字幕时自动隐藏自定义浮层并同步 `CC` 状态，防止双层字幕重叠。补充 `frontend/test/learningHelpers.test.mjs` 回归单测。复跑 `typecheck`、`pnpm run test`（**328 / 328 passed**）与 `vite build` 全部通过；随后在本地 Docker PG 17 + 临时 FastAPI + Vite + 浏览器子代理完成学生端与教师审核页 UI/DOM 真机复测（3 条评审测试字幕及编辑保存同步、`<track>` Blob URL 重建与 `CC` 开关全部 PASS，0 `console.error` / 0 `pageerror`），验证完毕已清理临时服务与合成数据。未在真机直接断言的底层 JS 属性（`fetch(blob:...)` WebVTT 回读及原生菜单触发 `change` 事件）由单元测试覆盖。二轮复审修订（针对 `55dc4e0` 的扩展运算符样例）：④ 在 `formatCaptionLine()` 中抽离 `isNonTernaryQuestion`、`isNonTernaryColon`、`isDotPreserved`，使逻辑非 `!` 兼容与操作数间存在空格（如 `if (! ready) return`）、保留数学连续导数撇号（如 `f''(x) = 2`、`f'''(x) = 0`、`(fg)'`）、使三元表达式兼容任意空格变体（如 `flag ? a:b`、`flag?a:b`）并跳过 `?.`/`??`/`?:`/`::`/切片以免干扰嵌套配对，同时在非句末边界外保护 `f(x: int)`；同步补充 `learningHelpers.test.mjs` 回归断言及 WebVTT 回读一致性用例。三轮复审修订（针对 `816657a` 回归）：⑤ 移除 `isNonTernaryColon()` 中对 `bracketDepth[i] > 0` 的一刀切排除，改为在三元配对循环中按 `parenDepth` / `bracketDepth` 同层作用域匹配 `?` 与 `:`（离开作用域即 `break`、进入更深层直接 `continue`），修复 `arr[flag ? 1 : 0]`、`[ok ? x : y]`、`arr[i > 0 ? i : 0]` 中 `?` 被误删的问题，同时继续保留 `arr[1:2]`、`arr[:5]`、`arr[1:]` 切片冒号与嵌套表达式，补充对应回归及 WebVTT 回读一致性单测。
 
+##### AI-A-048｜课内字幕检索性能后端调优：pg_trgm 索引、连接池扩容与单连接复用（#33）
+
+- **日期：** 2027-01-02
+- **项目阶段：** v0.3 性能调优与回归测试
+- **AI 工具及模型：** Antigravity
+- **使用目的：** 按 Issue `#33` 首轮摸底定位的根因与 `onnisama` 的调优承诺，完成 PostgreSQL `pg_trgm` 部分 GIN 索引迁移、SQLAlchemy 连接池容量调优及可配置化、检索链路单请求单连接复用，同步数据库设计文档与多层级测试，并在本地临时隔离 PostgreSQL 17.12 上验证迁移闭环、M-05 执行计划与 CI 等价回归顺序。
+- **输入内容摘要：** Issue `#33` 讨论记录、`dev@fbd3c36` 的 `backend/app/database.py`、`models.py`、`auth.py`、`auth_routes.py`、`courses.py`、`permissions.py`、`subtitle_search.py`、`search_routes.py`、`backend/tests/`、`.github/workflows/ci.yml` 及 `docs/design/`；本地实测仅使用新建的临时隔离库与 M-05 合成数据，不触碰开发库 `course_video`，不含真实密钥或真实课程素材。
+- **AI 产出：**
+  - 新增 `backend/alembic/versions/0012_subtitle_search_trgm_index.py`：安装 `pg_trgm` 至 `public` 并解析其实际 schema，在 `subtitle_segments(text)` 建立部分 GIN 索引 `ix_subtitle_segments_text_trgm`（`USING gin (text <ext_schema>.gin_trgm_ops) WITH (fastupdate = off) WHERE confirmation = 'confirmed'`）；`downgrade()` 仅删除索引，不卸载扩展。
+  - 更新 `backend/app/models.py`：通过 `Index(...).ddl_if(dialect="postgresql")` 同步声明 `ix_subtitle_segments_text_trgm`（`public.gin_trgm_ops`、`fastupdate = off`），保持 SQLite 单元测试兼容。
+  - 更新 `backend/app/database.py`：默认连接池由 `5+10` 调至 `pool_size=20`、`max_overflow=10`（保留 `pool_pre_ping=True`），新增 `POSTGRES_POOL_SIZE` / `POSTGRES_MAX_OVERFLOW` 解析校验及 `use_connection()` 上下文管理器；同步 `.env.example`、`deploy/.env.example` 及 `deploy/perf/compose.perf.yaml`、`deploy/compose.yaml`、`docker-compose.prod.yml` 的 `backend.environment` 透传。
+  - 更新 `auth.py`、`auth_routes.py`、`courses.py`、`permissions.py`、`subtitle_search.py`、`search_routes.py`：以向后兼容的关键字参数 `connection` 实现检索与上下文路由单请求复用 1 次数据库连接（3 次借还 → 1 次借还，未登录 `401` 借出 0 次）。
+  - 更新 `backend/tests/conftest.py`、`test_feedback_postgres.py`、`test_review_postgres.py`（预装 `pg_trgm WITH SCHEMA public`，保持测试连接严格隔离 `search_path={schema}`）、`test_database.py`、`test_subtitle_search.py` 与 `test_subtitle_search_postgres.py`（新增 10,000 行默认规划器 GIN 索引断言）。
+  - 同步 `docs/design/database-er.md` 与 `docs/design/数据库总体设计.md` 的 `0012` 迁移说明。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 阿里云隔离栈复测摸底。
+- **验证方式与结果：**
+  - 本机临时隔离库 `course_perf_tuning_tmp`（`postgres:17.12-bookworm`，`en_US.utf8`，`pg_trgm 1.6`）灌入完整 M-05（10,000 条已确认字幕 + 300 条干扰字幕）：SQLAlchemy 真实 SQL（保留 `ESCAPE '\'`、`prepare_threshold=5` 第 1/6/10 次）全部 10/10 关键词命中 `ix_subtitle_segments_text_trgm`（Execution Time `0.036–3.724 ms`）；`collect_server_metrics.sh` 的 `psql` 四大代表词全部命中（`%拉格朗日乘数法%` `0.355 ms` / `shared hit=39`、`%时间复杂度%` `4.716 ms` / `shared hit=372`、`%deepseek\_100\%%` `2.242 ms` / `shared hit=387`、`%量子纠缠不存在词%` `0.175 ms` / `shared hit=22`）。
+  - `python docs/design/check_openapi.py` 返回 `openapi.yaml: OK`。
+  - `docker compose config --quiet`（`deploy/perf/compose.perf.yaml`、`deploy/compose.yaml`、`docker-compose.prod.yml`）均通过。
+  - `pytest -m "not postgres" -q`：**879 passed, 98 deselected, 6 subtests passed**（修改 `models.py` / `0012` 的 schema 限定与 `fastupdate=off` 后复跑受影响单测 `test_database.py` 与 `test_subtitle_search.py`：**44 passed**）。
+  - 按 CI 真实顺序在临时库 `course_pg_pytest_tmp` 执行 `python -m app.database`（输出 `1`）→ `alembic upgrade head`（`0012 (head)`）→ `alembic downgrade 0011`（`0011`）→ `alembic upgrade head`（`0012 (head)`）→ `REQUIRE_POSTGRES_TESTS=1 pytest -m postgres -v`：**98 passed, 879 deselected, 0 failed, 0 errors**（46.68s）。
+  - 临时库 `course_perf_tuning_tmp` 与 `course_pg_pytest_tmp` 验证后已清理。
+  - 待验证项：阿里云 2C4G 隔离压测栈合入更新后的 `EXPLAIN (ANALYZE, BUFFERS)` 复核及 20 并发 1+2 分钟摸底复测（以及后续正式三轮与生成干扰对照）。
+- **处理结论：** 修改后采纳。
+- **修改或拒绝说明：** ① 初版在测试连接 `search_path` 中附带 `public`，核查 `.github/workflows/ci.yml` 后发现 CI 会先在 `public` 执行 `alembic upgrade head`，存在串表风险，故改为 `pg_trgm` 安装至 `public`、索引使用 `public.gin_trgm_ops`（迁移中动态解析实际 schema），所有 PG 测试连接恢复严格隔离 `search_path={schema}`；② 在 10,000 行默认规划器回归测试中捕获到 GIN 默认 `fastupdate = on` 的 pending list 积压导致刚写入后估算成本高达 `991.17`（高于 `Seq Scan` 的 `454.00`）而退化为全表扫的问题，已为 `ix_subtitle_segments_text_trgm` 固化 `WITH (fastupdate = off)`（部分索引仅覆盖 `confirmed` 行，不影响生成任务写入 `pending` 字幕），确保写入后无需等待 `VACUUM` 立即命中索引；③ 实测 SQLAlchemy 与 `psql` 保留 `ESCAPE '\'` 均稳定命中索引，因此保持 `subtitle_search.py` 与 `collect_server_metrics.sh` 的查询语法不变。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿
