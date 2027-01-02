@@ -141,50 +141,71 @@ def search_subtitles(
     _validate_pagination(page, page_size)
     pattern = f"%{_escape_like(keyword)}%"
     condition = sa.and_(_visible_segments(course_id), _SEGMENTS.c.text.ilike(pattern, escape="\\"))
-    hits = (
-        sa.select(
-            _VIDEOS.c.video_id,
-            _VIDEOS.c.title.label("video_title"),
-            _SEGMENTS.c.segment_id,
-            _SEGMENTS.c.text,
-            _SEGMENTS.c.start_seconds,
-            _SEGMENTS.c.sequence_no,
-        )
-        .select_from(_SEARCH_FROM)
-        .where(condition)
-        .cte("search_hits")
-    )
-    totals = sa.select(sa.func.count().label("total")).select_from(hits).cte("search_total")
     offset = min((page - 1) * page_size, _MAX_SQL_INTEGER)
     limit = min(page_size, _MAX_SQL_INTEGER)
-    page_rows = (
-        sa.select(
-            hits.c.video_id,
-            hits.c.video_title,
-            hits.c.segment_id,
-            hits.c.text,
-            hits.c.start_seconds,
+    if page == 1:
+        # 首页使用单层窗口函数一次算出总数与分页结果，避免 CTE 物化开销并共享同一 MVCC 快照。
+        statement = (
+            sa.select(
+                sa.func.count().over().label("total"),
+                _VIDEOS.c.video_id,
+                _VIDEOS.c.title.label("video_title"),
+                _SEGMENTS.c.segment_id,
+                _SEGMENTS.c.text,
+                _SEGMENTS.c.start_seconds,
+            )
+            .select_from(_SEARCH_FROM)
+            .where(condition)
+            .order_by(
+                _VIDEOS.c.video_id.asc(),
+                _SEGMENTS.c.start_seconds.asc(),
+                _SEGMENTS.c.sequence_no.asc(),
+            )
+            .limit(limit)
         )
-        .order_by(
-            hits.c.video_id.asc(),
-            hits.c.start_seconds.asc(),
-            hits.c.sequence_no.asc(),
+    else:
+        hits = (
+            sa.select(
+                _VIDEOS.c.video_id,
+                _VIDEOS.c.title.label("video_title"),
+                _SEGMENTS.c.segment_id,
+                _SEGMENTS.c.text,
+                _SEGMENTS.c.start_seconds,
+                _SEGMENTS.c.sequence_no,
+            )
+            .select_from(_SEARCH_FROM)
+            .where(condition)
+            .cte("search_hits")
         )
-        .offset(offset)
-        .limit(limit)
-        .cte("search_page")
-    )
-    statement = (
-        sa.select(
-            totals.c.total,
-            page_rows.c.video_id,
-            page_rows.c.video_title,
-            page_rows.c.segment_id,
-            page_rows.c.text,
-            page_rows.c.start_seconds,
+        totals = sa.select(sa.func.count().label("total")).select_from(hits).cte("search_total")
+        page_rows = (
+            sa.select(
+                hits.c.video_id,
+                hits.c.video_title,
+                hits.c.segment_id,
+                hits.c.text,
+                hits.c.start_seconds,
+            )
+            .order_by(
+                hits.c.video_id.asc(),
+                hits.c.start_seconds.asc(),
+                hits.c.sequence_no.asc(),
+            )
+            .offset(offset)
+            .limit(limit)
+            .cte("search_page")
         )
-        .select_from(totals.outerjoin(page_rows, sa.true()))
-    )
+        statement = (
+            sa.select(
+                totals.c.total,
+                page_rows.c.video_id,
+                page_rows.c.video_title,
+                page_rows.c.segment_id,
+                page_rows.c.text,
+                page_rows.c.start_seconds,
+            )
+            .select_from(totals.outerjoin(page_rows, sa.true()))
+        )
     try:
         with use_connection(engine, connection) as conn:
             with _disable_server_prepare(conn):

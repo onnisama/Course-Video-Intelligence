@@ -136,43 +136,22 @@ if [[ -n "$COURSE_ID" ]]; then
         printf '\n--- pattern: %s ---\n' "$pattern"
         "${COMPOSE_ARGS[@]}" exec -T db sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -X -v ON_ERROR_STOP=1 -v cid="$1" -v pat="$2"' _ "$COURSE_ID" "$pattern" <<'SQL'
 EXPLAIN (ANALYZE, BUFFERS)
-WITH search_hits AS (
-    SELECT videos.video_id,
-           videos.title AS video_title,
-           subtitle_segments.segment_id,
-           subtitle_segments.text,
-           subtitle_segments.start_seconds,
-           subtitle_segments.sequence_no
-    FROM subtitle_segments
-    JOIN videos ON videos.video_id = subtitle_segments.video_id
-    WHERE videos.course_id = :'cid'::uuid
-      AND videos.video_status = 'published'
-      AND subtitle_segments.confirmation = 'confirmed'
-      AND subtitle_segments.text ILIKE :'pat' ESCAPE '\'
-),
-search_total AS (
-    SELECT count(*) AS total FROM search_hits
-),
-search_page AS (
-    SELECT search_hits.video_id,
-           search_hits.video_title,
-           search_hits.segment_id,
-           search_hits.text,
-           search_hits.start_seconds
-    FROM search_hits
-    ORDER BY search_hits.video_id ASC,
-             search_hits.start_seconds ASC,
-             search_hits.sequence_no ASC
-    LIMIT 20 OFFSET 0
-)
-SELECT search_total.total,
-       search_page.video_id,
-       search_page.video_title,
-       search_page.segment_id,
-       search_page.text,
-       search_page.start_seconds
-FROM search_total
-LEFT OUTER JOIN search_page ON true;
+SELECT count(*) OVER() AS total,
+       videos.video_id,
+       videos.title AS video_title,
+       subtitle_segments.segment_id,
+       subtitle_segments.text,
+       subtitle_segments.start_seconds
+FROM subtitle_segments
+JOIN videos ON videos.video_id = subtitle_segments.video_id
+WHERE videos.course_id = :'cid'::uuid
+  AND videos.video_status = 'published'
+  AND subtitle_segments.confirmation = 'confirmed'
+  AND subtitle_segments.text ILIKE :'pat' ESCAPE '\'
+ORDER BY videos.video_id ASC,
+         subtitle_segments.start_seconds ASC,
+         subtitle_segments.sequence_no ASC
+LIMIT 20;
 SQL
     done
 fi

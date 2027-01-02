@@ -374,7 +374,7 @@ def test_postgres_trgm_index_definition_and_query_plan(postgres_engine):
     captured: list[tuple[str, dict]] = []
 
     def capture(_conn, _cursor, statement, parameters, _context, _executemany):
-        if "search_hits" in statement:
+        if "FROM subtitle_segments" in statement and "ILIKE" in statement:
             captured.append((statement, parameters))
 
     event.listen(engine, "before_cursor_execute", capture)
@@ -385,19 +385,43 @@ def test_postgres_trgm_index_definition_and_query_plan(postgres_engine):
 
     assert len(captured) == 1
     captured_sql, captured_params = captured[0]
+    assert "count(*) OVER ()" in captured_sql or "count(*) over ()" in captured_sql.lower()
     assert "'confirmed'" in captured_sql
     assert "'published'" in captured_sql
     assert "confirmation_1" not in captured_params
     assert "video_status_1" not in captured_params
 
-    # 将 SQLAlchemy 生成的真实 SQL 转为 PostgreSQL PREPARE 语句，用真实的 EXPLAIN EXECUTE
+    # 额外核验 page > 1（CTE 路径）仍保留准确总数、分页与字面量谓词。
+    captured_cte: list[tuple[str, dict]] = []
+
+    def capture_cte(_conn, _cursor, statement, parameters, _context, _executemany):
+        if "search_hits" in statement:
+            captured_cte.append((statement, parameters))
+
+    event.listen(engine, "before_cursor_execute", capture_cte)
+    try:
+        page_two = subtitle_search.search_subtitles(engine, course_id, "时间复杂度", page=2, page_size=20)
+        page_beyond = subtitle_search.search_subtitles(engine, course_id, "拉格朗日乘数法", page=2, page_size=20)
+    finally:
+        event.remove(engine, "before_cursor_execute", capture_cte)
+
+    assert page_two.total == 1600
+    assert len(page_two.items) == 20
+    assert page_beyond.total == 2
+    assert page_beyond.items == []
+    assert len(captured_cte) == 2
+    assert "'confirmed'" in captured_cte[0][0]
+    assert "'published'" in captured_cte[0][0]
+    assert "confirmation_1" not in captured_cte[0][1]
+    assert "video_status_1" not in captured_cte[0][1]
+
+    # 将 SQLAlchemy 生成的首页窗口函数 SQL 转为 PostgreSQL PREPARE 语句，用真实的 EXPLAIN EXECUTE
     # 验证 force_generic_plan 与高频/短词校准窗口后的计划仍命中部分 GIN 索引。
     prepared_sql = (
         captured_sql
         .replace("%(course_id_1)s::UUID", "$1::uuid")
         .replace("%(text_1)s::VARCHAR", "$2::varchar")
         .replace("%(param_1)s::INTEGER", "$3::integer")
-        .replace("%(param_2)s::INTEGER", "$4::integer")
     )
     assert "%(" not in prepared_sql, prepared_sql
 
@@ -405,12 +429,12 @@ def test_postgres_trgm_index_definition_and_query_plan(postgres_engine):
     try:
         # EXECUTE 属于 PostgreSQL utility statement，须使用 ClientCursor 发送字面量参数。
         with ClientCursor(raw.driver_connection) as cursor:
-            cursor.execute(f"PREPARE search_trgm_generic (uuid, varchar, integer, integer) AS {prepared_sql}")
+            cursor.execute(f"PREPARE search_trgm_generic (uuid, varchar, integer) AS {prepared_sql}")
             cursor.execute("SET LOCAL plan_cache_mode = force_generic_plan")
             for pattern in ("%拉格朗日乘数法%", "%deepseek\\_100\\%%", "%量子纠缠不存在词%"):
                 cursor.execute(
-                    "EXPLAIN (FORMAT JSON) EXECUTE search_trgm_generic(%s::uuid, %s::varchar, %s::integer, %s::integer)",
-                    (course_id, pattern, 20, 0),
+                    "EXPLAIN (FORMAT JSON) EXECUTE search_trgm_generic(%s::uuid, %s::varchar, %s::integer)",
+                    (course_id, pattern, 20),
                 )
                 plan_doc = cursor.fetchone()[0]
                 assert _plan_uses_index(plan_doc[0]["Plan"], "ix_subtitle_segments_text_trgm"), pattern
@@ -420,17 +444,17 @@ def test_postgres_trgm_index_definition_and_query_plan(postgres_engine):
                 ("search_trgm_auto_freq", "%时间复杂度%"),
                 ("search_trgm_auto_short", "%算法%"),
             ):
-                cursor.execute(f"PREPARE {stmt_name} (uuid, varchar, integer, integer) AS {prepared_sql}")
+                cursor.execute(f"PREPARE {stmt_name} (uuid, varchar, integer) AS {prepared_sql}")
                 for _ in range(5):
                     cursor.execute(
-                        f"EXECUTE {stmt_name}(%s::uuid, %s::varchar, %s::integer, %s::integer)",
-                        (course_id, warmup_pattern, 20, 0),
+                        f"EXECUTE {stmt_name}(%s::uuid, %s::varchar, %s::integer)",
+                        (course_id, warmup_pattern, 20),
                     )
                     cursor.fetchall()
                 for check_pattern in ("%拉格朗日乘数法%", "%量子纠缠不存在词%"):
                     cursor.execute(
-                        f"EXPLAIN (FORMAT JSON) EXECUTE {stmt_name}(%s::uuid, %s::varchar, %s::integer, %s::integer)",
-                        (course_id, check_pattern, 20, 0),
+                        f"EXPLAIN (FORMAT JSON) EXECUTE {stmt_name}(%s::uuid, %s::varchar, %s::integer)",
+                        (course_id, check_pattern, 20),
                     )
                     plan_doc = cursor.fetchone()[0]
                     assert _plan_uses_index(plan_doc[0]["Plan"], "ix_subtitle_segments_text_trgm"), (
@@ -457,7 +481,10 @@ def test_postgres_trgm_index_definition_and_query_plan(postgres_engine):
             assert rare.total == 2
             assert driver_conn.prepare_threshold == 5
             prepared_count = conn.execute(
-                sa.text("SELECT count(*) FROM pg_prepared_statements WHERE statement ILIKE '%search_hits%'")
+                sa.text(
+                    "SELECT count(*) FROM pg_prepared_statements "
+                    "WHERE statement ILIKE '%subtitle_segments%' AND statement ILIKE '%ESCAPE%'"
+                )
             ).scalar_one()
             assert prepared_count == 0
         finally:

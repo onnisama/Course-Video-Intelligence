@@ -71,6 +71,30 @@ def require_course_permission(
     return role
 
 
+def require_session_course_permission(
+    engine: Engine,
+    token: str,
+    course_id: UUID,
+    action: CourseAction | str,
+    *,
+    connection: sa.Connection | None = None,
+) -> tuple[auth.UserIdentity, CourseRole] | None:
+    """在单次查询中完成会话校验与目标课程权限校验。
+
+    会话无效或账号已停用时返回 None（调用方返回 401）；会话有效但无目标课程权限时
+    抛 PermissionDenied（调用方返回 403），严格保持认证与授权错误边界。
+    """
+    resolved_action = _as_action(action)
+    session = auth.read_session_with_course_role(engine, token, course_id, connection=connection)
+    if session is None:
+        return None
+    identity, raw_role = session
+    role = CourseRole(raw_role) if raw_role is not None else None
+    if role is None or role not in ACTION_ROLES[resolved_action]:
+        raise PermissionDenied(f"当前账号没有该课程的 {resolved_action.value} 权限。")
+    return identity, role
+
+
 def require_course_creation_permission(engine: Engine, identity: auth.UserIdentity) -> None:
     """校验账号是否已获创建课程的授权。"""
     with engine.connect() as connection:

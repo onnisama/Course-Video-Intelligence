@@ -110,6 +110,8 @@ python backend/tests/perf_subtitle_search_runner.py analyze \
 # PERF_MOCK_PROCESSOR=mock_generation:build_processor
 # PERF_MOCK_DELAY_SECONDS=30
 # PERF_MOCK_MAX_CONCURRENCY=1
+# 注意：压测栈默认 UVICORN_WORKERS=2（总连接上限 2 × (20 + 10) = 60 < PG 默认 100），
+# 而 PERF_MOCK_MAX_CONCURRENCY 是单个 worker 进程内的并发槽上限；如需严格单进程控制请显式设置 UVICORN_WORKERS=1。
 
 docker compose -p course-video-perf -f deploy/perf/compose.perf.yaml --env-file deploy/perf/.env.perf \
   up -d --wait --no-deps --force-recreate backend

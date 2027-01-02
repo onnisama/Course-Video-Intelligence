@@ -1,9 +1,8 @@
 """学生课内字幕检索与上下文路由（#28、#30、#33）。"""
 
-from collections.abc import Awaitable, Callable, Iterator
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
 import logging
-from typing import Annotated
+from typing import Annotated, TypeVar
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -90,35 +89,35 @@ class RetrievalRoute(APIRoute):
         return handle
 
 
-@dataclass(frozen=True)
-class _RetrievalSession:
-    engine: Engine
-    identity: auth.UserIdentity
-    connection: Connection
+_T = TypeVar("_T")
+
+
+def _run_as_student(
+    course_id: UUID,
+    token: str | None,
+    operation: Callable[[Engine, Connection], _T],
+) -> _T:
+    """在单次同步执行与单次数据库连接内完成学生认证、权限校验和检索查询。"""
+    if token is None:
+        raise _retrieval_error(401, "AUTH_REQUIRED")
+    engine = auth_routes._auth_engine()
+    with engine.connect() as connection:
+        authorized = permissions.require_session_course_permission(
+            engine,
+            token,
+            course_id,
+            permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
+            connection=connection,
+        )
+        if authorized is None:
+            raise _retrieval_error(401, "AUTH_REQUIRED")
+        return operation(engine, connection)
 
 
 def create_search_router(cookie_name: str) -> APIRouter:
     router = APIRouter(prefix="/api/courses", tags=["retrieval"], route_class=RetrievalRoute)
     session_cookie = APIKeyCookie(name=cookie_name, scheme_name="SessionCookie", auto_error=False)
-
-    def require_student(
-        course_id: UUID, token: Annotated[str | None, Depends(session_cookie)],
-    ) -> Iterator[_RetrievalSession]:
-        if token is None:
-            raise _retrieval_error(401, "AUTH_REQUIRED")
-        engine = auth_routes._auth_engine()
-        with engine.connect() as connection:
-            session = auth_routes.require_authenticated_session(token, engine=engine, connection=connection)
-            permissions.require_course_permission(
-                session.engine,
-                session.identity,
-                course_id,
-                permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
-                connection=connection,
-            )
-            yield _RetrievalSession(engine=session.engine, identity=session.identity, connection=connection)
-
-    StudentSession = Annotated[_RetrievalSession, Depends(require_student)]
+    SessionToken = Annotated[str | None, Depends(session_cookie)]
 
     @router.get(
         "/{course_id}/subtitle-search",
@@ -128,18 +127,22 @@ def create_search_router(cookie_name: str) -> APIRouter:
     )
     def search_subtitles(
         course_id: UUID,
-        session: StudentSession,
+        token: SessionToken,
         keyword: Annotated[str, Query(description="搜索关键词；去除首尾空白后必须非空。")],
         page: Annotated[int, Query(ge=1, description="页码，从 1 开始。")] = 1,
         page_size: Annotated[int, Query(ge=1, description="每页条数，默认 20。")] = subtitle_search.DEFAULT_PAGE_SIZE,
     ) -> subtitle_search.SubtitleSearchPage:
-        return subtitle_search.search_subtitles(
-            session.engine,
+        return _run_as_student(
             course_id,
-            keyword,
-            page=page,
-            page_size=page_size,
-            connection=session.connection,
+            token,
+            lambda engine, connection: subtitle_search.search_subtitles(
+                engine,
+                course_id,
+                keyword,
+                page=page,
+                page_size=page_size,
+                connection=connection,
+            ),
         )
 
     @router.get(
@@ -152,10 +155,14 @@ def create_search_router(cookie_name: str) -> APIRouter:
         course_id: UUID,
         video_id: UUID,
         segment_id: UUID,
-        session: StudentSession,
+        token: SessionToken,
     ) -> subtitle_search.SubtitleContext:
-        return subtitle_search.get_subtitle_context(
-            session.engine, course_id, video_id, segment_id, connection=session.connection,
+        return _run_as_student(
+            course_id,
+            token,
+            lambda engine, connection: subtitle_search.get_subtitle_context(
+                engine, course_id, video_id, segment_id, connection=connection,
+            ),
         )
 
     return router

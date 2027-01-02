@@ -976,6 +976,31 @@ AI 可能多次生成或修改代码。团队应通过稳定的工程资产保�
 - **修改或拒绝说明：** ① 初版在测试连接 `search_path` 中附带 `public`，核查 `.github/workflows/ci.yml` 后发现 CI 会先在 `public` 执行 `alembic upgrade head`，存在串表风险，故改为 `pg_trgm` 安装至 `public`、索引使用 `public.gin_trgm_ops`（迁移中动态解析实际 schema），所有 PG 测试连接恢复严格隔离 `search_path={schema}`；② 在 10,000 行默认规划器回归测试中捕获到 GIN 默认 `fastupdate = on` 的 pending list 积压导致刚写入后估算成本高达 `991.17`（高于 `Seq Scan` 的 `454.00`）而退化为全表扫的问题，已为 `ix_subtitle_segments_text_trgm` 固化 `WITH (fastupdate = off)`（部分索引仅覆盖 `confirmed` 行，不影响生成任务写入 `pending` 字幕），确保写入后无需等待 `VACUUM` 立即命中索引；③ 实测 SQLAlchemy 与 `psql` 保留 `ESCAPE '\'` 均稳定命中索引，因此保持 `subtitle_search.py` 与 `collect_server_metrics.sh` 的查询语法不变。
 - **PR 评审修订：** 针对 PR `#141` 中 `@Lrem1112` 的 `CHANGES_REQUESTED` 逐项完成修复与复测：① **P1（部分 GIN 索引谓词与绑定参数失配及 generic plan 锁死）**：将 `subtitle_search.py` `_visible_segments()` 中的 `'published'` 与 `'confirmed'` 改为 `sa.literal_column(...)` SQL 字面量（SQLite/PG 均兼容），确保 generic plan 合法匹配部分索引谓词；并新增 `_disable_server_prepare()` 上下文管理器，在 PostgreSQL 上仅对 `search_subtitles` 执行期间将 `driver_connection.prepare_threshold` 临时置为 `None` 并在 `finally` 恢复原值，彻底避免 `ILIKE` 经高频词/短词校准后锁死全表扫且不影响同连接其他查询的预编译；② **P2（`0012` 迁移未引用转义自定义 `ext_schema` 及离线 `--sql` 兼容）**：在 `0012_subtitle_search_trgm_index.py` 中新增 `_quoted_trgm_schema()`，通过 `alembic.context.is_offline_mode()` 在离线模式回退 `"public"`，在线模式经 `bind.dialect.identifier_preparer.quote(ext_schema)` 转义自定义 schema 标识符；③ **回归测试升级**：在 `test_subtitle_search_postgres.py` 中将计划验证改为真实 `PREPARE` + `ClientCursor` `EXPLAIN (FORMAT JSON) EXECUTE`（覆盖 `force_generic_plan` 与 5 次 `"时间复杂度"` / 5 次 `"算法"` 校准窗口后均命中 `ix_subtitle_segments_text_trgm`，结束时 `DEALLOCATE` 清理），并验证 `prepare_threshold=5` 单连接连续执行 12 次高频词 + 1 次罕见词后 `pg_prepared_statements` 中 `search_hits` 计数为 `0` 且 `prepare_threshold` 恢复；新增 `test_alembic_0012_offline_sql_and_quoted_schema` 覆盖离线升级/降级 SQL 与 `"My-Ext"` 标识符转义。复测结果：在预装 `pg_trgm WITH SCHEMA "My-Ext"` 的临时库实测 `alembic upgrade head`（`indexdef` 正确生成 `"My-Ext".gin_trgm_ops`）→ `downgrade 0011` → `upgrade head` 闭环及 CLI `upgrade 0011:0012 --sql` / `downgrade 0012:0011 --sql` 通过；`check_openapi.py` 返回 `openapi.yaml: OK`；非 PG 全量测试 **879 passed, 99 deselected, 6 subtests passed**；CI 顺序临时库 `app.database` → `alembic upgrade head`（`0012 (head)`）→ `pytest -m postgres -v` **99 passed, 879 deselected, 0 failed, 0 errors**（43.73s）；临时库均已清理，`git diff --check` 无异常。
 
+##### AI-A-049｜课内字幕检索二轮性能调优：分层归因、Nginx长连接、鉴权SQL合并、首页窗口查询与多worker配置（#33）
+
+- **日期：** 2027-01-02
+- **项目阶段：** v0.3 性能调优与回归测试
+- **AI 工具及模型：** Antigravity
+- **使用目的：** 针对 Issue `#33` 二轮 2C4G 摸底复测仍为 `P95 = 941.82 ms`（`32.38 RPS`）且当前仅可使用现有 2C4G 测试主机的约束，先执行只读分层诊断锁定瓶颈，再完成低风险高收益的软件与部署层二轮调优（Nginx 上游长连接、合并会话与课程权限查询并消除多余线程池切换、首页窗口函数单层查询、Uvicorn 多 worker + `--no-access-log`、放宽高频健康检查间隔），并同步测试与验收采集脚本。
+- **输入内容摘要：** Issue `#33` 二轮摸底评论、`dev@c3b7c8e` 下的 `deploy/nginx.conf`、`deploy/perf/compose.perf.yaml`、`deploy/compose.yaml`、`docker-compose.prod.yml`、`backend/Dockerfile`、`backend/app/auth.py`、`permissions.py`、`search_routes.py`、`subtitle_search.py`、`backend/tests/` 及 `deploy/perf/collect_server_metrics.sh`；在隔离压测栈执行只读分层基准诊断（不修改服务器数据或容器，不含密钥、公网地址或无关宿主进程信息）；本地验证仅使用新建临时隔离 PostgreSQL 库，不触碰开发库 `course_video`。
+- **AI 产出：**
+  - **只读分层归因分析**：在 2 vCPU（1 物理核 × 2 超线程）隔离压测栈上完成 20 并发分层基准（直连 Uvicorn `/api/health` 长连接 `211.6 RPS` → 经 Nginx HTTP/1.0 短连接 `111.5 RPS`；容器内纯 APP+DB 20 线程 `48.8 RPS` / `P95 = 752.65 ms`），单线程阶段拆解（连接借用+pre_ping `0.45 ms`、会话 SQL `1.32 ms`、权限 SQL `1.64 ms`、GIN 检索 `5.55 ms`、JSON 序列化 `0.04 ms`），并确认 4 套容器每 5s/3s 高频冷启动健康检查造成明显背景 CPU 开销。
+  - **Nginx 上游长连接**：更新 `deploy/nginx.conf`，新增 `upstream backend_upstream { server backend:8000; keepalive 32; }`，为 `location /api/` 与上传路由补齐 `proxy_http_version 1.1;`、`proxy_set_header Connection "";` 并指向 `http://backend_upstream`。
+  - **检索鉴权合并与调度精简**：在 `backend/app/auth.py` 新增 `read_session_with_course_role()`，在 `backend/app/permissions.py` 新增 `require_session_course_permission()`（严格保持 `401` 与 `403` 边界）；更新 `backend/app/search_routes.py`，移除同步生成器依赖改用 `_run_as_student()` 在单次同步执行与单连接内完成鉴权、权限校验和查询（保持 OpenAPI `SessionCookie` 安全定义不变）。
+  - **首页窗口函数查询**：更新 `backend/app/subtitle_search.py`，`page == 1` 使用 `SELECT count(*) OVER() ... ORDER BY ... LIMIT` 消除 CTE 物化与二次扫表（`page > 1` 保留原 CTE 以保证越界页准确返回 `total` 与共享快照）；同步 `deploy/perf/collect_server_metrics.sh` 的 `EXPLAIN (ANALYZE, BUFFERS)` SQL。
+  - **运行参数与健康检查**：更新 `backend/Dockerfile` 支持 `UVICORN_WORKERS`（默认 `1`）并追加 `--no-access-log`；`deploy/perf/compose.perf.yaml` 默认 `UVICORN_WORKERS=2`（2 × 30 = 60 < PG 默认 100），`deploy/compose.yaml` 与 `docker-compose.prod.yml` 透传 `UVICORN_WORKERS`（默认 `1`）；三份 Compose 的 `db` / `backend` / `web` 健康检查统一调整为 `interval: 30s` + `start_interval: 2s`；同步 `.env.example`、`deploy/.env.example` 与 `deploy/perf/README.md`（注明 Mock 生成干扰单进程并发槽与 worker 数的关系）。
+  - **测试更新与补充**：更新 `backend/tests/test_subtitle_search.py`（补齐 `require_session_course_permission` 边界单测及单请求 SQL 次数断言：未登录 `0` 次连接 / `0` 条 SQL、无权 `403` 为 `1` 条 SQL、成功检索与上下文均为 `2` 条 SQL）；更新 `backend/tests/test_subtitle_search_postgres.py`（按 `page == 1` 窗口函数 3 参数构造真实 `PREPARE` + `ClientCursor` `EXPLAIN (FORMAT JSON) EXECUTE` 验证 `force_generic_plan` 与高频/短词校准窗口后仍命中 `ix_subtitle_segments_text_trgm`，并核验 `page == 2` CTE 路径及运行期 `pg_prepared_statements == 0`）。
+- **AI 参与比例估计：** 85%
+- **人工审核：** 确认性能调优有效且未引入新问题。
+- **验证方式与结果：**
+  - `backend\.venv\Scripts\python.exe docs/design/check_openapi.py` 返回 `openapi.yaml: OK`。
+  - 三份 Compose `config --quiet` 均通过，并核实 `deploy/perf/compose.perf.yaml` 默认渲染 `--workers "2"`、覆盖 `UVICORN_WORKERS=1` 时渲染 `--workers "1"`。
+  - `pytest -m "not postgres" -q`：**880 passed, 99 deselected, 1 warning, 6 subtests passed**（125.09s）。
+  - 按 CI 顺序在新建临时隔离库 `course_pg_round2_tmp` 执行 `python -m app.database`（输出 `1`）→ `alembic upgrade head` → `alembic current --check-heads`（`0012 (head)`）→ `REQUIRE_POSTGRES_TESTS=1 pytest -m postgres -v`：**99 passed, 880 deselected, 1 warning in 53.64s**；临时库已删除，开发库 `course_video` 完好。
+  - 待验证项：提交推送开 PR 合入 `dev` 后，在阿里云 2C4G 隔离压测栈重建 `backend` 与 `web` 容器，复测 `EXPLAIN`、分层吞吐及 1+2 分钟 20 并发摸底。
+- **处理结论：** 采纳。
+- **修改或拒绝说明：** 实测 `mock_generation.py` 使用进程内 `BoundedSemaphore` 控制生成并发，因此在 `deploy/perf/README.md` 明确提示对接 `PERF_MOCK_GENERATION=1` 时可按需设置 `UVICORN_WORKERS=1`；`page > 1` 保留 CTE 查询以防止越界页丢失真实 `total`；不修改 `backend/app/main.py` 等其他路由，保持改动最小且聚焦。
+
 #### 成员 B：
 
 ##### AI-B-001｜需求调研与竞品分析汇总稿
