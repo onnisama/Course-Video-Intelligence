@@ -19,4 +19,4 @@ RUN chmod -R a+rX app alembic \
 
 USER 10001:10001
 EXPOSE 8000
-CMD ["sh", "-c", "exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers \"${UVICORN_WORKERS:-1}\" --no-access-log"]
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

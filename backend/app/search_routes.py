@@ -1,8 +1,9 @@
 """学生课内字幕检索与上下文路由（#28、#30、#33）。"""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import dataclass
 import logging
-from typing import Annotated, TypeVar
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -14,7 +15,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import auth, auth_routes, permissions, subtitle_search
+from app import auth_routes, permissions, subtitle_search
 from app.courses import PermissionDenied
 
 logger = logging.getLogger(__name__)
@@ -89,35 +90,37 @@ class RetrievalRoute(APIRoute):
         return handle
 
 
-_T = TypeVar("_T")
-
-
-def _run_as_student(
-    course_id: UUID,
-    token: str | None,
-    operation: Callable[[Engine, Connection], _T],
-) -> _T:
-    """在单次同步执行与单次数据库连接内完成学生认证、权限校验和检索查询。"""
-    if token is None:
-        raise _retrieval_error(401, "AUTH_REQUIRED")
-    engine = auth_routes._auth_engine()
-    with engine.connect() as connection:
-        authorized = permissions.require_session_course_permission(
-            engine,
-            token,
-            course_id,
-            permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
-            connection=connection,
-        )
-        if authorized is None:
-            raise _retrieval_error(401, "AUTH_REQUIRED")
-        return operation(engine, connection)
+@dataclass(frozen=True)
+class _RetrievalSession:
+    engine: Engine
+    connection: Connection
 
 
 def create_search_router(cookie_name: str) -> APIRouter:
     router = APIRouter(prefix="/api/courses", tags=["retrieval"], route_class=RetrievalRoute)
     session_cookie = APIKeyCookie(name=cookie_name, scheme_name="SessionCookie", auto_error=False)
-    SessionToken = Annotated[str | None, Depends(session_cookie)]
+
+    def require_student(
+        course_id: UUID,
+        token: Annotated[str | None, Depends(session_cookie)],
+    ) -> Iterator[_RetrievalSession]:
+        """在参数校验之前完成单连接单 SQL 的认证与课程权限校验，保持 401 > 403 > 422 优先级。"""
+        if token is None:
+            raise _retrieval_error(401, "AUTH_REQUIRED")
+        engine = auth_routes._auth_engine()
+        with engine.connect() as connection:
+            authorized = permissions.require_session_course_permission(
+                engine,
+                token,
+                course_id,
+                permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
+                connection=connection,
+            )
+            if authorized is None:
+                raise _retrieval_error(401, "AUTH_REQUIRED")
+            yield _RetrievalSession(engine=engine, connection=connection)
+
+    StudentSession = Annotated[_RetrievalSession, Depends(require_student)]
 
     @router.get(
         "/{course_id}/subtitle-search",
@@ -127,22 +130,18 @@ def create_search_router(cookie_name: str) -> APIRouter:
     )
     def search_subtitles(
         course_id: UUID,
-        token: SessionToken,
+        session: StudentSession,
         keyword: Annotated[str, Query(description="搜索关键词；去除首尾空白后必须非空。")],
         page: Annotated[int, Query(ge=1, description="页码，从 1 开始。")] = 1,
         page_size: Annotated[int, Query(ge=1, description="每页条数，默认 20。")] = subtitle_search.DEFAULT_PAGE_SIZE,
     ) -> subtitle_search.SubtitleSearchPage:
-        return _run_as_student(
+        return subtitle_search.search_subtitles(
+            session.engine,
             course_id,
-            token,
-            lambda engine, connection: subtitle_search.search_subtitles(
-                engine,
-                course_id,
-                keyword,
-                page=page,
-                page_size=page_size,
-                connection=connection,
-            ),
+            keyword,
+            page=page,
+            page_size=page_size,
+            connection=session.connection,
         )
 
     @router.get(
@@ -155,14 +154,10 @@ def create_search_router(cookie_name: str) -> APIRouter:
         course_id: UUID,
         video_id: UUID,
         segment_id: UUID,
-        token: SessionToken,
+        session: StudentSession,
     ) -> subtitle_search.SubtitleContext:
-        return _run_as_student(
-            course_id,
-            token,
-            lambda engine, connection: subtitle_search.get_subtitle_context(
-                engine, course_id, video_id, segment_id, connection=connection,
-            ),
+        return subtitle_search.get_subtitle_context(
+            session.engine, course_id, video_id, segment_id, connection=session.connection,
         )
 
     return router

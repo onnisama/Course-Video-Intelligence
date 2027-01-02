@@ -28,6 +28,7 @@ set -e
 export PERF_TEST_PASSWORD
 export PERF_MOCK_GENERATION=1 PERF_MOCK_PROCESSOR=mock_generation:build_processor
 export PERF_MOCK_DELAY_SECONDS=96 PERF_MOCK_MAX_CONCURRENCY=2
+export WEB_CONCURRENCY=1
 rounds=1
 count=5
 interval=75

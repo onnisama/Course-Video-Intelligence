@@ -67,7 +67,7 @@ services:
       - -ec
       - |
         template=/etc/nginx/templates/default.conf.template
-        sed -e 's/listen 80;/listen 127.0.0.1:18082;/' -e 's@http://backend:8000@http://127.0.0.1:18426@g' "$$template" >/tmp/qq-demo.nginx
+        sed -e 's/listen 80;/listen 127.0.0.1:18082;/' -e 's@server backend:8000;@server 127.0.0.1:18426;@g' "$$template" >/tmp/qq-demo.nginx
         cat /tmp/qq-demo.nginx >"$$template"
         exec /docker-entrypoint.sh nginx -g 'daemon off;'
     depends_on:

@@ -34,7 +34,7 @@ services:
       POSTGRES_PASSWORD: ${PERF_POSTGRES_PASSWORD:?Set PERF_POSTGRES_PASSWORD in env or .env.perf}
       POSTGRES_POOL_SIZE: "${POSTGRES_POOL_SIZE:-}"
       POSTGRES_MAX_OVERFLOW: "${POSTGRES_MAX_OVERFLOW:-}"
-      UVICORN_WORKERS: "${UVICORN_WORKERS:-2}"
+      WEB_CONCURRENCY: "${WEB_CONCURRENCY:-2}"
       VIDEO_STORAGE_DIR: /app/media
       VIDEO_MAX_UPLOAD_BYTES: "${VIDEO_MAX_UPLOAD_BYTES:-1073741824}"
       # 0: 基准压测模式（不接入外部 AI，与生产检索路径一致）
@@ -48,7 +48,7 @@ services:
       - ./perf_app.py:/app/backend/perf_app.py:ro
       - ./mock:/app/perf_mock:ro
       - ../../backend/tests/perf_subtitle_search_seed.py:/app/backend/perf_subtitle_search_seed.py:ro
-    command: ["sh", "-c", "exec python -m uvicorn perf_app:app --host 0.0.0.0 --port 8000 --workers \"${UVICORN_WORKERS:-2}\" --no-access-log"]
+    command: ["python", "-m", "uvicorn", "perf_app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
     networks:
       - default
       - database

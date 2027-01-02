@@ -718,3 +718,20 @@ def test_require_session_course_permission_boundaries(search_env):
         )
         is None
     )
+
+
+def test_search_error_precedence_with_invalid_query_params(search_env):
+    fixture = search_env
+    search_url = _search_url(fixture.course_id)
+
+    # 未登录优先返回 401（即使 page=0 或缺少 keyword）
+    _assert_error(fixture.client.get(search_url, params={"keyword": _KEYWORD, "page": 0}), 401, "AUTH_REQUIRED")
+    _assert_error(fixture.client.get(search_url), 401, "AUTH_REQUIRED")
+
+    # 非课程成员优先返回 403（即使 page=0）
+    _sign_in(fixture.client, fixture.outsider, fixture.password)
+    _assert_error(fixture.client.get(search_url, params={"keyword": _KEYWORD, "page": 0}), 403, "FORBIDDEN")
+
+    # 合法学生参数错误返回 422
+    _sign_in(fixture.client, fixture.student, fixture.password)
+    _assert_error(fixture.client.get(search_url, params={"keyword": _KEYWORD, "page": 0}), 422, "INVALID_REQUEST")
