@@ -1,6 +1,7 @@
 """学生课内字幕检索与上下文路由（#28、#30、#33）。"""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import dataclass
 import logging
 from typing import Annotated
 from uuid import UUID
@@ -10,10 +11,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.security import APIKeyCookie
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import auth_routes, permissions, subtitle_search
+from app import auth, auth_routes, permissions, subtitle_search
 from app.courses import PermissionDenied
 
 logger = logging.getLogger(__name__)
@@ -88,22 +90,35 @@ class RetrievalRoute(APIRoute):
         return handle
 
 
+@dataclass(frozen=True)
+class _RetrievalSession:
+    engine: Engine
+    identity: auth.UserIdentity
+    connection: Connection
+
+
 def create_search_router(cookie_name: str) -> APIRouter:
     router = APIRouter(prefix="/api/courses", tags=["retrieval"], route_class=RetrievalRoute)
     session_cookie = APIKeyCookie(name=cookie_name, scheme_name="SessionCookie", auto_error=False)
 
-    def require_session(token: Annotated[str | None, Depends(session_cookie)]) -> auth_routes.AuthenticatedSession:
-        return auth_routes.require_authenticated_session(token)
+    def require_student(
+        course_id: UUID, token: Annotated[str | None, Depends(session_cookie)],
+    ) -> Iterator[_RetrievalSession]:
+        if token is None:
+            raise _retrieval_error(401, "AUTH_REQUIRED")
+        engine = auth_routes._auth_engine()
+        with engine.connect() as connection:
+            session = auth_routes.require_authenticated_session(token, engine=engine, connection=connection)
+            permissions.require_course_permission(
+                session.engine,
+                session.identity,
+                course_id,
+                permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
+                connection=connection,
+            )
+            yield _RetrievalSession(engine=session.engine, identity=session.identity, connection=connection)
 
-    Session = Annotated[auth_routes.AuthenticatedSession, Depends(require_session)]
-
-    def require_student(course_id: UUID, session: Session) -> auth_routes.AuthenticatedSession:
-        permissions.require_course_permission(
-            session.engine, session.identity, course_id, permissions.CourseAction.VIDEO_PLAY_PUBLISHED,
-        )
-        return session
-
-    StudentSession = Annotated[auth_routes.AuthenticatedSession, Depends(require_student)]
+    StudentSession = Annotated[_RetrievalSession, Depends(require_student)]
 
     @router.get(
         "/{course_id}/subtitle-search",
@@ -119,7 +134,12 @@ def create_search_router(cookie_name: str) -> APIRouter:
         page_size: Annotated[int, Query(ge=1, description="每页条数，默认 20。")] = subtitle_search.DEFAULT_PAGE_SIZE,
     ) -> subtitle_search.SubtitleSearchPage:
         return subtitle_search.search_subtitles(
-            session.engine, course_id, keyword, page=page, page_size=page_size,
+            session.engine,
+            course_id,
+            keyword,
+            page=page,
+            page_size=page_size,
+            connection=session.connection,
         )
 
     @router.get(
@@ -135,7 +155,7 @@ def create_search_router(cookie_name: str) -> APIRouter:
         session: StudentSession,
     ) -> subtitle_search.SubtitleContext:
         return subtitle_search.get_subtitle_context(
-            session.engine, course_id, video_id, segment_id,
+            session.engine, course_id, video_id, segment_id, connection=session.connection,
         )
 
     return router

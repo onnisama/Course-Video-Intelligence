@@ -52,7 +52,12 @@ def _as_action(action: CourseAction | str) -> CourseAction:
 
 
 def require_course_permission(
-    engine: Engine, identity: auth.UserIdentity, course_id: UUID, action: CourseAction | str,
+    engine: Engine,
+    identity: auth.UserIdentity,
+    course_id: UUID,
+    action: CourseAction | str,
+    *,
+    connection: sa.Connection | None = None,
 ) -> CourseRole:
     """校验当前身份对目标课程的操作权限，返回解析出的课程角色。
 
@@ -60,7 +65,7 @@ def require_course_permission(
     返回 403，不通过响应区分课程是否存在。
     """
     resolved_action = _as_action(action)
-    role = resolve_course_role(engine, identity.id, course_id)
+    role = resolve_course_role(engine, identity.id, course_id, connection=connection)
     if role is None or role not in ACTION_ROLES[resolved_action]:
         raise PermissionDenied(f"当前账号没有该课程的 {resolved_action.value} 权限。")
     return role

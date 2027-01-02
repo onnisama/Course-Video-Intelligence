@@ -222,6 +222,14 @@ subtitle_segments = _content_table(
     "subtitle_segments", "segment_id",
     sa.Column("text", sa.Text(), nullable=False),
     sa.CheckConstraint("length(trim(text)) > 0", name="ck_subtitle_segments_text"),
+    sa.Index(
+        "ix_subtitle_segments_text_trgm",
+        "text",
+        postgresql_using="gin",
+        postgresql_ops={"text": "public.gin_trgm_ops"},
+        postgresql_with={"fastupdate": "off"},
+        postgresql_where=sa.text("confirmation = 'confirmed'"),
+    ).ddl_if(dialect="postgresql"),
 )
 
 chapters = _content_table(

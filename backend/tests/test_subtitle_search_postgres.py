@@ -3,16 +3,26 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+import importlib.util
+import io
+from pathlib import Path
+import re
 from threading import Event
 from uuid import uuid4
 
+from alembic import command
+from alembic.config import Config
+from psycopg import ClientCursor
 import pytest
+import sqlalchemy as sa
 from sqlalchemy import event
+from sqlalchemy.dialects import postgresql
 
 from app import models, subtitle_search
 from tests.support import add_course, add_user, add_video
 
 pytestmark = pytest.mark.postgres
+_BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
 def _add_segments(engine, video_id, teacher_id, specs):
@@ -255,3 +265,248 @@ def test_postgres_search_total_and_page_share_snapshot(postgres_engine):
     assert len(page.items) == 1
     assert page.items[0].segment_id == segments[0]
     assert page.items[0].start_seconds == 118.0
+
+
+def _plan_uses_index(plan_node: dict, index_name: str) -> bool:
+    if plan_node.get("Index Name") == index_name:
+        return True
+    return any(_plan_uses_index(child, index_name) for child in plan_node.get("Plans", ()))
+
+
+def test_postgres_trgm_index_definition_and_query_plan(postgres_engine):
+    engine = postgres_engine
+    with engine.connect() as connection:
+        indexdef = connection.execute(
+            sa.text(
+                "SELECT indexdef FROM pg_indexes "
+                "WHERE schemaname = current_schema() "
+                "AND tablename = 'subtitle_segments' "
+                "AND indexname = 'ix_subtitle_segments_text_trgm'"
+            )
+        ).scalar_one_or_none()
+    assert indexdef is not None
+    lowered = indexdef.lower()
+    assert "using gin" in lowered
+    assert "gin_trgm_ops" in lowered
+    assert "confirmation = 'confirmed'" in lowered
+    assert re.search(r"fastupdate\s*=\s*'?off'?", lowered) is not None
+
+    teacher = add_user(engine, f"pg-trgm-teacher-{uuid4().hex[:6]}", can_create_course=True)
+    course_id = add_course(engine, teacher)
+    video_ids = [add_video(engine, course_id, teacher.id, status="published") for _ in range(16)]
+    now = datetime(2026, 12, 24, 5, 0, tzinfo=UTC)
+    base_texts = (
+        "本节继续讲解分布式存储中的日志复制机制，强调节点故障后的状态机顺序一致性。",
+        "在工程实践中我们需要先通过定量基准定位热点函数，再决定索引与缓存策略。",
+        "当遇到负样本干扰（例如 DeepSeekX1000 或 DeepSeek-100分 标记）时按字面量过滤。",
+    )
+    rows = []
+    with engine.begin() as connection:
+        for video_index, video_id in enumerate(video_ids):
+            auth_id = uuid4()
+            task_id = uuid4()
+            connection.execute(
+                models.videos.update()
+                .where(models.videos.c.video_id == video_id)
+                .values(title=f"合成视频 {video_index + 1}", duration_seconds=Decimal("3600"))
+            )
+            connection.execute(
+                models.external_processing_authorizations.insert().values(
+                    authorization_id=auth_id,
+                    video_id=video_id,
+                    confirmed_by=teacher.id,
+                    confirmed_at=now,
+                    services=["asr", "llm"],
+                    data_categories=["audio", "subtitle_text"],
+                    purpose="subtitle_and_chapter_generation",
+                )
+            )
+            connection.execute(
+                models.generation_tasks.insert().values(
+                    task_id=task_id,
+                    video_id=video_id,
+                    attempt_no=1,
+                    progress="succeeded",
+                    failure_reason=None,
+                    authorization_id=auth_id,
+                    started_at=now,
+                    finished_at=now + timedelta(minutes=1),
+                )
+            )
+            for seq in range(1, 626):
+                text = f"第{video_index:02d}讲第{seq:03d}段：{base_texts[(video_index + seq) % len(base_texts)]}"
+                if video_index in (0, 5) and seq == 17:
+                    text += "考点精讲：拉格朗日乘数法在约束优化中的应用。"
+                elif video_index in (1, 6, 11) and seq == 50:
+                    text += "模型日志标记 DeepSeek_100% 完成校对。"
+                elif video_index == 2 and seq == 80:
+                    text += "特殊字面量 path C:\\temp\\demo。"
+                elif seq % 6 == 0 and seq <= 600:
+                    text += "算法评审阶段需重点估算最坏情况下的时间复杂度。"
+                rows.append({
+                    "segment_id": uuid4(),
+                    "video_id": video_id,
+                    "generation_task_id": task_id,
+                    "sequence_no": seq,
+                    "text": text,
+                    "start_seconds": Decimal(str((seq - 1) * 2)),
+                    "end_seconds": Decimal(str(seq * 2)),
+                    "confirmation": "confirmed",
+                    "version": 1,
+                    "updated_at": now,
+                })
+        connection.execute(models.subtitle_segments.insert(), rows)
+        connection.execute(sa.text("ANALYZE subtitle_segments"))
+        connection.execute(sa.text("ANALYZE videos"))
+
+    for keyword, expected_total in (
+        ("拉格朗日乘数法", 2),
+        ("deepseek_100%", 3),
+        ("时间复杂度", 1600),
+        ("量子纠缠不存在词", 0),
+        ("C:\\temp\\", 1),
+        ("%", 3),
+        ("_", 3),
+    ):
+        page = subtitle_search.search_subtitles(engine, course_id, keyword)
+        assert page.total == expected_total, keyword
+
+    captured: list[tuple[str, dict]] = []
+
+    def capture(_conn, _cursor, statement, parameters, _context, _executemany):
+        if "search_hits" in statement:
+            captured.append((statement, parameters))
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        subtitle_search.search_subtitles(engine, course_id, "拉格朗日乘数法")
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+
+    assert len(captured) == 1
+    captured_sql, captured_params = captured[0]
+    assert "'confirmed'" in captured_sql
+    assert "'published'" in captured_sql
+    assert "confirmation_1" not in captured_params
+    assert "video_status_1" not in captured_params
+
+    # 将 SQLAlchemy 生成的真实 SQL 转为 PostgreSQL PREPARE 语句，用真实的 EXPLAIN EXECUTE
+    # 验证 force_generic_plan 与高频/短词校准窗口后的计划仍命中部分 GIN 索引。
+    prepared_sql = (
+        captured_sql
+        .replace("%(course_id_1)s::UUID", "$1::uuid")
+        .replace("%(text_1)s::VARCHAR", "$2::varchar")
+        .replace("%(param_1)s::INTEGER", "$3::integer")
+        .replace("%(param_2)s::INTEGER", "$4::integer")
+    )
+    assert "%(" not in prepared_sql, prepared_sql
+
+    raw = engine.raw_connection()
+    try:
+        # EXECUTE 属于 PostgreSQL utility statement，须使用 ClientCursor 发送字面量参数。
+        with ClientCursor(raw.driver_connection) as cursor:
+            cursor.execute(f"PREPARE search_trgm_generic (uuid, varchar, integer, integer) AS {prepared_sql}")
+            cursor.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+            for pattern in ("%拉格朗日乘数法%", "%deepseek\\_100\\%%", "%量子纠缠不存在词%"):
+                cursor.execute(
+                    "EXPLAIN (FORMAT JSON) EXECUTE search_trgm_generic(%s::uuid, %s::varchar, %s::integer, %s::integer)",
+                    (course_id, pattern, 20, 0),
+                )
+                plan_doc = cursor.fetchone()[0]
+                assert _plan_uses_index(plan_doc[0]["Plan"], "ix_subtitle_segments_text_trgm"), pattern
+
+            cursor.execute("SET LOCAL plan_cache_mode = auto")
+            for stmt_name, warmup_pattern in (
+                ("search_trgm_auto_freq", "%时间复杂度%"),
+                ("search_trgm_auto_short", "%算法%"),
+            ):
+                cursor.execute(f"PREPARE {stmt_name} (uuid, varchar, integer, integer) AS {prepared_sql}")
+                for _ in range(5):
+                    cursor.execute(
+                        f"EXECUTE {stmt_name}(%s::uuid, %s::varchar, %s::integer, %s::integer)",
+                        (course_id, warmup_pattern, 20, 0),
+                    )
+                    cursor.fetchall()
+                for check_pattern in ("%拉格朗日乘数法%", "%量子纠缠不存在词%"):
+                    cursor.execute(
+                        f"EXPLAIN (FORMAT JSON) EXECUTE {stmt_name}(%s::uuid, %s::varchar, %s::integer, %s::integer)",
+                        (course_id, check_pattern, 20, 0),
+                    )
+                    plan_doc = cursor.fetchone()[0]
+                    assert _plan_uses_index(plan_doc[0]["Plan"], "ix_subtitle_segments_text_trgm"), (
+                        stmt_name,
+                        check_pattern,
+                    )
+            for stmt_name in ("search_trgm_generic", "search_trgm_auto_freq", "search_trgm_auto_short"):
+                cursor.execute(f"DEALLOCATE {stmt_name}")
+            raw.commit()
+    finally:
+        raw.close()
+
+    # 验证运行期 search_subtitles 在开启 prepare_threshold=5 的单连接上不留下服务端 prepared statement，
+    # 并在返回后恢复连接的 prepare_threshold 原值。
+    with engine.connect() as conn:
+        driver_conn = conn.connection.driver_connection
+        driver_conn.prepare_threshold = 5
+        try:
+            for _ in range(12):
+                page = subtitle_search.search_subtitles(engine, course_id, "时间复杂度", connection=conn)
+                assert page.total == 1600
+                assert driver_conn.prepare_threshold == 5
+            rare = subtitle_search.search_subtitles(engine, course_id, "拉格朗日乘数法", connection=conn)
+            assert rare.total == 2
+            assert driver_conn.prepare_threshold == 5
+            prepared_count = conn.execute(
+                sa.text("SELECT count(*) FROM pg_prepared_statements WHERE statement ILIKE '%search_hits%'")
+            ).scalar_one()
+            assert prepared_count == 0
+        finally:
+            driver_conn.prepare_threshold = None
+
+
+def test_alembic_0012_offline_sql_and_quoted_schema():
+    upgrade_buf = io.StringIO()
+    upgrade_cfg = Config(str(_BACKEND_DIR / "alembic.ini"), stdout=upgrade_buf)
+    upgrade_cfg.set_main_option("script_location", str(_BACKEND_DIR / "alembic"))
+    upgrade_cfg.output_buffer = upgrade_buf
+    command.upgrade(upgrade_cfg, "0011:0012", sql=True)
+    upgrade_sql = upgrade_buf.getvalue()
+    assert "CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public" in upgrade_sql
+    assert "public.gin_trgm_ops" in upgrade_sql
+    assert "fastupdate = off" in upgrade_sql.lower()
+    assert "confirmation = 'confirmed'" in upgrade_sql
+
+    downgrade_buf = io.StringIO()
+    downgrade_cfg = Config(str(_BACKEND_DIR / "alembic.ini"), stdout=downgrade_buf)
+    downgrade_cfg.set_main_option("script_location", str(_BACKEND_DIR / "alembic"))
+    downgrade_cfg.output_buffer = downgrade_buf
+    command.downgrade(downgrade_cfg, "0012:0011", sql=True)
+    downgrade_sql = downgrade_buf.getvalue()
+    assert "DROP INDEX ix_subtitle_segments_text_trgm" in downgrade_sql
+    assert "DROP EXTENSION" not in downgrade_sql.upper()
+
+    migration_path = _BACKEND_DIR / "alembic" / "versions" / "0012_subtitle_search_trgm_index.py"
+    spec = importlib.util.spec_from_file_location("migration_0012_test", migration_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    class _FakeScalar:
+        def scalar_one(self) -> str:
+            return "My-Ext"
+
+    class _FakeBind:
+        dialect = postgresql.dialect()
+
+        def exec_driver_sql(self, _sql: str) -> _FakeScalar:
+            return _FakeScalar()
+
+    orig_offline = module.context.is_offline_mode
+    orig_get_bind = module.op.get_bind
+    try:
+        module.context.is_offline_mode = lambda: False
+        module.op.get_bind = lambda: _FakeBind()
+        assert module._quoted_trgm_schema() == '"My-Ext"'
+    finally:
+        module.context.is_offline_mode = orig_offline
+        module.op.get_bind = orig_get_bind

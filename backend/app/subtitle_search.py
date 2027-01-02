@@ -1,5 +1,7 @@
 """学生课内字幕检索与命中上下文查询（#28、#30、#33）。"""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
 import math
 from uuid import UUID
@@ -10,6 +12,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import models
+from app.database import use_connection
 
 DEFAULT_PAGE_SIZE = 20
 
@@ -97,11 +100,31 @@ def _seconds(value: object) -> float:
 
 
 def _visible_segments(course_id: UUID) -> sa.ColumnElement[bool]:
+    # 使用 SQL 字面量确保 PostgreSQL 通用计划也可匹配部分索引 WHERE confirmation = 'confirmed'。
     return sa.and_(
         _VIDEOS.c.course_id == course_id,
-        _VIDEOS.c.video_status == "published",
-        _SEGMENTS.c.confirmation == "confirmed",
+        _VIDEOS.c.video_status == sa.literal_column("'published'"),
+        _SEGMENTS.c.confirmation == sa.literal_column("'confirmed'"),
     )
+
+
+@contextmanager
+def _disable_server_prepare(connection: sa.Connection) -> Iterator[None]:
+    """在 PostgreSQL 上仅对本次 ILIKE 检索禁用服务端预编译，避免通用计划锁死全表扫。"""
+    if connection.dialect.name != "postgresql":
+        yield
+        return
+    raw_connection = getattr(connection, "connection", None)
+    driver_connection = getattr(raw_connection, "driver_connection", None)
+    if driver_connection is None or not hasattr(driver_connection, "prepare_threshold"):
+        yield
+        return
+    previous = driver_connection.prepare_threshold
+    driver_connection.prepare_threshold = None
+    try:
+        yield
+    finally:
+        driver_connection.prepare_threshold = previous
 
 
 def search_subtitles(
@@ -111,6 +134,7 @@ def search_subtitles(
     *,
     page: int = 1,
     page_size: int = DEFAULT_PAGE_SIZE,
+    connection: sa.Connection | None = None,
 ) -> SubtitleSearchPage:
     """按当前课程可见内容检索字幕，返回去重命中片段数及分页结果。"""
     keyword = _normalize_keyword(keyword)
@@ -162,8 +186,9 @@ def search_subtitles(
         .select_from(totals.outerjoin(page_rows, sa.true()))
     )
     try:
-        with engine.connect() as connection:
-            rows = connection.execute(statement).mappings().all()
+        with use_connection(engine, connection) as conn:
+            with _disable_server_prepare(conn):
+                rows = conn.execute(statement).mappings().all()
         total = int(rows[0]["total"]) if rows else 0
         items = [
             SearchHit(
@@ -186,11 +211,13 @@ def get_subtitle_context(
     course_id: UUID,
     video_id: UUID,
     segment_id: UUID,
+    *,
+    connection: sa.Connection | None = None,
 ) -> SubtitleContext:
     """返回命中字幕及同视频可见字幕中紧邻的前后各一条。"""
     try:
-        with engine.connect() as connection:
-            rows = connection.execute(
+        with use_connection(engine, connection) as conn:
+            rows = conn.execute(
                 sa.select(
                     _VIDEOS.c.video_id,
                     _SEGMENTS.c.segment_id,

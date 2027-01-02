@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 import pytest
+from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 
 from app import auth, auth_routes, course_member_routes, courses, models, permissions, subtitle_search
@@ -589,3 +590,40 @@ def test_runtime_openapi_documents_search_and_context_routes(search_env):
     assert search["security"] == context["security"] == [{"SessionCookie": []}]
     assert set(search["responses"]) == {"200", "401", "403", "422", "503"}
     assert set(context["responses"]) == {"200", "401", "403", "404", "422", "503"}
+
+
+def test_search_and_context_reuse_single_connection_per_request(search_env):
+    fixture = search_env
+    checkouts = 0
+
+    def on_checkout(_dbapi_conn, _conn_record, _conn_proxy):
+        nonlocal checkouts
+        checkouts += 1
+
+    event.listen(fixture.engine, "checkout", on_checkout)
+    try:
+        search_url = _search_url(fixture.course_id)
+        context_url = _context_url(fixture.course_id, fixture.video_first, fixture.first_segments[0])
+
+        checkouts = 0
+        _assert_error(fixture.client.get(search_url, params={"keyword": _KEYWORD}), 401, "AUTH_REQUIRED")
+        assert checkouts == 0
+
+        _sign_in(fixture.client, fixture.student, fixture.password)
+
+        checkouts = 0
+        assert fixture.client.get(search_url, params={"keyword": _KEYWORD}).status_code == 200
+        assert checkouts == 1
+
+        checkouts = 0
+        assert fixture.client.get(context_url).status_code == 200
+        assert checkouts == 1
+
+        checkouts = 0
+        _assert_error(
+            fixture.client.get(_search_url(fixture.other_course_id), params={"keyword": _KEYWORD}),
+            403, "FORBIDDEN",
+        )
+        assert checkouts == 1
+    finally:
+        event.remove(fixture.engine, "checkout", on_checkout)

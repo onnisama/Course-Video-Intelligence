@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from app import models
+from app.database import use_connection
 
 COURSE_TITLE_MAX_LENGTH = models.COURSE_TITLE_MAX_LENGTH
 
@@ -367,7 +368,9 @@ def list_courses_for_user(engine: Engine, user_id: UUID) -> list[CourseListing]:
     return [CourseListing(course=_to_record(row), role=CourseRole(row.role)) for row in rows]
 
 
-def resolve_course_role(engine: Engine, user_id: UUID, course_id: UUID) -> CourseRole | None:
+def resolve_course_role(
+    engine: Engine, user_id: UUID, course_id: UUID, *, connection: sa.Connection | None = None,
+) -> CourseRole | None:
     """返回账号在目标课程中的角色，非成员、课程不存在或账号已停用时返回 None。"""
     query = (
         sa.select(models.course_members.c.role)
@@ -378,6 +381,6 @@ def resolve_course_role(engine: Engine, user_id: UUID, course_id: UUID) -> Cours
             models.users.c.is_active,
         )
     )
-    with engine.connect() as connection:
-        role = connection.execute(query).scalar_one_or_none()
+    with use_connection(engine, connection) as conn:
+        role = conn.execute(query).scalar_one_or_none()
     return CourseRole(role) if role is not None else None
