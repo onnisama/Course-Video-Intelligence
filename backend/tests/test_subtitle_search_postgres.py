@@ -3,18 +3,26 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+import importlib.util
+import io
+from pathlib import Path
 import re
 from threading import Event
 from uuid import uuid4
 
+from alembic import command
+from alembic.config import Config
+from psycopg import ClientCursor
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import event
+from sqlalchemy.dialects import postgresql
 
 from app import models, subtitle_search
 from tests.support import add_course, add_user, add_video
 
 pytestmark = pytest.mark.postgres
+_BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
 def _add_segments(engine, video_id, teacher_id, specs):
@@ -333,6 +341,8 @@ def test_postgres_trgm_index_definition_and_query_plan(postgres_engine):
                     text += "模型日志标记 DeepSeek_100% 完成校对。"
                 elif video_index == 2 and seq == 80:
                     text += "特殊字面量 path C:\\temp\\demo。"
+                elif seq % 6 == 0 and seq <= 600:
+                    text += "算法评审阶段需重点估算最坏情况下的时间复杂度。"
                 rows.append({
                     "segment_id": uuid4(),
                     "video_id": video_id,
@@ -352,6 +362,7 @@ def test_postgres_trgm_index_definition_and_query_plan(postgres_engine):
     for keyword, expected_total in (
         ("拉格朗日乘数法", 2),
         ("deepseek_100%", 3),
+        ("时间复杂度", 1600),
         ("量子纠缠不存在词", 0),
         ("C:\\temp\\", 1),
         ("%", 3),
@@ -360,7 +371,7 @@ def test_postgres_trgm_index_definition_and_query_plan(postgres_engine):
         page = subtitle_search.search_subtitles(engine, course_id, keyword)
         assert page.total == expected_total, keyword
 
-    captured: list[tuple[str, object]] = []
+    captured: list[tuple[str, dict]] = []
 
     def capture(_conn, _cursor, statement, parameters, _context, _executemany):
         if "search_hits" in statement:
@@ -368,26 +379,134 @@ def test_postgres_trgm_index_definition_and_query_plan(postgres_engine):
 
     event.listen(engine, "before_cursor_execute", capture)
     try:
-        for keyword in ("拉格朗日乘数法", "deepseek_100%", "量子纠缠不存在词"):
-            subtitle_search.search_subtitles(engine, course_id, keyword)
+        subtitle_search.search_subtitles(engine, course_id, "拉格朗日乘数法")
     finally:
         event.remove(engine, "before_cursor_execute", capture)
 
-    assert len(captured) == 3
-    # 写入与 M-05 同规模（16 × 625 = 10,000 条）数据后，在默认规划器设置下
-    # 连续执行 6 次覆盖 psycopg prepare_threshold=5 升级路径，核验第 1 次与第 6 次均命中 GIN 索引。
+    assert len(captured) == 1
+    captured_sql, captured_params = captured[0]
+    assert "'confirmed'" in captured_sql
+    assert "'published'" in captured_sql
+    assert "confirmation_1" not in captured_params
+    assert "video_status_1" not in captured_params
+
+    # 将 SQLAlchemy 生成的真实 SQL 转为 PostgreSQL PREPARE 语句，用真实的 EXPLAIN EXECUTE
+    # 验证 force_generic_plan 与高频/短词校准窗口后的计划仍命中部分 GIN 索引。
+    prepared_sql = (
+        captured_sql
+        .replace("%(course_id_1)s::UUID", "$1::uuid")
+        .replace("%(text_1)s::VARCHAR", "$2::varchar")
+        .replace("%(param_1)s::INTEGER", "$3::integer")
+        .replace("%(param_2)s::INTEGER", "$4::integer")
+    )
+    assert "%(" not in prepared_sql, prepared_sql
+
     raw = engine.raw_connection()
     try:
-        raw.driver_connection.prepare_threshold = 5
-        with raw.cursor() as cursor:
-            for statement, parameters in captured:
-                for run_no in range(1, 7):
-                    cursor.execute("EXPLAIN (FORMAT JSON) " + statement, parameters)
+        # EXECUTE 属于 PostgreSQL utility statement，须使用 ClientCursor 发送字面量参数。
+        with ClientCursor(raw.driver_connection) as cursor:
+            cursor.execute(f"PREPARE search_trgm_generic (uuid, varchar, integer, integer) AS {prepared_sql}")
+            cursor.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+            for pattern in ("%拉格朗日乘数法%", "%deepseek\\_100\\%%", "%量子纠缠不存在词%"):
+                cursor.execute(
+                    "EXPLAIN (FORMAT JSON) EXECUTE search_trgm_generic(%s::uuid, %s::varchar, %s::integer, %s::integer)",
+                    (course_id, pattern, 20, 0),
+                )
+                plan_doc = cursor.fetchone()[0]
+                assert _plan_uses_index(plan_doc[0]["Plan"], "ix_subtitle_segments_text_trgm"), pattern
+
+            cursor.execute("SET LOCAL plan_cache_mode = auto")
+            for stmt_name, warmup_pattern in (
+                ("search_trgm_auto_freq", "%时间复杂度%"),
+                ("search_trgm_auto_short", "%算法%"),
+            ):
+                cursor.execute(f"PREPARE {stmt_name} (uuid, varchar, integer, integer) AS {prepared_sql}")
+                for _ in range(5):
+                    cursor.execute(
+                        f"EXECUTE {stmt_name}(%s::uuid, %s::varchar, %s::integer, %s::integer)",
+                        (course_id, warmup_pattern, 20, 0),
+                    )
+                    cursor.fetchall()
+                for check_pattern in ("%拉格朗日乘数法%", "%量子纠缠不存在词%"):
+                    cursor.execute(
+                        f"EXPLAIN (FORMAT JSON) EXECUTE {stmt_name}(%s::uuid, %s::varchar, %s::integer, %s::integer)",
+                        (course_id, check_pattern, 20, 0),
+                    )
                     plan_doc = cursor.fetchone()[0]
-                    if run_no in (1, 6):
-                        assert _plan_uses_index(plan_doc[0]["Plan"], "ix_subtitle_segments_text_trgm"), (
-                            run_no,
-                            parameters,
-                        )
+                    assert _plan_uses_index(plan_doc[0]["Plan"], "ix_subtitle_segments_text_trgm"), (
+                        stmt_name,
+                        check_pattern,
+                    )
+            for stmt_name in ("search_trgm_generic", "search_trgm_auto_freq", "search_trgm_auto_short"):
+                cursor.execute(f"DEALLOCATE {stmt_name}")
+            raw.commit()
     finally:
         raw.close()
+
+    # 验证运行期 search_subtitles 在开启 prepare_threshold=5 的单连接上不留下服务端 prepared statement，
+    # 并在返回后恢复连接的 prepare_threshold 原值。
+    with engine.connect() as conn:
+        driver_conn = conn.connection.driver_connection
+        driver_conn.prepare_threshold = 5
+        try:
+            for _ in range(12):
+                page = subtitle_search.search_subtitles(engine, course_id, "时间复杂度", connection=conn)
+                assert page.total == 1600
+                assert driver_conn.prepare_threshold == 5
+            rare = subtitle_search.search_subtitles(engine, course_id, "拉格朗日乘数法", connection=conn)
+            assert rare.total == 2
+            assert driver_conn.prepare_threshold == 5
+            prepared_count = conn.execute(
+                sa.text("SELECT count(*) FROM pg_prepared_statements WHERE statement ILIKE '%search_hits%'")
+            ).scalar_one()
+            assert prepared_count == 0
+        finally:
+            driver_conn.prepare_threshold = None
+
+
+def test_alembic_0012_offline_sql_and_quoted_schema():
+    upgrade_buf = io.StringIO()
+    upgrade_cfg = Config(str(_BACKEND_DIR / "alembic.ini"), stdout=upgrade_buf)
+    upgrade_cfg.set_main_option("script_location", str(_BACKEND_DIR / "alembic"))
+    upgrade_cfg.output_buffer = upgrade_buf
+    command.upgrade(upgrade_cfg, "0011:0012", sql=True)
+    upgrade_sql = upgrade_buf.getvalue()
+    assert "CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public" in upgrade_sql
+    assert "public.gin_trgm_ops" in upgrade_sql
+    assert "fastupdate = off" in upgrade_sql.lower()
+    assert "confirmation = 'confirmed'" in upgrade_sql
+
+    downgrade_buf = io.StringIO()
+    downgrade_cfg = Config(str(_BACKEND_DIR / "alembic.ini"), stdout=downgrade_buf)
+    downgrade_cfg.set_main_option("script_location", str(_BACKEND_DIR / "alembic"))
+    downgrade_cfg.output_buffer = downgrade_buf
+    command.downgrade(downgrade_cfg, "0012:0011", sql=True)
+    downgrade_sql = downgrade_buf.getvalue()
+    assert "DROP INDEX ix_subtitle_segments_text_trgm" in downgrade_sql
+    assert "DROP EXTENSION" not in downgrade_sql.upper()
+
+    migration_path = _BACKEND_DIR / "alembic" / "versions" / "0012_subtitle_search_trgm_index.py"
+    spec = importlib.util.spec_from_file_location("migration_0012_test", migration_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    class _FakeScalar:
+        def scalar_one(self) -> str:
+            return "My-Ext"
+
+    class _FakeBind:
+        dialect = postgresql.dialect()
+
+        def exec_driver_sql(self, _sql: str) -> _FakeScalar:
+            return _FakeScalar()
+
+    orig_offline = module.context.is_offline_mode
+    orig_get_bind = module.op.get_bind
+    try:
+        module.context.is_offline_mode = lambda: False
+        module.op.get_bind = lambda: _FakeBind()
+        assert module._quoted_trgm_schema() == '"My-Ext"'
+    finally:
+        module.context.is_offline_mode = orig_offline
+        module.op.get_bind = orig_get_bind

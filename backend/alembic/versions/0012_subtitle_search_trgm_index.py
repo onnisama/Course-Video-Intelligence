@@ -4,7 +4,7 @@
 SQLite 仅通过 models.metadata.create_all 用于非 PG 单元测试。
 """
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 
 revision = "0012"
@@ -13,21 +13,28 @@ branch_labels = None
 depends_on = None
 
 
-def upgrade() -> None:
-    op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
+def _quoted_trgm_schema() -> str:
+    if context.is_offline_mode():
+        return "public"
     bind = op.get_bind()
     ext_schema = bind.exec_driver_sql(
         "SELECT n.nspname FROM pg_extension e "
         "JOIN pg_namespace n ON n.oid = e.extnamespace "
         "WHERE e.extname = 'pg_trgm'"
     ).scalar_one()
+    return bind.dialect.identifier_preparer.quote(ext_schema)
+
+
+def upgrade() -> None:
+    op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
+    quoted_schema = _quoted_trgm_schema()
     op.create_index(
         "ix_subtitle_segments_text_trgm",
         "subtitle_segments",
         ["text"],
         unique=False,
         postgresql_using="gin",
-        postgresql_ops={"text": f"{ext_schema}.gin_trgm_ops"},
+        postgresql_ops={"text": f"{quoted_schema}.gin_trgm_ops"},
         postgresql_with={"fastupdate": "off"},
         postgresql_where=sa.text("confirmation = 'confirmed'"),
     )
