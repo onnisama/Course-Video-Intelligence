@@ -161,6 +161,35 @@ function computeGenericAngleIndices(line: string): Set<number> {
   return inside
 }
 
+function isNonTernaryQuestion(line: string, i: number): boolean {
+  const prev = line[i - 1] ?? ''
+  const next = line[i + 1] ?? ''
+  return next === '.' || next === '?' || prev === '?' || next === ':'
+}
+
+function isNonTernaryColon(line: string, i: number, bracketDepth: Int32Array): boolean {
+  const prev = line[i - 1] ?? ''
+  const next = line[i + 1] ?? ''
+  return (
+    prev === ':' ||
+    next === ':' ||
+    prev === '?' ||
+    line.slice(i + 1, i + 3) === '//' ||
+    next === '=' ||
+    bracketDepth[i] > 0
+  )
+}
+
+function isDotPreserved(line: string, i: number): boolean {
+  const prev = line[i - 1] ?? ''
+  const next = line[i + 1] ?? ''
+  return (
+    /\d/.test(next) ||
+    (prev === '?' && /[\p{L}\p{N}_[(]/u.test(next)) ||
+    (/[\p{L}\p{N}]/u.test(prev) && /[\p{L}\p{N}]/u.test(next))
+  )
+}
+
 function formatCaptionLine(source: string): string {
   const line = source
     .replace(/[“”‘’「」『』《》〈〉【】"]/g, '')
@@ -199,22 +228,23 @@ function formatCaptionLine(source: string): string {
 
   for (let i = 0; i < len; i += 1) {
     if (line[i] !== '?') continue
-    const prev = line[i - 1] ?? ''
-    const next = line[i + 1] ?? ''
-    if (next === '.' || next === '?' || prev === '?' || next === ':') continue
+    if (isNonTernaryQuestion(line, i)) continue
     const before = line.slice(0, i).trim()
-    if (!before) continue
-    const spacedTernary = prev === ' '
-    const compactTernary = !/\s/.test(prev) && !/\s/.test(next) && next !== ''
-    if (!spacedTernary && !compactTernary) continue
+    if (!before || !/[A-Za-z0-9_)\]]/.test(before[before.length - 1])) continue
     let nested = 0
     for (let j = i + 1; j < len; j += 1) {
       const ch = line[j]
-      if (ch === '?') nested += 1
-      else if (ch === ':') {
+      if (ch === '?') {
+        if (!isNonTernaryQuestion(line, j)) nested += 1
+      } else if (ch === ';') {
+        if (parenDepth[j] === 0) break
+      } else if (ch === '.') {
+        if (line[j - 1] !== '.' && line[j + 1] !== '.' && !isDotPreserved(line, j)) break
+      } else if (ch === ':') {
+        if (isNonTernaryColon(line, j, bracketDepth)) continue
         if (nested > 0) {
           nested -= 1
-        } else if (line.slice(j + 1).trim().length > 0 && (line[j + 1] === ' ' || compactTernary)) {
+        } else if (line.slice(i + 1, j).trim().length > 0 && line.slice(j + 1).trim().length > 0) {
           ternaryQuestions.add(i)
           ternaryColons.add(j)
           break
@@ -225,6 +255,7 @@ function formatCaptionLine(source: string): string {
 
   let out = ''
   let i = 0
+  let inSingleQuote = false
   while (i < len) {
     const ch = line[i]
     const prev = line[i - 1] ?? ''
@@ -245,25 +276,21 @@ function formatCaptionLine(source: string): string {
         i = end
         continue
       }
-      if (
-        /\d/.test(next) ||
-        (prev === '?' && /[\p{L}\p{N}_[(]/u.test(next)) ||
-        (/[\p{L}\p{N}]/u.test(prev) && /[\p{L}\p{N}]/u.test(next))
-      ) {
-        out += '.'
-      } else {
-        out += ' '
-      }
+      out += isDotPreserved(line, i) ? '.' : ' '
       i += 1
       continue
     }
 
     if (ch === '!') {
+      const nextNonSpace = line.slice(i + 1).trimStart()[0] ?? ''
+      const spacedLogicalNot =
+        (!prev || !/[\p{L}\p{N}]/u.test(prev)) && /[A-Za-z0-9_(!]/.test(nextNonSpace)
       const keep =
         next === '=' ||
         prev === '!' ||
         next === '!' ||
         /[A-Za-z0-9_(]/.test(next) ||
+        spacedLogicalNot ||
         /[\d)]/.test(prev) ||
         (/[A-Za-z]/.test(prev) && !/[A-Za-z]/.test(prev2))
       out += keep ? '!' : ' '
@@ -272,12 +299,7 @@ function formatCaptionLine(source: string): string {
     }
 
     if (ch === '?') {
-      const keep =
-        next === '.' ||
-        next === '?' ||
-        prev === '?' ||
-        next === ':' ||
-        ternaryQuestions.has(i)
+      const keep = isNonTernaryQuestion(line, i) || ternaryQuestions.has(i)
       out += keep ? '?' : ' '
       i += 1
       continue
@@ -285,12 +307,9 @@ function formatCaptionLine(source: string): string {
 
     if (ch === ':') {
       const keep =
-        prev === ':' ||
-        next === ':' ||
+        isNonTernaryColon(line, i, bracketDepth) ||
         (/\d/.test(prev) && /\d/.test(next)) ||
-        line.slice(i + 1, i + 3) === '//' ||
-        next === '=' ||
-        bracketDepth[i] > 0 ||
+        parenDepth[i] > 0 ||
         ternaryColons.has(i)
       out += keep ? ':' : ' '
       i += 1
@@ -313,10 +332,42 @@ function formatCaptionLine(source: string): string {
     }
 
     if (ch === '\'') {
-      if (/[A-Za-z]/.test(prev) && (/[A-Za-z]/.test(next) || next === '(')) {
+      let end = i + 1
+      while (end < len && line[end] === '\'') end += 1
+      const count = end - i
+      const beforeChar = line[i - 1] ?? ''
+      const beforeChar2 = line[i - 2] ?? ''
+      const afterChar = line[end] ?? ''
+      const isContraction = count === 1 && /[A-Za-z]/.test(beforeChar) && /[A-Za-z]/.test(afterChar)
+      if (isContraction) {
         out += '\''
+        i = end
+        continue
       }
-      i += 1
+      const isOpenQuote =
+        count === 1 && !/[A-Za-z0-9)]/.test(beforeChar) && /[A-Za-z0-9]/.test(afterChar)
+      if (isOpenQuote && !inSingleQuote) {
+        const closingIdx = line.indexOf('\'', end)
+        if (closingIdx > end) {
+          inSingleQuote = true
+          i = end
+          continue
+        }
+      }
+      const isCloseQuote =
+        inSingleQuote && count === 1 && /[A-Za-z0-9]/.test(beforeChar) && !/[A-Za-z0-9]/.test(afterChar)
+      if (isCloseQuote) {
+        inSingleQuote = false
+        i = end
+        continue
+      }
+      const isMathPrime =
+        /[A-Za-z)]/.test(beforeChar) &&
+        (afterChar === '(' || count >= 2 || beforeChar === ')' || !/[A-Za-z]/.test(beforeChar2) || !inSingleQuote)
+      if (isMathPrime) {
+        out += line.slice(i, end)
+      }
+      i = end
       continue
     }
 

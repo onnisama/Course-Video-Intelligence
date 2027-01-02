@@ -258,6 +258,24 @@ test('formatCaptionDisplayText 去常规行文标点、句间改单空格并保�
   assert.equal(formatCaptionDisplayText('for (i = 0; i < n; i++)，f(x, y)，std::map<int, int>'), 'for (i = 0; i < n; i++) f(x, y) std::map<int, int>')
   assert.equal(formatCaptionDisplayText('Hello! Next. How are you? Fine. Note: first.'), 'Hello Next How are you Fine Note first')
   assert.equal(formatCaptionDisplayText('x = a || b; return x;'), 'x = a || b return x')
+  // 二轮复审回归：空格逻辑非、连续导数撇号、各类三元空格变体及 ?. / ?? 混合
+  assert.equal(formatCaptionDisplayText('if (!ready) return'), 'if (!ready) return')
+  assert.equal(formatCaptionDisplayText('if (! ready) return'), 'if (! ready) return')
+  assert.equal(formatCaptionDisplayText('a && ! b，! (a && b)，! ready'), 'a && ! b ! (a && b) ! ready')
+  assert.equal(formatCaptionDisplayText('Hello ! 你好 !'), 'Hello 你好')
+  assert.equal(formatCaptionDisplayText("f''(x) = 2，f'''(x) = 0"), "f''(x) = 2 f'''(x) = 0")
+  assert.equal(formatCaptionDisplayText("y'' + 2y' + y = 0，(fg)' = f'g + fg'"), "y'' + 2y' + y = 0 (fg)' = f'g + fg'")
+  assert.equal(formatCaptionDisplayText("不要保留 'hello' 的单引号。"), '不要保留 hello 的单引号')
+  assert.equal(formatCaptionDisplayText('flag ? a:b'), 'flag ? a:b')
+  assert.equal(formatCaptionDisplayText('flag? a : b'), 'flag? a : b')
+  assert.equal(formatCaptionDisplayText('flag?a:b'), 'flag?a:b')
+  assert.equal(formatCaptionDisplayText('flag ? a: b'), 'flag ? a: b')
+  assert.equal(formatCaptionDisplayText('flag ? a :b'), 'flag ? a :b')
+  assert.equal(formatCaptionDisplayText('flag ? obj?.name : fallback'), 'flag ? obj?.name : fallback')
+  assert.equal(formatCaptionDisplayText('flag ? a ?? b : c'), 'flag ? a ?? b : c')
+  assert.equal(formatCaptionDisplayText('flag ? std::max(a, b) : 0'), 'flag ? std::max(a, b) : 0')
+  assert.equal(formatCaptionDisplayText('a ? (b ? c : d) : e'), 'a ? (b ? c : d) : e')
+  assert.equal(formatCaptionDisplayText('def f(x: int)'), 'def f(x: int)')
 })
 
 test('escapeWebVttText 与 buildWebVtt 正确转义特殊字符并保证回读与浮层一致', () => {
@@ -271,10 +289,11 @@ test('escapeWebVttText 与 buildWebVtt 正确转义特殊字符并保证回读�
     { start_seconds: 0, end_seconds: 3, text: '当 x < y 时继续循环。' },
     { start_seconds: 3, end_seconds: 6, text: '用 std::vector<int> 保存。' },
     { start_seconds: 6, end_seconds: 9, text: '若 a && b 且 A --> B。' },
+    { start_seconds: 9, end_seconds: 12, text: "if (! ready) return，f''(x) = 2，flag ? obj?.name : fallback，flag ? a:b" },
   ]
   const vtt = buildWebVtt(segments)
   const blocks = vtt.trim().split('\n\n').slice(1)
-  assert.equal(blocks.length, 3)
+  assert.equal(blocks.length, 4)
 
   blocks.forEach((block, idx) => {
     const [timing, ...payloadLines] = block.split('\n')
